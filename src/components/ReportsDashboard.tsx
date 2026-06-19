@@ -1,0 +1,423 @@
+import {
+  BarChart3,
+  Boxes,
+  CalendarDays,
+  CircleDollarSign,
+  Download,
+  Filter,
+  PackageSearch,
+  ReceiptText,
+  TrendingUp
+} from "lucide-react";
+import { useMemo, useState, type CSSProperties } from "react";
+import { usePOSStore } from "../stores/posStore";
+import { formatDateTime, formatMoney } from "../utils/currency";
+
+type ReportRange = "daily" | "monthly" | "yearly" | "custom";
+
+function percent(value: number) {
+  if (!Number.isFinite(value)) {
+    return "0%";
+  }
+  return `${Math.round(value)}%`;
+}
+
+function dateInputValue(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function reportBounds(range: ReportRange, customFrom: string, customTo: string) {
+  const now = new Date();
+  const start = new Date(now);
+  const end = new Date(now);
+
+  if (range === "daily") {
+    start.setHours(0, 0, 0, 0);
+    end.setHours(24, 0, 0, 0);
+  } else if (range === "monthly") {
+    start.setDate(1);
+    start.setHours(0, 0, 0, 0);
+    end.setMonth(start.getMonth() + 1, 1);
+    end.setHours(0, 0, 0, 0);
+  } else if (range === "yearly") {
+    start.setMonth(0, 1);
+    start.setHours(0, 0, 0, 0);
+    end.setFullYear(start.getFullYear() + 1, 0, 1);
+    end.setHours(0, 0, 0, 0);
+  } else {
+    const customStart = customFrom ? new Date(`${customFrom}T00:00:00`) : new Date(0);
+    const customEnd = customTo ? new Date(`${customTo}T00:00:00`) : now;
+    customEnd.setDate(customEnd.getDate() + 1);
+    return { start: customStart, end: customEnd };
+  }
+
+  return { start, end };
+}
+
+function csvCell(value: string | number) {
+  const text = String(value);
+  if (/[",\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+export function ReportsDashboard() {
+  const products = usePOSStore((state) => state.products);
+  const counters = usePOSStore((state) => state.counters);
+  const salesLedger = usePOSStore((state) => state.salesLedger);
+  const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
+  const [range, setRange] = useState<ReportRange>("daily");
+  const [customFrom, setCustomFrom] = useState(dateInputValue(new Date()));
+  const [customTo, setCustomTo] = useState(dateInputValue(new Date()));
+  const [counterFilter, setCounterFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+
+  const productMeta = useMemo(
+    () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
+    [products]
+  );
+
+  const categories = useMemo(
+    () => Array.from(new Set(products.map((product) => product.category || "General"))).sort(),
+    [products]
+  );
+
+  const entriesForRange = (selectedRange: ReportRange) => {
+    const { start, end } = reportBounds(selectedRange, customFrom, customTo);
+    return salesLedger.filter((entry) => {
+      const createdAt = new Date(entry.createdAt);
+      const category = productMeta.get(entry.productId)?.category ?? "Manual";
+      const matchesDate = createdAt >= start && createdAt < end;
+      const matchesCounter = counterFilter === "all" || entry.counterId === counterFilter;
+      const matchesCategory = categoryFilter === "all" || category === categoryFilter;
+      return matchesDate && matchesCounter && matchesCategory;
+    });
+  };
+
+  const filteredLedger = useMemo(
+    () => entriesForRange(range),
+    [categoryFilter, counterFilter, customFrom, customTo, productMeta, range, salesLedger]
+  );
+
+  const report = useMemo(() => {
+    const revenue = filteredLedger.reduce((sum, entry) => sum + entry.revenue, 0);
+    const cost = filteredLedger.reduce((sum, entry) => sum + entry.cost, 0);
+    const grossProfit = revenue - cost;
+    const quantitySold = filteredLedger.reduce((sum, entry) => sum + entry.quantity, 0);
+    const saleCount = new Set(filteredLedger.map((entry) => entry.createdAt)).size;
+    const inventoryCost = products.reduce((sum, product) => sum + product.stock * product.cost, 0);
+    const inventoryRetail = products.reduce((sum, product) => sum + product.stock * product.price, 0);
+    const lowStock = products.filter((product) => product.stock <= product.lowStockThreshold);
+    const margin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
+
+    const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
+    const byProduct = new Map<string, {
+      name: string;
+      counter: string;
+      quantity: number;
+      revenue: number;
+      cost: number;
+      profit: number;
+      category: string;
+    }>();
+    const byCounter = new Map<string, { name: string; revenue: number; profit: number }>();
+
+    for (const entry of filteredLedger) {
+      const category = productMeta.get(entry.productId)?.category ?? "Manual";
+      const productCurrent = byProduct.get(entry.productId) ?? {
+        name: entry.productName,
+        counter: counterNames.get(entry.counterId) ?? "General",
+        quantity: 0,
+        revenue: 0,
+        cost: 0,
+        profit: 0,
+        category
+      };
+      productCurrent.quantity += entry.quantity;
+      productCurrent.revenue += entry.revenue;
+      productCurrent.cost += entry.cost;
+      productCurrent.profit += entry.grossProfit;
+      byProduct.set(entry.productId, productCurrent);
+
+      const counterCurrent = byCounter.get(entry.counterId) ?? {
+        name: counterNames.get(entry.counterId) ?? "General",
+        revenue: 0,
+        profit: 0
+      };
+      counterCurrent.revenue += entry.revenue;
+      counterCurrent.profit += entry.grossProfit;
+      byCounter.set(entry.counterId, counterCurrent);
+    }
+
+    return {
+      revenue,
+      cost,
+      grossProfit,
+      quantitySold,
+      saleCount,
+      inventoryCost,
+      inventoryRetail,
+      lowStock,
+      margin,
+      topProducts: Array.from(byProduct.values()).sort((a, b) => b.profit - a.profit).slice(0, 6),
+      counterBreakdown: Array.from(byCounter.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 5)
+    };
+  }, [counters, filteredLedger, productMeta, products]);
+
+  const costRatio = report.revenue > 0 ? (report.cost / report.revenue) * 100 : 0;
+  const profitRatio = report.revenue > 0 ? (report.grossProfit / report.revenue) * 100 : 0;
+  const averageSale = report.saleCount > 0 ? report.revenue / report.saleCount : 0;
+  const rangeLabels: Record<ReportRange, string> = {
+    daily: "Daily",
+    monthly: "Monthly",
+    yearly: "Yearly",
+    custom: "Custom"
+  };
+
+  const downloadCsv = (downloadRange: ReportRange = range) => {
+    const entries = entriesForRange(downloadRange);
+    const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
+    const cost = entries.reduce((sum, entry) => sum + entry.cost, 0);
+    const counterLabel = counters.find((counter) => counter.id === counterFilter)?.name ?? "All counters";
+    const summaryRows = [
+      ["NexaMint POS Report", rangeLabels[downloadRange]],
+      ["Counter", counterLabel],
+      ["Category", categoryFilter === "all" ? "All categories" : categoryFilter],
+      ["Revenue", revenue],
+      ["Cost", cost],
+      ["Gross Profit", revenue - cost],
+      []
+    ];
+    const detailRows = entries.map((entry) => {
+      const counterName = counters.find((counter) => counter.id === entry.counterId)?.name ?? "General";
+      const category = productMeta.get(entry.productId)?.category ?? "Manual";
+      return [
+        formatDateTime(entry.createdAt),
+        entry.productName,
+        entry.sku,
+        counterName,
+        category,
+        entry.quantity,
+        entry.revenue,
+        entry.cost,
+        entry.grossProfit
+      ];
+    });
+    const csv = [
+      ...summaryRows,
+      ["Time", "Product", "SKU", "Counter", "Category", "Qty", "Revenue", "Cost", "Gross Profit"],
+      ...detailRows
+    ]
+      .map((row) => row.map((cell) => csvCell(cell)).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `nexamint-pos-${downloadRange}-report-${dateInputValue(new Date())}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <section className="reports-shell">
+      <div className="report-toolbar">
+        <div className="report-segment" aria-label="Report date range">
+          {(["daily", "monthly", "yearly", "custom"] as ReportRange[]).map((item) => (
+            <button key={item} className={range === item ? "active" : ""} type="button" onClick={() => setRange(item)}>
+              <CalendarDays size={16} />
+              {rangeLabels[item]}
+            </button>
+          ))}
+        </div>
+
+        <label>
+          <Filter size={16} />
+          <select value={counterFilter} onChange={(event) => setCounterFilter(event.target.value)}>
+            <option value="all">All counters</option>
+            {counters.map((counter) => (
+              <option key={counter.id} value={counter.id}>
+                {counter.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          <Filter size={16} />
+          <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+            <option value="all">All categories</option>
+            {categories.map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {range === "custom" && (
+          <>
+            <input type="date" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} />
+            <input type="date" value={customTo} onChange={(event) => setCustomTo(event.target.value)} />
+          </>
+        )}
+
+        <button className="report-download" type="button" onClick={() => downloadCsv(range)}>
+          <Download size={17} />
+          Download CSV
+        </button>
+
+        <div className="quick-downloads">
+          <button type="button" onClick={() => downloadCsv("daily")}>Daily</button>
+          <button type="button" onClick={() => downloadCsv("monthly")}>Monthly</button>
+          <button type="button" onClick={() => downloadCsv("yearly")}>Yearly</button>
+          <button type="button" onClick={() => downloadCsv("custom")}>Custom</button>
+        </div>
+      </div>
+
+      <div className="reports-grid">
+        <article className="report-card">
+          <CircleDollarSign size={20} />
+          <span>Revenue</span>
+          <strong>{formatMoney(report.revenue)}</strong>
+          <small>{report.saleCount} sales</small>
+        </article>
+        <article className="report-card warning">
+          <Boxes size={20} />
+          <span>Total cost</span>
+          <strong>{formatMoney(report.cost)}</strong>
+          <small>{percent(costRatio)} of revenue</small>
+        </article>
+        <article className="report-card success">
+          <TrendingUp size={20} />
+          <span>Gross profit</span>
+          <strong>{formatMoney(report.grossProfit)}</strong>
+          <small>{percent(report.margin)} margin</small>
+        </article>
+        <article className="report-card">
+          <ReceiptText size={20} />
+          <span>Average sale</span>
+          <strong>{formatMoney(averageSale)}</strong>
+          <small>{report.quantitySold} units sold</small>
+        </article>
+      </div>
+
+      <div className="reports-layout">
+        <article className="report-panel report-wide">
+          <header>
+            <BarChart3 size={20} />
+            <strong>Profit breakdown</strong>
+          </header>
+          <div className="breakdown-list">
+            <div>
+              <span>Revenue</span>
+              <strong>{formatMoney(report.revenue)}</strong>
+              <i style={{ "--bar-width": "100%" } as CSSProperties} />
+            </div>
+            <div className="cost">
+              <span>Cost of goods</span>
+              <strong>-{formatMoney(report.cost)}</strong>
+              <i style={{ "--bar-width": `${Math.min(100, costRatio)}%` } as CSSProperties} />
+            </div>
+            <div className="profit">
+              <span>Gross profit</span>
+              <strong>{formatMoney(report.grossProfit)}</strong>
+              <i style={{ "--bar-width": `${Math.min(100, profitRatio)}%` } as CSSProperties} />
+            </div>
+          </div>
+        </article>
+
+        <article className="report-panel">
+          <header>
+            <PackageSearch size={20} />
+            <strong>Top products</strong>
+          </header>
+          <div className="report-list">
+            {report.topProducts.length ? (
+              report.topProducts.map((item) => (
+                <div key={`${item.name}-${item.counter}`}>
+                  <span>{item.name}</span>
+                  <strong>{formatMoney(item.profit)}</strong>
+                  <small>
+                    {item.quantity} sold · {item.counter} · {item.category} · {formatMoney(item.revenue)}
+                  </small>
+                </div>
+              ))
+            ) : (
+              <p className="empty-note">No sales yet. Completed sales will appear here.</p>
+            )}
+          </div>
+        </article>
+
+        <article className="report-panel">
+          <header>
+            <Boxes size={20} />
+            <strong>Inventory health</strong>
+          </header>
+          <div className="inventory-health">
+            <div>
+              <span>Cost value</span>
+              <strong>{formatMoney(report.inventoryCost)}</strong>
+            </div>
+            <div>
+              <span>Retail value</span>
+              <strong>{formatMoney(report.inventoryRetail)}</strong>
+            </div>
+            <div>
+              <span>Low stock</span>
+              <strong>{report.lowStock.length}</strong>
+            </div>
+          </div>
+          <div className="report-list compact">
+            {report.lowStock.slice(0, 4).map((product) => (
+              <div key={product.id}>
+                <span>{product.name}</span>
+                <strong>{product.stock}</strong>
+                <small>Alert at {product.lowStockThreshold}</small>
+              </div>
+            ))}
+            {!report.lowStock.length && <p className="empty-note">Stock levels are healthy.</p>}
+          </div>
+        </article>
+
+        <article className="report-panel">
+          <header>
+            <BarChart3 size={20} />
+            <strong>Counter sales</strong>
+          </header>
+          <div className="report-list">
+            {report.counterBreakdown.length ? (
+              report.counterBreakdown.map((item) => (
+                <div key={item.name}>
+                  <span>{item.name}</span>
+                  <strong>{formatMoney(item.revenue)}</strong>
+                  <small>{formatMoney(item.profit)} profit</small>
+                </div>
+              ))
+            ) : (
+              <p className="empty-note">Counter sales will appear after checkout.</p>
+            )}
+          </div>
+        </article>
+
+        <article className="report-panel">
+          <header>
+            <ReceiptText size={20} />
+            <strong>Recent stock activity</strong>
+          </header>
+          <div className="report-list">
+            {inventoryMovements.slice(0, 5).map((movement) => (
+              <div key={movement.id}>
+                <span>{movement.productName}</span>
+                <strong>{movement.quantityChange > 0 ? "+" : ""}{movement.quantityChange}</strong>
+                <small>{movement.reason ?? movement.movementType} · {formatDateTime(movement.createdAt)}</small>
+              </div>
+            ))}
+            {!inventoryMovements.length && <p className="empty-note">No stock movements yet.</p>}
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}

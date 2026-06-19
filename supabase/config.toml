@@ -1,0 +1,2 @@
+[functions.create-platform-client]
+verify_jwt = true
