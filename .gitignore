@@ -2,6 +2,7 @@ node_modules/
 dist/
 dev-dist/
 .vite/
+.vercel/
 .env
 .env.local
 .env.*.local
