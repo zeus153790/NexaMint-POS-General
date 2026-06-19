@@ -389,9 +389,13 @@ function App() {
           onClick={() => setPaymentOpen(true)}
           disabled={cart.length === 0}
           title="Take payment and print receipt"
+          aria-label={`Pay ${formatMoney(totals.total)}`}
         >
           <BadgeDollarSign size={20} />
-          Pay
+          <span className="primary-action-copy">
+            <span>Pay</span>
+            <strong>{formatMoney(totals.total)}</strong>
+          </span>
         </button>
       </div>}
 

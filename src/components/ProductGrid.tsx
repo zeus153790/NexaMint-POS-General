@@ -14,6 +14,13 @@ function ProductTile({ product }: { product: Product }) {
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const showVariants = enabledModules.includes("variants") && product.variants?.length;
   const outOfStock = product.stock <= 0;
+  const initials = product.name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
 
   return (
     <article className="product-tile">
@@ -24,12 +31,24 @@ function ProductTile({ product }: { product: Product }) {
         disabled={outOfStock}
         style={{ "--tile-accent": product.color } as CSSProperties}
       >
-        <span className="product-swatch" />
+        <span className="product-card-top">
+          <span className="product-swatch" />
+          <span className={product.stock <= product.lowStockThreshold ? "stock-badge low" : "stock-badge"}>
+            {outOfStock ? "Out" : product.stock}
+          </span>
+        </span>
+        <span className="product-visual" aria-hidden="true">
+          {initials || "NM"}
+        </span>
         <span className="product-name">{product.name}</span>
         <span className="product-meta">{product.sku}</span>
         <strong>{formatMoney(product.price)}</strong>
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
           {outOfStock ? "Out of stock" : `Stock ${product.stock}`}
+        </span>
+        <span className="product-add-cta">
+          <Plus size={15} />
+          Add
         </span>
       </button>
       <div className="tracking-row">
