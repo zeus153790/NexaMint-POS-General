@@ -8,6 +8,7 @@ import { usePOSStore } from "../stores/posStore";
 import type { TrackingMode } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { normalizeScannedCode, scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
+import { playScanSound } from "../utils/scanSound";
 
 const trackingOptions: TrackingMode[] = ["simple", "variant", "batch", "expiry", "serial", "warranty"];
 
@@ -152,6 +153,7 @@ export function ProductManager() {
         ? `Scanned code already exists on ${existingProduct.name}.`
         : "Barcode scanned. Add product details."
     );
+    void playScanSound(existingProduct ? "error" : "success");
     setScannerOpen(false);
     window.requestAnimationFrame(() => nameInputRef.current?.focus());
   }, [products]);

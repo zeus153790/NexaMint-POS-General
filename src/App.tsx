@@ -34,6 +34,7 @@ import { signOutPlatformSession } from "./services/platformClientService";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
+import { playScanSound } from "./utils/scanSound";
 
 type View = "admin" | "pos" | "products" | "inventory" | "reports" | "settings" | "sync";
 type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
@@ -215,6 +216,7 @@ function App() {
 
   const handleScan = useCallback((code: string) => {
     const product = addByScannedCode(code);
+    void playScanSound(product ? "success" : "error");
     setToast(product ? `${product.name} added` : `No product for ${code}`);
     window.setTimeout(() => setToast(""), 2200);
   }, [addByScannedCode]);
