@@ -8,7 +8,7 @@ import { usePOSStore } from "../stores/posStore";
 import type { TrackingMode } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { normalizeScannedCode, scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
-import { playScanSound } from "../utils/scanSound";
+import { playScanSound, primeScanSound } from "../utils/scanSound";
 
 const trackingOptions: TrackingMode[] = ["simple", "variant", "batch", "expiry", "serial", "warranty"];
 
@@ -223,7 +223,14 @@ export function ProductManager() {
               placeholder="Barcode / QR code"
             />
             {cameraScanEnabled && (
-              <button type="button" onClick={() => setScannerOpen(true)} title="Scan barcode">
+              <button
+                type="button"
+                onClick={() => {
+                  primeScanSound();
+                  setScannerOpen(true);
+                }}
+                title="Scan barcode"
+              >
                 <ScanLine size={18} />
               </button>
             )}

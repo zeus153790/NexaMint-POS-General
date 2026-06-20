@@ -34,7 +34,7 @@ import { signOutPlatformSession } from "./services/platformClientService";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
-import { playScanSound } from "./utils/scanSound";
+import { playScanSound, primeScanSound } from "./utils/scanSound";
 
 type View = "admin" | "pos" | "products" | "inventory" | "reports" | "settings" | "sync";
 type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
@@ -214,6 +214,16 @@ function App() {
 
   const scanEnabled = visibleView === "pos" && enabledModules.includes("hardware_scan");
 
+  useEffect(() => {
+    const primeAudio = () => primeScanSound();
+    window.addEventListener("pointerdown", primeAudio, { capture: true, passive: true });
+    window.addEventListener("keydown", primeAudio, true);
+    return () => {
+      window.removeEventListener("pointerdown", primeAudio, true);
+      window.removeEventListener("keydown", primeAudio, true);
+    };
+  }, []);
+
   const handleScan = useCallback((code: string) => {
     const product = addByScannedCode(code);
     void playScanSound(product ? "success" : "error");
@@ -381,7 +391,14 @@ function App() {
 
       {visibleView === "pos" && <div className="floating-actions" aria-label="Primary actions">
         {enabledModules.includes("camera_scan") && (
-          <button type="button" onClick={() => setScannerOpen(true)} title="Open camera scanner">
+          <button
+            type="button"
+            onClick={() => {
+              primeScanSound();
+              setScannerOpen(true);
+            }}
+            title="Open camera scanner"
+          >
             <Camera size={20} />
             Scan
           </button>

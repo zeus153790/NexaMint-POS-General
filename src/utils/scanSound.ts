@@ -6,6 +6,7 @@ type WindowWithWebkitAudio = Window &
   };
 
 let audioContext: AudioContext | null = null;
+let audioPrimed = false;
 
 function getAudioContext() {
   if (typeof window === "undefined") {
@@ -38,6 +39,32 @@ function playTone(context: AudioContext, frequency: number, startAt: number, dur
   oscillator.stop(startAt + duration + 0.015);
 }
 
+export function primeScanSound() {
+  try {
+    const context = getAudioContext();
+    if (!context) {
+      return;
+    }
+
+    if (context.state === "suspended") {
+      void context.resume();
+    }
+
+    if (audioPrimed) {
+      return;
+    }
+
+    const silentBuffer = context.createBuffer(1, 1, context.sampleRate);
+    const source = context.createBufferSource();
+    source.buffer = silentBuffer;
+    source.connect(context.destination);
+    source.start(0);
+    audioPrimed = true;
+  } catch {
+    // Some browsers block audio until a later user gesture.
+  }
+}
+
 export async function playScanSound(kind: ScanSoundKind = "success") {
   try {
     const context = getAudioContext();
@@ -51,13 +78,13 @@ export async function playScanSound(kind: ScanSoundKind = "success") {
 
     const now = context.currentTime;
     if (kind === "success") {
-      playTone(context, 1568, now, 0.09, 0.16);
-      playTone(context, 2093, now + 0.055, 0.08, 0.13);
+      playTone(context, 1568, now, 0.1, 0.28);
+      playTone(context, 2093, now + 0.06, 0.09, 0.22);
       return;
     }
 
-    playTone(context, 392, now, 0.1, 0.12);
-    playTone(context, 262, now + 0.12, 0.12, 0.1);
+    playTone(context, 392, now, 0.11, 0.2);
+    playTone(context, 262, now + 0.13, 0.13, 0.17);
   } catch {
     // Audio feedback is helpful but should never block the selling flow.
   }
