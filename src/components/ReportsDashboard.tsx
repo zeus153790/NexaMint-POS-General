@@ -7,6 +7,7 @@ import {
   Filter,
   PackageSearch,
   ReceiptText,
+  Search,
   TrendingUp
 } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
@@ -72,6 +73,8 @@ export function ReportsDashboard() {
   const [customTo, setCustomTo] = useState(dateInputValue(new Date()));
   const [counterFilter, setCounterFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [transactionQuery, setTransactionQuery] = useState("");
+  const [selectedTransactionKey, setSelectedTransactionKey] = useState("");
 
   const productMeta = useMemo(
     () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
@@ -164,6 +167,76 @@ export function ReportsDashboard() {
       counterBreakdown: Array.from(byCounter.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 5)
     };
   }, [counters, filteredLedger, productMeta, products]);
+
+  const transactions = useMemo(() => {
+    const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        orderId: string;
+        createdAt: string;
+        items: typeof filteredLedger;
+        quantity: number;
+        revenue: number;
+        cost: number;
+        grossProfit: number;
+        counters: Set<string>;
+        categories: Set<string>;
+      }
+    >();
+
+    for (const entry of filteredLedger) {
+      const current = grouped.get(entry.createdAt) ?? {
+        key: entry.createdAt,
+        orderId: `#NX-${new Date(entry.createdAt).getTime().toString().slice(-7)}`,
+        createdAt: entry.createdAt,
+        items: [],
+        quantity: 0,
+        revenue: 0,
+        cost: 0,
+        grossProfit: 0,
+        counters: new Set<string>(),
+        categories: new Set<string>()
+      };
+
+      current.items.push(entry);
+      current.quantity += entry.quantity;
+      current.revenue += entry.revenue;
+      current.cost += entry.cost;
+      current.grossProfit += entry.grossProfit;
+      current.counters.add(counterNames.get(entry.counterId) ?? "General");
+      current.categories.add(productMeta.get(entry.productId)?.category ?? "Manual");
+      grouped.set(entry.createdAt, current);
+    }
+
+    return Array.from(grouped.values()).sort(
+      (first, second) => new Date(second.createdAt).getTime() - new Date(first.createdAt).getTime()
+    );
+  }, [counters, filteredLedger, productMeta]);
+
+  const filteredTransactions = useMemo(() => {
+    const normalized = transactionQuery.trim().toLowerCase();
+    if (!normalized) {
+      return transactions;
+    }
+
+    return transactions.filter((transaction) => {
+      const itemText = transaction.items
+        .map((item) => `${item.productName} ${item.sku}`)
+        .join(" ")
+        .toLowerCase();
+      return (
+        transaction.orderId.toLowerCase().includes(normalized) ||
+        itemText.includes(normalized) ||
+        Array.from(transaction.counters).join(" ").toLowerCase().includes(normalized) ||
+        Array.from(transaction.categories).join(" ").toLowerCase().includes(normalized)
+      );
+    });
+  }, [transactionQuery, transactions]);
+
+  const selectedTransaction =
+    filteredTransactions.find((transaction) => transaction.key === selectedTransactionKey) ?? filteredTransactions[0];
 
   const costRatio = report.revenue > 0 ? (report.cost / report.revenue) * 100 : 0;
   const profitRatio = report.revenue > 0 ? (report.grossProfit / report.revenue) * 100 : 0;
@@ -325,6 +398,105 @@ export function ReportsDashboard() {
               <strong>{formatMoney(report.grossProfit)}</strong>
               <i style={{ "--bar-width": `${Math.min(100, profitRatio)}%` } as CSSProperties} />
             </div>
+          </div>
+        </article>
+
+        <article className="report-panel report-wide transaction-history">
+          <header>
+            <ReceiptText size={20} />
+            <strong>Transaction history</strong>
+            <span>{filteredTransactions.length} sales</span>
+          </header>
+
+          <div className="transaction-workspace">
+            <section className="transaction-list-panel">
+              <div className="transaction-toolbar">
+                <label className="transaction-search">
+                  <Search size={17} />
+                  <input
+                    value={transactionQuery}
+                    onChange={(event) => setTransactionQuery(event.target.value)}
+                    placeholder="Search receipt, product, SKU"
+                  />
+                </label>
+                <button type="button" onClick={() => downloadCsv(range)}>
+                  <Download size={17} />
+                  Export
+                </button>
+              </div>
+
+              <div className="transaction-table-wrap">
+                <table className="transaction-table">
+                  <thead>
+                    <tr>
+                      <th>Receipt</th>
+                      <th>Time</th>
+                      <th>Items</th>
+                      <th>Profit</th>
+                      <th>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredTransactions.map((transaction) => (
+                      <tr
+                        key={transaction.key}
+                        className={selectedTransaction?.key === transaction.key ? "active" : ""}
+                        onClick={() => setSelectedTransactionKey(transaction.key)}
+                      >
+                        <td>
+                          <strong>{transaction.orderId}</strong>
+                          <span className="status-chip">Completed</span>
+                        </td>
+                        <td>{formatDateTime(transaction.createdAt)}</td>
+                        <td>{transaction.quantity}</td>
+                        <td>{formatMoney(transaction.grossProfit)}</td>
+                        <td>{formatMoney(transaction.revenue)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!filteredTransactions.length && <p className="empty-note">No transactions match this report filter.</p>}
+              </div>
+            </section>
+
+            <aside className="transaction-detail">
+              {selectedTransaction ? (
+                <>
+                  <div className="receipt-head">
+                    <span>Receipt</span>
+                    <strong>{selectedTransaction.orderId}</strong>
+                    <small>{formatDateTime(selectedTransaction.createdAt)}</small>
+                  </div>
+                  <div className="receipt-lines">
+                    {selectedTransaction.items.map((item) => (
+                      <div key={item.id}>
+                        <span>
+                          <strong>{item.productName}</strong>
+                          <small>{item.sku} · {item.quantity} sold</small>
+                        </span>
+                        <strong>{formatMoney(item.revenue)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="receipt-summary">
+                    <div>
+                      <span>Total cost</span>
+                      <strong>{formatMoney(selectedTransaction.cost)}</strong>
+                    </div>
+                    <div>
+                      <span>Gross profit</span>
+                      <strong>{formatMoney(selectedTransaction.grossProfit)}</strong>
+                    </div>
+                    <div>
+                      <span>Total sale</span>
+                      <strong>{formatMoney(selectedTransaction.revenue)}</strong>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="empty-note">Complete a sale to review receipt details here.</p>
+              )}
+            </aside>
           </div>
         </article>
 
