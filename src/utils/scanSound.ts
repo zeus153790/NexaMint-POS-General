@@ -67,6 +67,7 @@ export function primeScanSound() {
 
 export async function playScanSound(kind: ScanSoundKind = "success") {
   try {
+    navigator.vibrate?.(kind === "success" ? 35 : [30, 40, 30]);
     const context = getAudioContext();
     if (!context) {
       return;
@@ -78,13 +79,13 @@ export async function playScanSound(kind: ScanSoundKind = "success") {
 
     const now = context.currentTime;
     if (kind === "success") {
-      playTone(context, 1568, now, 0.1, 0.28);
-      playTone(context, 2093, now + 0.06, 0.09, 0.22);
+      playTone(context, 1568, now, 0.1, 0.42);
+      playTone(context, 2093, now + 0.06, 0.09, 0.34);
       return;
     }
 
-    playTone(context, 392, now, 0.11, 0.2);
-    playTone(context, 262, now + 0.13, 0.13, 0.17);
+    playTone(context, 392, now, 0.11, 0.3);
+    playTone(context, 262, now + 0.13, 0.13, 0.24);
   } catch {
     // Audio feedback is helpful but should never block the selling flow.
   }

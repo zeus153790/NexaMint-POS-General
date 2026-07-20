@@ -207,6 +207,11 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   setAmountReceived(event.target.value);
                 }}
                 onFocus={() => setCashMode("custom")}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    void completePayment();
+                  }
+                }}
                 placeholder="Optional larger cash amount"
               />
             </label>

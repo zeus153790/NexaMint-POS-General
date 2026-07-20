@@ -32,7 +32,7 @@ import { shopPresets } from "./data/presets";
 import { useHardwareScanner } from "./hooks/useHardwareScanner";
 import { signOutPlatformSession } from "./services/platformClientService";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
-import type { PosModule } from "./types/pos";
+import type { CartItem, PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 
@@ -80,40 +80,49 @@ const superAdminNavItems: NavItem[] = [
 const viewMeta: Record<View, { eyebrow: string; title: string; description: string }> = {
   admin: {
     eyebrow: "Platform control",
-    title: "Create clients and manage POS modules",
+    title: "Client Management",
     description: "Provision shops, assign workflows, and control active subscriptions."
   },
   pos: {
     eyebrow: "Cashier workspace",
-    title: "Fast selling, scanning, and receipt printing",
-    description: "Search products, scan barcodes, add manual items, take payment, and keep selling offline."
+    title: "Sell",
+    description: "Scan or search products, review the cart, take payment, and print receipts."
   },
   products: {
     eyebrow: "Catalog",
-    title: "Products and barcode setup",
+    title: "Products",
     description: "Create items with cost, price, stock, counter, barcode, and tracking rules."
   },
   inventory: {
     eyebrow: "Stock control",
-    title: "Inventory movements and low-stock checks",
+    title: "Stock",
     description: "Receive stock, adjust quantities, and review movement history for this shop only."
   },
   reports: {
     eyebrow: "Owner reports",
-    title: "Sales, cost, and gross profit",
+    title: "Reports",
     description: "Track real revenue, cost of goods, margins, top products, and inventory health."
   },
   sync: {
     eyebrow: "Offline queue",
-    title: "Queued sales and sync status",
+    title: "Offline Queue",
     description: "Keep transactions ready for Supabase when internet returns."
   },
   settings: {
     eyebrow: "Configuration",
-    title: "Shop preset and enabled modules",
+    title: "Module Setup",
     description: "Turn workflows on or off for the active shop without changing code."
   }
 };
+
+function cartChanged(before: CartItem[], after: CartItem[]) {
+  if (before.length !== after.length) {
+    return true;
+  }
+
+  const beforeQuantities = new Map(before.map((item) => [item.lineId, item.quantity]));
+  return after.some((item) => beforeQuantities.get(item.lineId) !== item.quantity);
+}
 
 function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -210,7 +219,7 @@ function App() {
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
   const totals = calculateCartTotals(cart, discount, taxRate);
-  const visibleView = sessionRole === "client" && activeView === "admin" ? "pos" : activeView;
+  const visibleView = sessionRole === "client" && (activeView === "admin" || activeView === "settings") ? "pos" : activeView;
 
   const scanEnabled = visibleView === "pos" && enabledModules.includes("hardware_scan");
 
@@ -225,9 +234,17 @@ function App() {
   }, []);
 
   const handleScan = useCallback((code: string) => {
+    const previousCart = usePOSStore.getState().cart;
     const product = addByScannedCode(code);
-    void playScanSound(product ? "success" : "error");
-    setToast(product ? `${product.name} added` : `No product for ${code}`);
+    const wasAdded = cartChanged(previousCart, usePOSStore.getState().cart);
+    void playScanSound(wasAdded ? "success" : "error");
+    setToast(
+      wasAdded
+        ? `${product?.name ?? "Item"} added`
+        : product
+          ? `${product.name} stock is not available`
+          : `No product for ${code}`
+    );
     window.setTimeout(() => setToast(""), 2200);
   }, [addByScannedCode]);
 
@@ -375,6 +392,37 @@ function App() {
 
           <CompanionScannerCard />
 
+          {visibleView === "pos" && (
+            <div className="floating-actions" aria-label="Primary actions">
+              {enabledModules.includes("camera_scan") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    primeScanSound();
+                    setScannerOpen(true);
+                  }}
+                  title="Open camera scanner"
+                >
+                  <Camera size={20} />
+                  Scan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPaymentOpen(true)}
+                disabled={cart.length === 0}
+                title="Take payment and print receipt"
+                aria-label={`Pay ${formatMoney(totals.total)}`}
+              >
+                <BadgeDollarSign size={20} />
+                <span className="primary-action-copy">
+                  <span>Pay</span>
+                  <strong>{formatMoney(totals.total)}</strong>
+                </span>
+              </button>
+            </div>
+          )}
+
           <div className="workspace-content">
             {sessionRole === "super_admin" && visibleView === "admin" && (
               <OwnerAdminPanel onOpenClient={() => setActiveView("pos")} />
@@ -388,35 +436,6 @@ function App() {
           </div>
         </section>
       </div>
-
-      {visibleView === "pos" && <div className="floating-actions" aria-label="Primary actions">
-        {enabledModules.includes("camera_scan") && (
-          <button
-            type="button"
-            onClick={() => {
-              primeScanSound();
-              setScannerOpen(true);
-            }}
-            title="Open camera scanner"
-          >
-            <Camera size={20} />
-            Scan
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setPaymentOpen(true)}
-          disabled={cart.length === 0}
-          title="Take payment and print receipt"
-          aria-label={`Pay ${formatMoney(totals.total)}`}
-        >
-          <BadgeDollarSign size={20} />
-          <span className="primary-action-copy">
-            <span>Pay</span>
-            <strong>{formatMoney(totals.total)}</strong>
-          </span>
-        </button>
-      </div>}
 
       <ScannerModal
         open={visibleView === "pos" && scannerOpen}

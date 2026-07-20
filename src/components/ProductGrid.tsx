@@ -136,7 +136,16 @@ export function ProductGrid({ onScan }: ProductGridProps) {
         {enabledModules.includes("hardware_scan") && (
           <label className="code-field">
             <Camera size={18} />
-            <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="Scan or type code" />
+            <input
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  submitCode();
+                }
+              }}
+              placeholder="Scan or type code"
+            />
             <button type="button" onClick={submitCode}>
               Add
             </button>
@@ -177,6 +186,11 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           <input
             value={manualPrice}
             onChange={(event) => setManualPrice(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                submitManualItem();
+              }
+            }}
             inputMode="numeric"
             placeholder="Price"
           />
