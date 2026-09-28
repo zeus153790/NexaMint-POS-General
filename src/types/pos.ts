@@ -110,6 +110,8 @@ export interface InventoryMovement {
   quantityAfter: number;
   unitCost: number;
   reason?: string;
+  /** Supplier invoice, delivery note, or other human reference for a stock receipt. */
+  reference?: string;
   createdAt: string;
 }
 

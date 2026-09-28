@@ -105,7 +105,7 @@ as $$
   join public.platform_clients client on client.store_id = session.store_id
   join public.store_members member on member.id = session.member_id
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
     and device.is_active = true
@@ -165,7 +165,7 @@ begin
   into matching_device
   from public.cashier_terminal_devices device
   where device.store_id = target_store_id
-    and device.token_hash = encode(digest(terminal_device_token, 'sha256'), 'hex')
+    and device.token_hash = encode(extensions.digest(terminal_device_token, 'sha256'), 'hex')
     and device.is_active = true
     and device.revoked_at is null
   limit 1
@@ -189,7 +189,7 @@ begin
     and member.pin_code_hash is not null
     and client.is_active = true
     and (client.trial_ends_at is null or client.trial_ends_at >= now())
-    and crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash
+    and extensions.crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash
   limit 1;
 
   if matching_member.id is null then
@@ -208,7 +208,7 @@ begin
   where session.store_id = target_store_id
     and (session.expires_at <= now() or session.revoked_at is not null);
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   session_expiry := now() + interval '12 hours';
 
   insert into public.cashier_terminal_sessions (
@@ -223,7 +223,7 @@ begin
     target_store_id,
     matching_device.id,
     matching_member.id,
-    encode(digest(raw_token, 'sha256'), 'hex'),
+    encode(extensions.digest(raw_token, 'sha256'), 'hex'),
     session_expiry,
     now()
   );
@@ -324,7 +324,7 @@ begin
       null,
       normalized_name,
       normalized_role,
-      crypt(btrim(profile_pin), gen_salt('bf', 10)),
+      extensions.crypt(btrim(profile_pin), extensions.gen_salt('bf', 10)),
       coalesce(profile_is_active, true)
     )
     returning * into saved_profile;
@@ -336,7 +336,7 @@ begin
       is_active = coalesce(profile_is_active, true),
       pin_code_hash = case
         when profile_pin is null or btrim(profile_pin) = '' then pin_code_hash
-        else crypt(btrim(profile_pin), gen_salt('bf', 10))
+        else extensions.crypt(btrim(profile_pin), extensions.gen_salt('bf', 10))
       end
     where id = profile_id
       and store_id = target_store_id
@@ -429,7 +429,7 @@ begin
   into active_session
   from public.cashier_terminal_sessions session
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
   limit 1;
@@ -492,7 +492,7 @@ begin
   into active_session
   from public.cashier_terminal_sessions session
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
   limit 1
@@ -574,7 +574,7 @@ begin
   into active_session
   from public.cashier_terminal_sessions session
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
   limit 1;

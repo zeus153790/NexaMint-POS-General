@@ -1,4 +1,4 @@
-import type { POSTransaction, PrinterSettings } from "../types/pos";
+import type { CashShift, POSTransaction, PrinterSettings } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
 export interface ReturnReceipt {
@@ -195,6 +195,79 @@ export function printBrowserReturnReceipt(
 
   printWindow.document.open();
   printWindow.document.write(buildReturnReceiptHtml(receipt, settings));
+  printWindow.document.close();
+  let printed = false;
+  const print = () => {
+    if (printed) {
+      return;
+    }
+    printed = true;
+    printWindow.focus();
+    printWindow.print();
+  };
+  printWindow.addEventListener("load", print, { once: true });
+  window.setTimeout(print, 300);
+}
+
+export function buildCashShiftSummaryHtml(shift: CashShift, storeName: string, settings: PrinterSettings) {
+  const width = settings.paperWidth === "80mm" ? "302px" : "220px";
+  const expectedCash = shift.expectedCash ?? shift.openingFloat;
+  const countedCash = shift.countedCash ?? 0;
+  const variance = shift.variance ?? countedCash - expectedCash;
+  const varianceLabel = variance === 0 ? "Balanced" : variance > 0 ? "Over" : "Short";
+
+  return `<!doctype html>
+<html>
+  <head>
+    <title>Shift summary</title>
+    <style>
+      @page { size: ${settings.paperWidth} auto; margin: 0; }
+      body { margin: 0; background: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #111827; }
+      .receipt { width: ${width}; padding: 14px; }
+      h1, h2 { text-align: center; margin: 0 0 6px; }
+      h1 { font-size: 16px; }
+      h2 { color: #0f766e; font-size: 13px; }
+      .meta, .footer { color: #374151; font-size: 11px; text-align: center; }
+      .totals { margin-top: 12px; font-size: 12px; }
+      .totals div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; }
+      .grand { border-top: 1px solid #111827; font-size: 15px; font-weight: 800; margin-top: 4px; padding-top: 7px; }
+      .note { margin-top: 10px; border-top: 1px dashed #d1d5db; padding-top: 8px; font-size: 11px; white-space: pre-wrap; }
+      @media print { .receipt { padding: 10px; } }
+    </style>
+  </head>
+  <body>
+    <main class="receipt">
+      <h1>${escapeHtml(storeName)}</h1>
+      <div class="meta">NexaMint POS</div>
+      <h2>SHIFT CLOSE SUMMARY</h2>
+      <div class="meta">${escapeHtml(shift.cashierName)}${shift.branchName ? ` · ${escapeHtml(shift.branchName)}` : ""}</div>
+      <div class="meta">Opened ${formatDateTime(shift.openedAt)}</div>
+      <div class="meta">Closed ${formatDateTime(shift.closedAt ?? new Date().toISOString())}</div>
+      <section class="totals">
+        <div><span>Opening float</span><strong>${formatMoney(shift.openingFloat)}</strong></div>
+        <div><span>Expected cash</span><strong>${formatMoney(expectedCash)}</strong></div>
+        <div><span>Counted cash</span><strong>${formatMoney(countedCash)}</strong></div>
+        <div class="grand"><span>${varianceLabel}</span><strong>${formatMoney(Math.abs(variance))}</strong></div>
+      </section>
+      ${shift.note ? `<p class="note">${escapeHtml(shift.note)}</p>` : ""}
+      <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
+    </main>
+  </body>
+</html>`;
+}
+
+export function printBrowserCashShiftSummary(
+  shift: CashShift,
+  storeName: string,
+  settings: PrinterSettings
+) {
+  const printWindow = openBrowserReceiptWindow();
+  if (!printWindow) {
+    throw new Error("The browser blocked the print window.");
+  }
+
+  printWindow.document.open();
+  printWindow.document.write(buildCashShiftSummaryHtml(shift, storeName, settings));
   printWindow.document.close();
   let printed = false;
   const print = () => {

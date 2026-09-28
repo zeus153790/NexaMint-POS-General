@@ -25,9 +25,13 @@ interface InventoryMovementRow {
   branch_id?: string | null;
   product_id: string;
   variant_id: string | null;
-  movement_type: InventoryMovement["movementType"];
+  // PostgreSQL calls a received supplier delivery a "purchase". The app calls
+  // the same operation "receive" so cashier-facing history remains clear.
+  movement_type: string;
   quantity_change: number | string;
   quantity_after: number | string;
+  unit_cost: number | string | null;
+  reference: string | null;
   reason: string | null;
   created_at: string;
   products:
@@ -237,6 +241,47 @@ export async function saveInventoryMovementToSupabase(
   return {};
 }
 
+/**
+ * Receipts use a dedicated RPC so the server atomically records the branch
+ * movement and recalculates the shop's weighted average cost.
+ */
+export async function receiveStockWithCostToSupabase(
+  movement: InventoryMovement
+): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!movement.storeId || !isSupabaseUuid(movement.storeId) || !isSupabaseUuid(movement.productId)) {
+    return { skippedReason: "Stock receipt has no Supabase store or product UUID." };
+  }
+
+  if (!Number.isFinite(movement.quantityChange) || movement.quantityChange <= 0 || !Number.isFinite(movement.unitCost) || movement.unitCost < 0) {
+    return { error: "A stock receipt needs a positive quantity and a valid unit cost." };
+  }
+
+  const { error } = await supabase.rpc("receive_stock_with_cost", {
+    target_store_id: movement.storeId,
+    target_product_id: movement.productId,
+    target_branch_id: isSupabaseUuid(movement.branchId) ? movement.branchId : null,
+    received_quantity: movement.quantityChange,
+    received_unit_cost: movement.unitCost,
+    receipt_reference: movement.reference ?? null,
+    receipt_note: movement.reason ?? null,
+    movement_id: isSupabaseUuid(movement.id) ? movement.id : null
+  });
+
+  if (error) {
+    return {
+      error: error.message.includes("receive_stock_with_cost")
+        ? "Apply the latest daily-operations migration, then sync this stock receipt again."
+        : error.message
+    };
+  }
+
+  return {};
+}
+
 export async function saveCounterToSupabase(
   counter: Counter,
   storeId: string | undefined
@@ -289,6 +334,20 @@ function productForMovement(row: InventoryMovementRow) {
   return Array.isArray(row.products) ? row.products[0] : row.products;
 }
 
+function inventoryMovementTypeForRow(value: string): InventoryMovement["movementType"] {
+  switch (value) {
+    case "purchase":
+      return "receive";
+    case "sale":
+    case "adjustment":
+    case "return":
+    case "transfer":
+      return value;
+    default:
+      return "adjustment";
+  }
+}
+
 export async function listStoreActivity(
   storeId: string,
   branchId?: string
@@ -307,7 +366,7 @@ export async function listStoreActivity(
       .order("created_at", { foreignTable: "transactions", ascending: false });
   const movementsQuery = supabase
       .from("inventory_movements")
-      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, reason, created_at, products(name, sku, counter_id, cost)")
+      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, reference, reason, created_at, products(name, sku, counter_id, cost)")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false });
 
@@ -361,11 +420,12 @@ export async function listStoreActivity(
       productName: product?.name ?? "Product",
       sku: product?.sku ?? "",
       counterId: product?.counter_id ?? "general",
-      movementType: row.movement_type,
+      movementType: inventoryMovementTypeForRow(row.movement_type),
       quantityChange: Number(row.quantity_change ?? 0),
       quantityAfter: Number(row.quantity_after ?? 0),
-      unitCost: Number(product?.cost ?? 0),
+      unitCost: Number(row.unit_cost ?? product?.cost ?? 0),
       reason: row.reason ?? undefined,
+      reference: row.reference ?? undefined,
       createdAt: row.created_at
     };
   });

@@ -9,6 +9,7 @@ import {
 } from "./offlineQueue";
 import {
   retireCounterInSupabase,
+  receiveStockWithCostToSupabase,
   saveCounterToSupabase,
   saveInventoryMovementToSupabase,
   saveProductToSupabase,
@@ -47,6 +48,12 @@ function messageFromUnknown(error: unknown, fallback = "Unexpected sync error.")
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+function announceRemoteSync() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("nexamint:remote-data-synced"));
+  }
+}
+
 async function safelyUpdateCatalogOperationStatus(
   localId: string,
   syncStatus: CatalogOperation["syncStatus"],
@@ -79,6 +86,8 @@ async function syncCatalogOperation(operation: CatalogOperation) {
       return updateProductInSupabase(operation.payload);
     case "inventory_movement":
       return saveInventoryMovementToSupabase(operation.payload);
+    case "stock_receive":
+      return receiveStockWithCostToSupabase(operation.payload);
     case "counter_upsert":
       return saveCounterToSupabase(operation.payload, operation.storeId);
     case "counter_retire":
@@ -155,6 +164,10 @@ export async function syncQueuedCatalogOperations(storeId?: string): Promise<Cat
       lastError = messageFromUnknown(error);
       await safelyUpdateCatalogOperationStatus(operation.localId, "failed", lastError);
     }
+  }
+
+  if (synced > 0) {
+    announceRemoteSync();
   }
 
   return { attempted: queued.length, synced, failed, lastError };
@@ -273,7 +286,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     }
   }
 
-  return {
+  const result = {
     attempted: queued.length,
     synced,
     failed,
@@ -284,4 +297,10 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     skippedReason: catalogResult.attempted ? catalogResult.skippedReason : undefined,
     lastError: lastError ?? catalogResult.lastError
   };
+
+  if (result.synced > 0 || result.catalogSynced > 0) {
+    announceRemoteSync();
+  }
+
+  return result;
 }

@@ -27,7 +27,7 @@ as $$
   join public.platform_clients client on client.store_id = session.store_id
   join public.store_members member on member.id = session.member_id
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
     and device.is_active = true

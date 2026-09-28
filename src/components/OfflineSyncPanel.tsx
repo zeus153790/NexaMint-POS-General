@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
+import { CheckCircle2, CircleAlert, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
 import {
   clearSyncedTransactions,
   getQueuedCatalogOperations,
@@ -37,6 +37,16 @@ export function OfflineSyncPanel() {
     void loadTransactions();
   }, [loadTransactions]);
 
+  useEffect(() => {
+    const refresh = () => void loadTransactions();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("nexamint:offline-queue-changed", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("nexamint:offline-queue-changed", refresh);
+    };
+  }, [loadTransactions]);
+
   const sync = async () => {
     setLoading(true);
     try {
@@ -51,6 +61,12 @@ export function OfflineSyncPanel() {
     await clearSyncedTransactions(activeStoreId);
     await loadTransactions();
   };
+
+  const unsyncedSales = transactions.filter((transaction) => transaction.syncStatus !== "synced");
+  const failedItems = [
+    ...transactions.filter((transaction) => transaction.syncStatus === "failed"),
+    ...catalogOperations.filter((operation) => operation.syncStatus === "failed")
+  ].length;
 
   return (
     <section className="offline-shell">
@@ -87,6 +103,20 @@ export function OfflineSyncPanel() {
           Clear synced
         </button>
       </div>
+
+      {(unsyncedSales.length > 0 || catalogOperations.length > 0) && (
+        <div className={`offline-attention ${failedItems > 0 ? "danger" : "info"}`}>
+          <CircleAlert size={19} />
+          <div>
+            <strong>{failedItems > 0 ? "Sync needs attention" : "Work is safely stored on this device"}</strong>
+            <span>
+              {failedItems > 0
+                ? "Review failed rows below, then use Sync now after the connection or account issue is fixed."
+                : "Keep this device available until the queue is synced. Cash shifts cannot close while their sales remain queued."}
+            </span>
+          </div>
+        </div>
+      )}
 
       {syncResult && (
         <p className="sync-note">

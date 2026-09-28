@@ -181,7 +181,7 @@ export function OwnerAdminPanel() {
     <section className="owner-admin-shell">
       <div className="owner-admin-hero">
         <div>
-          <p>Owner Admin</p>
+          <p>Platform Admin</p>
           <h2>Create clients and control their POS modules.</h2>
         </div>
         <div className="owner-kpis">

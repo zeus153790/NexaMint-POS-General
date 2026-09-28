@@ -216,7 +216,7 @@ export async function signInPlatformAdmin(
   password: string
 ): Promise<{ error?: string; skippedReason?: string }> {
   if (!isSupabaseConfigured || !supabase) {
-    return { skippedReason: "Supabase is not configured. Use the local owner admin PIN for now." };
+    return { skippedReason: "Supabase is not configured. Use the local platform admin PIN for now." };
   }
 
   await supabase.auth.signOut();
@@ -235,7 +235,7 @@ export async function signInPlatformAdmin(
 
   if (user?.app_metadata?.role !== "super_admin") {
     await supabase.auth.signOut();
-    return { error: "This account is not allowed to open the owner admin side." };
+    return { error: "This account is not allowed to open platform administration." };
   }
 
   return {};
@@ -265,7 +265,7 @@ export async function signInPlatformClientOwner(
 
   if (user?.app_metadata?.role === "super_admin") {
     await supabase.auth.signOut();
-    return { error: "Use the Owner Admin login for platform admin accounts." };
+    return { error: "Use the Platform Admin login for platform admin accounts." };
   }
 
   const { data: profileRows, error: profileError } = await supabase.rpc("get_current_platform_client");

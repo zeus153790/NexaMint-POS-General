@@ -32,6 +32,15 @@ export type CatalogOperation =
   | {
       localId: string;
       storeId: string;
+      operation: "stock_receive";
+      payload: InventoryMovement;
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
       operation: "counter_upsert";
       payload: Counter;
       createdAt: string;
@@ -67,6 +76,12 @@ const CATALOG_OPERATION_STORE = "catalogOperations";
 let dbPromise: Promise<IDBPDatabase<GeneralPOSDb>> | null = null;
 let lastCatalogOperationTimestamp = 0;
 
+function notifyQueueChange() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("nexamint:offline-queue-changed"));
+  }
+}
+
 function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<GeneralPOSDb>(DB_NAME, DB_VERSION, {
@@ -87,6 +102,7 @@ function getDb() {
 export async function queueTransaction(transaction: POSTransaction) {
   const db = await getDb();
   await db.put(TRANSACTION_STORE, transaction);
+  notifyQueueChange();
 }
 
 export async function getQueuedTransactions(storeId?: string) {
@@ -112,6 +128,7 @@ export async function markTransactionSynced(localId: string, serverId: string) {
     syncStatus: "synced",
     serverId
   });
+  notifyQueueChange();
 }
 
 export async function updateTransactionSyncStatus(
@@ -128,11 +145,13 @@ export async function updateTransactionSyncStatus(
     ...existing,
     syncStatus
   });
+  notifyQueueChange();
 }
 
 export async function deleteTransaction(localId: string) {
   const db = await getDb();
   await db.delete(TRANSACTION_STORE, localId);
+  notifyQueueChange();
 }
 
 export async function clearSyncedTransactions(storeId?: string) {
@@ -143,6 +162,7 @@ export async function clearSyncedTransactions(storeId?: string) {
       .filter((transaction) => transaction.syncStatus === "synced" && (!storeId || transaction.storeId === storeId))
       .map((transaction) => db.delete(TRANSACTION_STORE, transaction.localId))
   );
+  notifyQueueChange();
 }
 
 export async function queueCatalogOperation(operation: CatalogOperation) {
@@ -161,6 +181,7 @@ export async function queueCatalogOperation(operation: CatalogOperation) {
     ...operation,
     createdAt: new Date(nextTimestamp).toISOString()
   });
+  notifyQueueChange();
 }
 
 export async function getQueuedCatalogOperations(storeId?: string) {
@@ -190,9 +211,11 @@ export async function updateCatalogOperationStatus(
     syncStatus,
     error
   });
+  notifyQueueChange();
 }
 
 export async function deleteCatalogOperation(localId: string) {
   const db = await getDb();
   await db.delete(CATALOG_OPERATION_STORE, localId);
+  notifyQueueChange();
 }

@@ -183,17 +183,27 @@ async function main() {
       throw signInError;
     }
 
-    const { data, error } = await ownerClient
-      .from("platform_clients")
-      .select("id, store_id, cashier_pin, modules")
-      .eq("auth_user_id", user.id)
-      .single();
+    const { data: profileRows, error } = await ownerClient.rpc("get_current_platform_client");
 
     if (error) {
       throw error;
     }
-    if (data.store_id !== provisionedClient.storeId || data.cashier_pin !== null) {
-      throw new Error("Provisioned client data does not match the secured cashier-PIN shape");
+
+    const data = Array.isArray(profileRows) ? profileRows[0] : profileRows;
+    if (data?.store_id !== provisionedClient.storeId) {
+      throw new Error("Provisioned client profile does not match the expected shop");
+    }
+    if ("cashier_pin" in data || "cashier_pin_hash" in data) {
+      throw new Error("The secured client profile exposed a cashier PIN field");
+    }
+
+    const { error: rawPinError } = await ownerClient
+      .from("platform_clients")
+      .select("cashier_pin")
+      .eq("auth_user_id", user.id)
+      .maybeSingle();
+    if (!rawPinError) {
+      throw new Error("Client owner was able to read a raw cashier PIN column");
     }
   });
 

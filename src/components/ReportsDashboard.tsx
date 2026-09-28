@@ -2,7 +2,9 @@ import {
   BarChart3,
   Boxes,
   CalendarDays,
+  CircleAlert,
   CircleDollarSign,
+  CloudOff,
   Download,
   Filter,
   PackageSearch,
@@ -10,7 +12,8 @@ import {
   Search,
   TrendingUp
 } from "lucide-react";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
 import { usePOSStore } from "../stores/posStore";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
@@ -24,7 +27,12 @@ function percent(value: number) {
 }
 
 function dateInputValue(date: Date) {
-  return date.toISOString().slice(0, 10);
+  // Date inputs represent a shop's local business day, not a UTC day. Using
+  // toISOString() moves early-morning Myanmar sales into the prior date.
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function reportBounds(range: ReportRange, customFrom: string, customTo: string) {
@@ -56,7 +64,9 @@ function reportBounds(range: ReportRange, customFrom: string, customTo: string) 
 }
 
 function csvCell(value: string | number) {
-  const text = String(value);
+  // Spreadsheet programs evaluate formula-looking text on open. Product names
+  // and notes are user supplied, so keep those values as literal text.
+  const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
   if (/[",\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
@@ -68,6 +78,8 @@ export function ReportsDashboard() {
   const counters = usePOSStore((state) => state.counters);
   const salesLedger = usePOSStore((state) => state.salesLedger);
   const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const clients = usePOSStore((state) => state.clients);
   const [range, setRange] = useState<ReportRange>("daily");
   const [customFrom, setCustomFrom] = useState(dateInputValue(new Date()));
   const [customTo, setCustomTo] = useState(dateInputValue(new Date()));
@@ -75,6 +87,34 @@ export function ReportsDashboard() {
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [transactionQuery, setTransactionQuery] = useState("");
   const [selectedTransactionKey, setSelectedTransactionKey] = useState("");
+  const [offlineAttention, setOfflineAttention] = useState({ sales: 0, catalog: 0, failed: 0 });
+  const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
+
+  const refreshOfflineAttention = useCallback(async () => {
+    try {
+      const [transactions, catalogOperations] = await Promise.all([
+        getQueuedTransactions(activeStoreId),
+        getQueuedCatalogOperations(activeStoreId)
+      ]);
+      setOfflineAttention({
+        sales: transactions.filter((transaction) => transaction.syncStatus !== "synced").length,
+        catalog: catalogOperations.length,
+        failed: transactions.filter((transaction) => transaction.syncStatus === "failed").length + catalogOperations.filter((operation) => operation.syncStatus === "failed").length
+      });
+    } catch {
+      setOfflineAttention({ sales: 0, catalog: 0, failed: 0 });
+    }
+  }, [activeStoreId]);
+
+  useEffect(() => {
+    void refreshOfflineAttention();
+    window.addEventListener("focus", refreshOfflineAttention);
+    window.addEventListener("nexamint:offline-queue-changed", refreshOfflineAttention);
+    return () => {
+      window.removeEventListener("focus", refreshOfflineAttention);
+      window.removeEventListener("nexamint:offline-queue-changed", refreshOfflineAttention);
+    };
+  }, [refreshOfflineAttention]);
 
   const productMeta = useMemo(
     () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
@@ -380,6 +420,40 @@ export function ReportsDashboard() {
           <small>{report.quantitySold} units sold</small>
         </article>
       </div>
+
+      <article className="owner-action-center">
+        <header>
+          <CircleAlert size={20} />
+          <div>
+            <strong>Owner action center</strong>
+            <span>Only items that need attention are shown here.</span>
+          </div>
+        </header>
+        <div className="owner-action-list">
+          {report.lowStock.length > 0 && (
+            <div className="owner-action warning">
+              <Boxes size={18} />
+              <span><strong>{report.lowStock.length} low-stock item{report.lowStock.length === 1 ? "" : "s"}</strong> need a receiving plan.</span>
+            </div>
+          )}
+          {(offlineAttention.sales > 0 || offlineAttention.catalog > 0) && (
+            <div className={`owner-action ${offlineAttention.failed > 0 ? "danger" : "info"}`}>
+              <CloudOff size={18} />
+              <span>
+                <strong>{offlineAttention.failed > 0 ? `${offlineAttention.failed} sync issue${offlineAttention.failed === 1 ? "" : "s"}` : "Offline work waiting to sync"}</strong>
+                {offlineAttention.sales > 0 ? ` · ${offlineAttention.sales} sale${offlineAttention.sales === 1 ? "" : "s"}` : ""}
+                {offlineAttention.catalog > 0 ? ` · ${offlineAttention.catalog} catalog change${offlineAttention.catalog === 1 ? "" : "s"}` : ""}
+              </span>
+            </div>
+          )}
+          {report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && (
+            <div className="owner-action success">
+              <TrendingUp size={18} />
+              <span><strong>Today is clear.</strong> Stock alerts and local sync queues do not need action.</span>
+            </div>
+          )}
+        </div>
+      </article>
 
       <div className="reports-layout">
         <article className="report-panel report-wide">

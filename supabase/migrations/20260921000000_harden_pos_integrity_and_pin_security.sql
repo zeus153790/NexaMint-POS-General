@@ -9,7 +9,7 @@ alter table public.platform_clients
 
 update public.platform_clients
 set
-  cashier_pin_hash = crypt(cashier_pin, gen_salt('bf', 10)),
+  cashier_pin_hash = extensions.crypt(cashier_pin, extensions.gen_salt('bf', 10)),
   cashier_pin = null
 where cashier_pin is not null
   and btrim(cashier_pin) <> ''
@@ -72,7 +72,7 @@ begin
       raise exception 'Cashier PIN must have at least four characters';
     end if;
 
-    new.cashier_pin_hash := crypt(new.cashier_pin, gen_salt('bf', 10));
+    new.cashier_pin_hash := extensions.crypt(new.cashier_pin, extensions.gen_salt('bf', 10));
   end if;
 
   new.cashier_pin := null;
@@ -107,7 +107,7 @@ as $$
     join public.cashier_terminal_devices device on device.id = session.device_id
     join public.platform_clients client on client.store_id = session.store_id
     where session.store_id = target_store_id
-      and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+      and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
       and session.expires_at > now()
       and session.revoked_at is null
       and device.is_active = true
@@ -133,12 +133,12 @@ begin
     raise exception 'Store access denied';
   end if;
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.cashier_terminal_devices (store_id, label, token_hash)
   values (
     target_store_id,
     coalesce(nullif(btrim(terminal_label), ''), 'POS terminal'),
-    encode(digest(raw_token, 'sha256'), 'hex')
+    encode(extensions.digest(raw_token, 'sha256'), 'hex')
   );
 
   return query select raw_token;
@@ -176,7 +176,7 @@ begin
   into matching_device
   from public.cashier_terminal_devices device
   where device.store_id = target_store_id
-    and device.token_hash = encode(digest(terminal_device_token, 'sha256'), 'hex')
+    and device.token_hash = encode(extensions.digest(terminal_device_token, 'sha256'), 'hex')
     and device.is_active = true
     and device.revoked_at is null
   limit 1
@@ -198,7 +198,7 @@ begin
     and (trial_ends_at is null or trial_ends_at >= now())
   limit 1;
 
-  if stored_hash is null or crypt(supplied_pin, stored_hash) <> stored_hash then
+  if stored_hash is null or extensions.crypt(supplied_pin, stored_hash) <> stored_hash then
     update public.cashier_terminal_devices
     set
       failed_pin_attempts = failed_pin_attempts + 1,
@@ -214,13 +214,13 @@ begin
   where session.store_id = target_store_id
     and (session.expires_at <= now() or session.revoked_at is not null);
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   session_expiry := now() + interval '12 hours';
   insert into public.cashier_terminal_sessions (store_id, device_id, token_hash, expires_at, last_used_at)
   values (
     target_store_id,
     matching_device.id,
-    encode(digest(raw_token, 'sha256'), 'hex'),
+    encode(extensions.digest(raw_token, 'sha256'), 'hex'),
     session_expiry,
     now()
   );
@@ -268,7 +268,7 @@ begin
   update public.cashier_terminal_sessions session
   set last_used_at = now()
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(terminal_token, 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(terminal_token, 'sha256'), 'hex')
     and session.revoked_at is null;
 
   return query
@@ -822,7 +822,7 @@ begin
     update public.cashier_terminal_sessions
     set last_used_at = now()
     where store_id = target_store_id
-      and token_hash = encode(digest(terminal_token, 'sha256'), 'hex')
+      and token_hash = encode(extensions.digest(terminal_token, 'sha256'), 'hex')
       and revoked_at is null;
   end if;
 

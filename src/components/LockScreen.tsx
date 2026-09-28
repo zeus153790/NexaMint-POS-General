@@ -427,7 +427,7 @@ export function LockScreen() {
           </div>
           <div>
             <strong>NexaMint POS</strong>
-            <span>{mode === "super_admin" ? "Owner admin" : "Client terminal"}</span>
+            <span>{mode === "super_admin" ? "Platform admin" : "Client terminal"}</span>
           </div>
         </div>
 
@@ -442,7 +442,7 @@ export function LockScreen() {
             onClick={() => setMode("super_admin")}
           >
             <ShieldCheck size={17} />
-            Owner Admin
+            Platform Admin
           </button>
         </div>
 
@@ -612,7 +612,7 @@ export function LockScreen() {
               <input
                 value={adminEmail}
                 onChange={(event) => setAdminEmail(event.target.value)}
-                placeholder="Admin email for Supabase"
+                placeholder="Platform admin email"
               />
             </label>
 
@@ -621,7 +621,7 @@ export function LockScreen() {
               <input
                 value={adminPassword}
                 onChange={(event) => setAdminPassword(event.target.value)}
-                placeholder="Admin account password"
+                placeholder="Platform admin password"
                 type="password"
               />
             </label>
@@ -646,7 +646,7 @@ export function LockScreen() {
               }}
               inputMode="numeric"
               type="password"
-              placeholder="Owner admin PIN"
+              placeholder="Platform admin PIN"
             />
           </label>
         )}

@@ -7,14 +7,26 @@ import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { ScannerModal } from "./ScannerModal";
 import { usePOSStore } from "../stores/posStore";
-import type { Product } from "../types/pos";
+import type { Product, TrackingMode } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { normalizeScannedCode, scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 import { playScanSound, primeScanSound } from "../utils/scanSound";
 
 type ProductCodeType = "barcode" | "qr";
 
-function emptyProductForm(counterId: string) {
+function emptyProductForm(counterId: string): {
+  name: string;
+  sku: string;
+  barcode: string;
+  codeType: ProductCodeType;
+  category: string;
+  counterId: string;
+  price: string;
+  cost: string;
+  stock: string;
+  lowStockThreshold: string;
+  trackingModes: TrackingMode[];
+} {
   return {
     name: "",
     sku: "",
@@ -26,11 +38,11 @@ function emptyProductForm(counterId: string) {
     cost: "",
     stock: "",
     lowStockThreshold: "5",
-    trackingModes: ["simple"] as const
+    trackingModes: ["simple"]
   };
 }
 
-function productToForm(product: Product) {
+function productToForm(product: Product): ReturnType<typeof emptyProductForm> {
   const isQrOnly = Boolean(product.qrCode && !product.barcode);
   return {
     ...emptyProductForm(product.counterId),
@@ -44,9 +56,26 @@ function productToForm(product: Product) {
     cost: String(product.cost),
     stock: String(product.stock),
     lowStockThreshold: String(product.lowStockThreshold),
-    // Saving an older catalog record moves it to the supported stock model.
-    trackingModes: ["simple"] as const
+    // Product edits must never erase existing tracking configuration.
+    trackingModes: product.trackingModes.length ? [...product.trackingModes] : ["simple"]
   };
+}
+
+function trackingModelLabel(modes: TrackingMode[]) {
+  const activeModes = modes.filter((mode) => mode !== "simple");
+  if (!activeModes.length) {
+    return "Standard";
+  }
+  if (activeModes.includes("batch") || activeModes.includes("expiry")) {
+    return "Batch / expiry";
+  }
+  if (activeModes.includes("serial") || activeModes.includes("warranty")) {
+    return "Serial / warranty";
+  }
+  if (activeModes.includes("variant")) {
+    return "Variants";
+  }
+  return "Configured";
 }
 
 export function ProductManager() {
@@ -172,7 +201,7 @@ export function ProductManager() {
           price,
           cost,
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
-          trackingModes: ["simple"],
+          trackingModes: form.trackingModes,
           color: editingProduct.color
         })
       : createProduct({
@@ -186,7 +215,7 @@ export function ProductManager() {
           cost,
           stock: Number.isNaN(stock) ? 0 : stock,
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
-          trackingModes: ["simple"]
+          trackingModes: form.trackingModes
         });
 
     if (!product) {
@@ -494,7 +523,7 @@ export function ProductManager() {
                 </td>
                 <td>
                   <span className="stock-model-badge">
-                    {product.trackingModes.every((mode) => mode === "simple") ? "Standard" : "Legacy"}
+                    {trackingModelLabel(product.trackingModes)}
                   </span>
                 </td>
                 <td className={product.stock <= product.lowStockThreshold ? "table-low" : ""}>

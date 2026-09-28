@@ -1126,7 +1126,7 @@ as $$
     on client_row.store_id = session_row.store_id
   where session_row.store_id = target_store_id
     and session_row.branch_id = device_row.branch_id
-    and session_row.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session_row.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session_row.expires_at > now()
     and session_row.revoked_at is null
     and device_row.is_active = true
@@ -1201,13 +1201,13 @@ begin
   resolved_branch_id := app.resolve_store_branch(target_store_id, target_branch_id);
   select branch_row.name into resolved_branch_name from public.branches branch_row where branch_row.id = resolved_branch_id;
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.cashier_terminal_devices (store_id, branch_id, label, token_hash)
   values (
     target_store_id,
     resolved_branch_id,
     left(coalesce(nullif(btrim(terminal_label), ''), 'POS terminal'), 120),
-    encode(digest(raw_token, 'sha256'), 'hex')
+    encode(extensions.digest(raw_token, 'sha256'), 'hex')
   )
   returning * into created_device;
 
@@ -1262,7 +1262,7 @@ begin
     and branch_row.store_id = device_row.store_id
     and branch_row.is_active = true
   where device_row.store_id = target_store_id
-    and device_row.token_hash = encode(digest(terminal_device_token, 'sha256'), 'hex')
+    and device_row.token_hash = encode(extensions.digest(terminal_device_token, 'sha256'), 'hex')
     and device_row.is_active = true
     and device_row.revoked_at is null
   limit 1
@@ -1290,7 +1290,7 @@ begin
     and member_row.pin_code_hash is not null
     and client_row.is_active = true
     and (client_row.trial_ends_at is null or client_row.trial_ends_at >= now())
-    and crypt(supplied_pin, member_row.pin_code_hash) = member_row.pin_code_hash
+    and extensions.crypt(supplied_pin, member_row.pin_code_hash) = member_row.pin_code_hash
   limit 1;
 
   if matching_member.id is null then
@@ -1310,7 +1310,7 @@ begin
   where session_row.device_id = matching_device.id
     and session_row.revoked_at is null;
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   session_expiry := now() + interval '12 hours';
   insert into public.cashier_terminal_sessions (
     store_id,
@@ -1326,7 +1326,7 @@ begin
     matching_device.id,
     matching_member.id,
     matching_device.branch_id,
-    encode(digest(raw_token, 'sha256'), 'hex'),
+    encode(extensions.digest(raw_token, 'sha256'), 'hex'),
     session_expiry,
     now()
   );
@@ -1624,7 +1624,7 @@ begin
       null,
       normalized_name,
       normalized_role,
-      crypt(btrim(profile_pin), gen_salt('bf', 10)),
+      extensions.crypt(btrim(profile_pin), extensions.gen_salt('bf', 10)),
       coalesce(profile_is_active, true)
     )
     returning * into saved_member;
@@ -1636,7 +1636,7 @@ begin
       is_active = coalesce(profile_is_active, true),
       pin_code_hash = case
         when profile_pin is null or btrim(profile_pin) = '' then member_row.pin_code_hash
-        else crypt(btrim(profile_pin), gen_salt('bf', 10))
+        else extensions.crypt(btrim(profile_pin), extensions.gen_salt('bf', 10))
       end
     where member_row.id = profile_id
       and member_row.store_id = target_store_id

@@ -19,6 +19,7 @@ import type {
   SalesLedgerEntry,
   SessionRole,
   ShopPreset,
+  TrackingMode,
   UpdateProductInput
 } from "../types/pos";
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
@@ -88,6 +89,14 @@ interface POSState {
   createProduct: (input: CreateProductInput) => Product;
   updateProduct: (productId: string, input: UpdateProductInput) => Product | undefined;
   adjustStock: (productId: string, quantityChange: number, reason?: string) => InventoryMovement | undefined;
+  receiveStock: (
+    productId: string,
+    quantity: number,
+    unitCost: number,
+    reason?: string,
+    reference?: string
+  ) => InventoryMovement | undefined;
+  countStock: (productId: string, countedQuantity: number, reason?: string) => InventoryMovement | undefined;
   setProductsForActiveTenant: (products: Product[], visibility?: CatalogVisibility) => void;
   setActivityForActiveTenant: (activity: Pick<TenantInventorySnapshot, "inventoryMovements" | "salesLedger">) => void;
   addProductToCart: (product: Product, variant?: ProductVariant) => void;
@@ -302,6 +311,12 @@ function productColor(seed: string) {
   return palette[total % palette.length];
 }
 
+function normalizedTrackingModes(modes: TrackingMode[] | undefined): TrackingMode[] {
+  const allowed: TrackingMode[] = ["simple", "variant", "batch", "expiry", "serial", "warranty"];
+  const uniqueModes = Array.from(new Set((modes ?? []).filter((mode): mode is TrackingMode => allowed.includes(mode))));
+  return uniqueModes.length ? uniqueModes : ["simple"];
+}
+
 function movementFor(
   product: Product,
   quantityChange: number,
@@ -309,7 +324,8 @@ function movementFor(
   reason: string,
   tenantId?: string,
   storeId?: string,
-  branchId?: string
+  branchId?: string,
+  details: Partial<Pick<InventoryMovement, "movementType" | "unitCost" | "reference">> = {}
 ): InventoryMovement {
   return {
     id: crypto.randomUUID(),
@@ -320,11 +336,12 @@ function movementFor(
     productName: product.name,
     sku: product.sku,
     counterId: product.counterId,
-    movementType: quantityChange >= 0 ? "receive" : "adjustment",
+    movementType: details.movementType ?? (quantityChange >= 0 ? "receive" : "adjustment"),
     quantityChange,
     quantityAfter,
-    unitCost: product.cost,
+    unitCost: details.unitCost ?? product.cost,
     reason,
+    reference: details.reference?.trim() || undefined,
     createdAt: new Date().toISOString()
   };
 }
@@ -896,7 +913,7 @@ export const usePOSStore = create<POSState>()(
           cost,
           stock,
           lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
-          trackingModes: ["simple"],
+          trackingModes: normalizedTrackingModes(input.trackingModes),
           color: input.color || productColor(`${name}-${sku}`)
         };
 
@@ -946,7 +963,7 @@ export const usePOSStore = create<POSState>()(
               price: Math.max(0, boundedNumber(input.price)),
               cost: Math.max(0, boundedNumber(input.cost)),
               lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
-              trackingModes: ["simple"],
+              trackingModes: normalizedTrackingModes(input.trackingModes),
               color: input.color || product.color
             };
             return updatedProduct;
@@ -994,7 +1011,8 @@ export const usePOSStore = create<POSState>()(
               reason?.trim() || "Stock adjustment",
               activeTenant.tenantId,
               activeTenant.storeId,
-              activeTenant.branchId
+              activeTenant.branchId,
+              { movementType: "adjustment" }
             );
             return {
               ...product,
@@ -1016,6 +1034,67 @@ export const usePOSStore = create<POSState>()(
           };
         });
         return movement;
+      },
+      receiveStock: (productId, quantity, unitCost, reason, reference) => {
+        const receivedQuantity = boundedNumber(quantity);
+        const receivedUnitCost = boundedNumber(unitCost, -1);
+        const currentProduct = get().products.find((product) => product.id === productId);
+        if (!currentProduct || receivedQuantity <= 0 || receivedUnitCost < 0) {
+          return undefined;
+        }
+
+        let movement: InventoryMovement | undefined;
+        set((state) => {
+          const activeTenant = currentTenantInventory(state);
+          const products = state.products.map((product) => {
+            if (product.id !== productId) {
+              return product;
+            }
+
+            const nextStock = product.stock + receivedQuantity;
+            const weightedUnitCost = nextStock > 0
+              ? Math.round(((product.stock * product.cost + receivedQuantity * receivedUnitCost) / nextStock) * 100) / 100
+              : receivedUnitCost;
+            const updatedProduct = { ...product, stock: nextStock, cost: weightedUnitCost };
+            movement = movementFor(
+              updatedProduct,
+              receivedQuantity,
+              nextStock,
+              reason?.trim() || "Stock received",
+              activeTenant.tenantId,
+              activeTenant.storeId,
+              activeTenant.branchId,
+              {
+                movementType: "receive",
+                unitCost: receivedUnitCost,
+                reference
+              }
+            );
+            return updatedProduct;
+          });
+
+          return {
+            products,
+            inventoryMovements: movement ? [movement, ...state.inventoryMovements] : state.inventoryMovements,
+            tenantInventory: {
+              ...activeTenant.tenantInventory,
+              [activeTenant.tenantId]: {
+                products,
+                inventoryMovements: movement ? [movement, ...state.inventoryMovements] : state.inventoryMovements,
+                salesLedger: state.salesLedger
+              }
+            }
+          };
+        });
+        return movement;
+      },
+      countStock: (productId, countedQuantity, reason) => {
+        const product = get().products.find((candidate) => candidate.id === productId);
+        const counted = boundedNumber(countedQuantity, -1);
+        if (!product || counted < 0 || counted === product.stock) {
+          return undefined;
+        }
+        return get().adjustStock(productId, counted - product.stock, reason?.trim() || "Stock count adjustment");
       },
       setProductsForActiveTenant: (products, visibility = "owner") =>
         set((state) => {

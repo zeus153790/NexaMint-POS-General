@@ -186,7 +186,7 @@ describe("POS store behavior", () => {
       cost: 625,
       stock: 4,
       lowStockThreshold: 1,
-      trackingModes: ["simple"]
+      trackingModes: ["simple", "warranty"]
     });
 
     usePOSStore.setState({
@@ -611,7 +611,7 @@ describe("POS store behavior", () => {
       stock: 20,
       price: 5500,
       cost: 3000,
-      trackingModes: ["simple"]
+      trackingModes: ["simple", "warranty"]
     });
     expect(usePOSStore.getState().inventoryMovements).toHaveLength(originalMovementCount);
     expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.stock).toBe(20);
@@ -699,6 +699,64 @@ describe("POS store behavior", () => {
       quantityChange: -3,
       quantityAfter: 7,
       reason: "Damaged"
+    });
+  });
+
+  it("receives stock at a weighted cost with an auditable supplier reference", () => {
+    const product = usePOSStore.getState().createProduct({
+      name: "Weighted-cost item",
+      sku: "COST-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 3000,
+      cost: 1000,
+      stock: 10,
+      lowStockThreshold: 2,
+      trackingModes: ["simple"]
+    });
+
+    const movement = usePOSStore.getState().receiveStock(
+      product.id,
+      5,
+      1600,
+      "Supplier delivery",
+      "INV-2026-001"
+    );
+
+    expect(movement).toMatchObject({
+      productId: product.id,
+      movementType: "receive",
+      quantityChange: 5,
+      quantityAfter: 15,
+      unitCost: 1600,
+      reference: "INV-2026-001"
+    });
+    expect(usePOSStore.getState().products.find((item) => item.id === product.id)).toMatchObject({
+      stock: 15,
+      cost: 1200
+    });
+  });
+
+  it("posts a stock count only when the shelf quantity changed", () => {
+    const product = usePOSStore.getState().createProduct({
+      name: "Counted item",
+      sku: "COUNT-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 3000,
+      cost: 1000,
+      stock: 10,
+      lowStockThreshold: 2,
+      trackingModes: ["simple"]
+    });
+
+    expect(usePOSStore.getState().countStock(product.id, 10, "Morning count")).toBeUndefined();
+
+    expect(usePOSStore.getState().countStock(product.id, 7, "Morning count")).toMatchObject({
+      movementType: "adjustment",
+      quantityChange: -3,
+      quantityAfter: 7,
+      reason: "Morning count"
     });
   });
 

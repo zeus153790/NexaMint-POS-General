@@ -17,12 +17,12 @@ begin
     raise exception 'Only the shop owner can register a cashier terminal';
   end if;
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.cashier_terminal_devices (store_id, label, token_hash)
   values (
     target_store_id,
     left(coalesce(nullif(btrim(terminal_label), ''), 'POS terminal'), 120),
-    encode(digest(raw_token, 'sha256'), 'hex')
+    encode(extensions.digest(raw_token, 'sha256'), 'hex')
   );
 
   return query select raw_token;
@@ -171,7 +171,7 @@ begin
   into active_session
   from public.cashier_terminal_sessions session
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
   limit 1
@@ -257,7 +257,7 @@ begin
   into active_session
   from public.cashier_terminal_sessions session
   where session.store_id = target_store_id
-    and session.token_hash = encode(digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
+    and session.token_hash = encode(extensions.digest(coalesce(terminal_token, ''), 'sha256'), 'hex')
     and session.expires_at > now()
     and session.revoked_at is null
   limit 1;

@@ -70,13 +70,17 @@ const managerReturnNavItem: NavItem = { id: "returns", label: "Returns", icon: R
 
 const adminNavItem: NavItem = {
   id: "admin",
-  label: "Owner Admin",
+  label: "Platform Admin",
   icon: ShieldCheck
 };
 
 const superAdminNavItems: NavItem[] = [
   adminNavItem
 ];
+
+// Shared shop terminals should not remain open indefinitely when a cashier
+// walks away, while normal scanning and checkout interactions keep them awake.
+const TERMINAL_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 
 const viewMeta: Record<View, { eyebrow: string; title: string; description: string }> = {
   admin: {
@@ -97,7 +101,7 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
   inventory: {
     eyebrow: "Stock control",
     title: "Stock",
-    description: "Receive stock, adjust quantities, and review movement history for this shop only."
+    description: "Receive supplier stock with invoice references, post count corrections, and record accountable write-offs for this shop only."
   },
   reports: {
     eyebrow: "Owner reports",
@@ -369,6 +373,12 @@ function App() {
   }, [refreshOwnerBranchData]);
 
   useEffect(() => {
+    const refresh = () => void refreshOwnerBranchData();
+    window.addEventListener("nexamint:remote-data-synced", refresh);
+    return () => window.removeEventListener("nexamint:remote-data-synced", refresh);
+  }, [refreshOwnerBranchData]);
+
+  useEffect(() => {
     if (!isUnlocked || sessionRole !== "client" || !isSupabaseConfigured) {
       return;
     }
@@ -387,6 +397,60 @@ function App() {
     }, delay + 100);
     return () => window.clearTimeout(timer);
   }, [isUnlocked, lockTerminal, sessionRole, terminalSession?.expiresAt]);
+
+  useEffect(() => {
+    if (!isUnlocked || sessionRole !== "client" || !isSupabaseConfigured || !terminalSession) {
+      return;
+    }
+
+    let idleTimer: number | undefined;
+    let lastActivityAt = Date.now();
+    let disposed = false;
+
+    const lockForInactivity = () => {
+      if (disposed) {
+        return;
+      }
+      clearCashierTerminalSession();
+      lockTerminal();
+    };
+
+    const scheduleIdleLock = () => {
+      window.clearTimeout(idleTimer);
+      const remaining = TERMINAL_IDLE_TIMEOUT_MS - (Date.now() - lastActivityAt);
+      idleTimer = window.setTimeout(lockForInactivity, Math.max(0, remaining));
+    };
+
+    const recordActivity = () => {
+      lastActivityAt = Date.now();
+      scheduleIdleLock();
+    };
+
+    const recheckIdleTime = () => {
+      if (Date.now() - lastActivityAt >= TERMINAL_IDLE_TIMEOUT_MS) {
+        lockForInactivity();
+        return;
+      }
+      scheduleIdleLock();
+    };
+
+    scheduleIdleLock();
+    window.addEventListener("pointerdown", recordActivity, { passive: true });
+    window.addEventListener("keydown", recordActivity);
+    window.addEventListener("touchstart", recordActivity, { passive: true });
+    window.addEventListener("focus", recheckIdleTime);
+    document.addEventListener("visibilitychange", recheckIdleTime);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(idleTimer);
+      window.removeEventListener("pointerdown", recordActivity);
+      window.removeEventListener("keydown", recordActivity);
+      window.removeEventListener("touchstart", recordActivity);
+      window.removeEventListener("focus", recheckIdleTime);
+      document.removeEventListener("visibilitychange", recheckIdleTime);
+    };
+  }, [isUnlocked, lockTerminal, sessionRole, terminalSession?.token]);
 
   useEffect(() => {
     let disposed = false;

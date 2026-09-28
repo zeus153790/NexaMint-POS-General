@@ -81,7 +81,7 @@ begin
       and existing_member.id is distinct from profile_id
       and existing_member.role in ('cashier', 'manager')
       and existing_member.pin_code_hash is not null
-      and crypt(normalized_pin, existing_member.pin_code_hash) = existing_member.pin_code_hash
+      and extensions.crypt(normalized_pin, existing_member.pin_code_hash) = existing_member.pin_code_hash
   ) then
     raise exception 'This PIN is already assigned to another staff profile in this shop';
   end if;
@@ -93,7 +93,7 @@ begin
       null,
       normalized_name,
       normalized_role,
-      crypt(normalized_pin, gen_salt('bf', 10)),
+      extensions.crypt(normalized_pin, extensions.gen_salt('bf', 10)),
       coalesce(profile_is_active, true)
     )
     returning * into saved_profile;
@@ -105,7 +105,7 @@ begin
       is_active = coalesce(profile_is_active, true),
       pin_code_hash = case
         when normalized_pin is null then pin_code_hash
-        else crypt(normalized_pin, gen_salt('bf', 10))
+        else extensions.crypt(normalized_pin, extensions.gen_salt('bf', 10))
       end
     where id = profile_id
       and store_id = target_store_id
@@ -163,7 +163,7 @@ begin
   into matching_device
   from public.cashier_terminal_devices device
   where device.store_id = target_store_id
-    and device.token_hash = encode(digest(terminal_device_token, 'sha256'), 'hex')
+    and device.token_hash = encode(extensions.digest(terminal_device_token, 'sha256'), 'hex')
     and device.is_active = true
     and device.revoked_at is null
   limit 1
@@ -187,7 +187,7 @@ begin
     and member.pin_code_hash is not null
     and client.is_active = true
     and (client.trial_ends_at is null or client.trial_ends_at >= now())
-    and crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash;
+    and extensions.crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash;
 
   if matching_member_count > 1 then
     raise exception 'This PIN is assigned to more than one active staff profile. Ask the owner to change one PIN';
@@ -203,7 +203,7 @@ begin
     and member.pin_code_hash is not null
     and client.is_active = true
     and (client.trial_ends_at is null or client.trial_ends_at >= now())
-    and crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash
+    and extensions.crypt(supplied_pin, member.pin_code_hash) = member.pin_code_hash
   order by member.created_at, member.id
   limit 1;
 
@@ -223,7 +223,7 @@ begin
   where session.store_id = target_store_id
     and (session.expires_at <= now() or session.revoked_at is not null);
 
-  raw_token := encode(gen_random_bytes(32), 'hex');
+  raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   session_expiry := now() + interval '12 hours';
 
   insert into public.cashier_terminal_sessions (
@@ -238,7 +238,7 @@ begin
     target_store_id,
     matching_device.id,
     matching_member.id,
-    encode(digest(raw_token, 'sha256'), 'hex'),
+    encode(extensions.digest(raw_token, 'sha256'), 'hex'),
     session_expiry,
     now()
   );
