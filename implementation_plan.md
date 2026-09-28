@@ -4,27 +4,19 @@ A production-ready, general-purpose Point-of-Sale system built as a **PWA (Progr
 
 ---
 
-## Implementation Status — Phase 1 Starter
+## Current Retail Release Boundary
 
-The workspace now contains a working React/Vite POS starter that implements the first practical layer of this plan:
+This document is the long-term roadmap, not a claim that every planned module is ready to sell. The current NexaMint POS retail release supports:
 
-- Modular shop presets and per-store module toggles.
-- Counter/department filtering for products and reports.
-- Manual item entry, product tile sales, camera scanner modal, and hardware scanner listener.
-- Offline transaction queue using IndexedDB so sales can be saved while internet is down.
-- Browser receipt printing plus a WebSerial ESC/POS thermal-printer path.
-- Product tracking fields for variants, batch, expiry, serial number, and warranty.
-- Supabase schema draft in `supabase/migrations/0001_general_pos_core.sql` with explicit grants and RLS.
-- Owner-admin side added for Zeus-style client creation and module assignment, based on the previous restaurant POS `super_admin` flow.
-- Client terminal side now loads the active client's preset, modules, counters, and PIN.
-- Supabase Edge Function scaffold added for production-style client provisioning: create Auth owner, store, platform client, modules, preset settings, and counters from the owner admin side.
-- Owner admin refresh and remote update paths added: provisioned clients can be loaded from Supabase, module toggles can push to `platform_clients` + `store_modules`, and activation status can push to Supabase.
-- Supabase owner-admin login added: a real Auth user with `app_metadata.role = "super_admin"` can open the owner admin side.
-- Provisioned client-owner login added: client owners can sign in, load their store/modules/counters/cashier PIN, then open their terminal with the cashier PIN.
-- Offline sale sync upgraded from event-only storage to `public.record_offline_transaction(jsonb)`, which writes queued sales into `transactions`, `transaction_items`, `payments`, and `offline_sync_events` under RLS.
-- Production setup checklist added in `docs/supabase-production-setup.md`.
-- Production RLS tightened so client owners can read assigned modules/preset settings but cannot grant themselves paid modules; only `super_admin` can change `platform_clients.modules` and `store_modules`.
-- Supabase smoke test added for backend readiness, including optional full flow for super-admin provisioning, client-owner login, module write protection, and offline sale sync.
+- Tenant-isolated shops, platform provisioning, shop presets, counters, products, simple quantity stock, low-stock alerts, and gross-profit reporting.
+- Fast manual, hardware, and camera barcode/QR selling, continuous scanning, payment confirmation, browser receipt printing, and optional WebSerial ESC/POS printing.
+- IndexedDB-first offline sale queue, server-side product/price/cost validation on sync, and idempotent receipt reconciliation.
+- One-time owner device registration followed by named cashier/manager PIN terminal sessions, open/close cash shifts, manager discounts, and manager receipt-based returns with optional restocking.
+- Shop-owner control of products, stock, counters, staff, and reports; platform-admin control of paid modules and client provisioning.
+
+Variants, batches, expiry, serial/warranty, loyalty, suppliers, promotions, phone companion scanning, and automated payment-provider verification remain roadmap work. Branches now use a shared catalog with branch-scoped stock, staff assignments, terminals, shifts, sales, inventory movements, and owner-only transfers; the workflow is available only where the Multi-branch module is licensed and the shop completes branch acceptance checks.
+
+Before a shop goes live, apply every migration in `supabase/migrations`, deploy `supabase/functions/create-platform-client`, complete the production checklist in `docs/supabase-production-setup.md`, and run the Supabase smoke test. The remaining sections below preserve the product roadmap and data-model direction.
 
 ---
 

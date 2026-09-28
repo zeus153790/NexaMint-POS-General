@@ -56,6 +56,8 @@ export interface Product {
   id: string;
   tenantId?: string;
   storeId?: string;
+  /** The branch whose available stock is represented by this catalog row. */
+  branchId?: string;
   name: string;
   nameMm?: string;
   sku: string;
@@ -88,12 +90,16 @@ export interface CreateProductInput {
   color?: string;
 }
 
-export type InventoryMovementType = "receive" | "adjustment" | "sale" | "return";
+/** Product edits deliberately exclude stock so every quantity change remains auditable. */
+export type UpdateProductInput = Omit<CreateProductInput, "stock">;
+
+export type InventoryMovementType = "receive" | "adjustment" | "sale" | "return" | "transfer";
 
 export interface InventoryMovement {
   id: string;
   tenantId?: string;
   storeId?: string;
+  branchId?: string;
   productId: string;
   variantId?: string;
   productName: string;
@@ -109,8 +115,11 @@ export interface InventoryMovement {
 
 export interface SalesLedgerEntry {
   id: string;
+  /** The local receipt ID keeps report rows together even when timestamps match. */
+  transactionId?: string;
   tenantId?: string;
   storeId?: string;
+  branchId?: string;
   productId: string;
   productName: string;
   sku: string;
@@ -154,7 +163,70 @@ export interface ShopPreset {
   trackingDefaults: TrackingMode[];
 }
 
-export type SessionRole = "super_admin" | "client";
+export type SessionRole = "super_admin" | "shop_owner" | "client";
+
+/** A PIN-backed terminal identity. It is not a browser credential. */
+export type CashierRole = "manager" | "cashier";
+
+/**
+ * A physical selling location within one shop. Products belong to the shop;
+ * their stock, sales, shifts, terminals, and staff access belong to a branch.
+ */
+export interface Branch {
+  id: string;
+  storeId: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  isActive: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashierProfile {
+  id: string;
+  storeId: string;
+  name: string;
+  role: CashierRole;
+  isActive: boolean;
+  /** Branches where this PIN is permitted to operate a registered terminal. */
+  branchIds: string[];
+  branchNames: string[];
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+/** Server-side metadata for a device allowed to open a cashier terminal. */
+export interface CashierTerminalDevice {
+  id: string;
+  storeId: string;
+  label: string;
+  branchId?: string;
+  branchName?: string;
+  isActive: boolean;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+}
+
+export interface CashShift {
+  id: string;
+  storeId: string;
+  cashierMemberId: string;
+  cashierName: string;
+  branchId?: string;
+  branchName?: string;
+  openedAt: string;
+  openingFloat: number;
+  status: "open" | "closed";
+  expectedCash?: number;
+  countedCash?: number;
+  variance?: number;
+  note?: string;
+  closedAt?: string;
+}
 
 export interface ClientAccount {
   id: string;
@@ -198,6 +270,8 @@ export interface PaymentRecord {
   method: PaymentMethod;
   amount: number;
   reference?: string;
+  receivedAmount?: number;
+  changeAmount?: number;
 }
 
 export interface POSTransaction {
@@ -206,6 +280,12 @@ export interface POSTransaction {
   storeName: string;
   transactionNumber: string;
   cashierName: string;
+  /** Bound to the terminal branch before the transaction enters the offline queue. */
+  branchId?: string;
+  branchName?: string;
+  /** Set by the terminal, then verified against the store's shift on sync. */
+  cashierMemberId?: string;
+  cashShiftId?: string;
   createdAt: string;
   items: CartItem[];
   totals: CartTotals;

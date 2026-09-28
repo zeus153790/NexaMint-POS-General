@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { demoProducts } from "../data/demoProducts";
 import { defaultPreset, shopPresets } from "../data/presets";
+import type { Branch } from "../types/pos";
 import { POS_MODULES } from "../types/pos";
 import { calculateCartTotals, canClientOpen, usePOSStore } from "./posStore";
 
@@ -95,10 +96,8 @@ describe("shop presets", () => {
     );
   });
 
-  it("default preset supports all advanced tracking modes", () => {
-    expect(defaultPreset.trackingDefaults).toEqual(
-      expect.arrayContaining(["simple", "variant", "batch", "expiry", "serial", "warranty"])
-    );
+  it("default preset uses the supported simple-stock model", () => {
+    expect(defaultPreset.trackingDefaults).toEqual(["simple"]);
   });
 });
 
@@ -117,7 +116,13 @@ describe("POS store behavior", () => {
       tenantInventory: {},
       clients: [],
       activeClientId: "",
+      branches: [],
+      activeBranchId: "",
       activeCounterId: "all",
+      search: "",
+      forceOffline: false,
+      storeName: "NexaMint POS",
+      cashierName: "Cashier 01",
       isUnlocked: false,
       sessionRole: "client"
     });
@@ -135,12 +140,12 @@ describe("POS store behavior", () => {
       setupFee: 150000,
       trialDays: 30,
       cashierPin: "7777",
-      notes: "Needs manual and variants."
+      notes: "Needs manual sales and receipts."
     });
 
     expect(usePOSStore.getState().clients[0].businessName).toBe("New Clothes Shop");
     expect(usePOSStore.getState().activeClientId).toBe(client.id);
-    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "variants", "browser_print"]);
+    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "browser_print"]);
   });
 
   it("owner admin unlock uses the super admin role", () => {
@@ -159,7 +164,170 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().isUnlocked).toBe(true);
   });
 
-  it("merges provisioned clients from Supabase and preserves local cashier PIN", () => {
+  it("clears owner-only costs, activity, and account metadata when a terminal is locked", () => {
+    const client = usePOSStore.getState().createClient({
+      businessName: "Secure Shop",
+      ownerName: "Owner",
+      ownerEmail: "owner@secure.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "1234"
+    });
+    const product = usePOSStore.getState().createProduct({
+      name: "Private-cost item",
+      sku: "SECURE-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 1000,
+      cost: 625,
+      stock: 4,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+
+    usePOSStore.setState({
+      isUnlocked: true,
+      sessionRole: "shop_owner",
+      inventoryMovements: [
+        {
+          id: "movement-private",
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          counterId: product.counterId,
+          movementType: "receive",
+          quantityChange: 4,
+          quantityAfter: 4,
+          unitCost: 625,
+          createdAt: new Date().toISOString()
+        }
+      ],
+      salesLedger: [
+        {
+          id: "ledger-private",
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          counterId: product.counterId,
+          quantity: 1,
+          revenue: 1000,
+          cost: 625,
+          grossProfit: 375,
+          createdAt: new Date().toISOString()
+        }
+      ]
+    });
+
+    usePOSStore.getState().lockTerminal();
+
+    const lockedState = usePOSStore.getState();
+    expect(lockedState.products.find((item) => item.id === product.id)?.cost).toBe(0);
+    expect(lockedState.inventoryMovements).toEqual([]);
+    expect(lockedState.salesLedger).toEqual([]);
+    expect(lockedState.tenantInventory[client.id]?.products.find((item) => item.id === product.id)?.cost).toBe(0);
+    expect(lockedState.tenantInventory[client.id]?.inventoryMovements).toEqual([]);
+    expect(lockedState.tenantInventory[client.id]?.salesLedger).toEqual([]);
+    expect(lockedState.clients).toHaveLength(1);
+    expect(lockedState.clients[0]).toMatchObject({ ownerName: "", ownerEmail: "" });
+
+    expect(usePOSStore.getState().unlockShopOwnerSession(client.id)).toBe(true);
+    expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.cost).toBe(0);
+    expect(usePOSStore.getState().inventoryMovements).toEqual([]);
+    expect(usePOSStore.getState().salesLedger).toEqual([]);
+
+    // A real owner sign-in refreshes private data from the owner-scoped API.
+    usePOSStore.getState().setProductsForActiveTenant([product], "owner");
+    usePOSStore.getState().setActivityForActiveTenant({
+      inventoryMovements: [
+        {
+          id: "movement-private-refreshed",
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          counterId: product.counterId,
+          movementType: "receive",
+          quantityChange: 4,
+          quantityAfter: 4,
+          unitCost: 625,
+          createdAt: new Date().toISOString()
+        }
+      ],
+      salesLedger: [
+        {
+          id: "ledger-private-refreshed",
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          counterId: product.counterId,
+          quantity: 1,
+          revenue: 1000,
+          cost: 625,
+          grossProfit: 375,
+          createdAt: new Date().toISOString()
+        }
+      ]
+    });
+    expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.cost).toBe(625);
+    expect(usePOSStore.getState().inventoryMovements).toHaveLength(1);
+    expect(usePOSStore.getState().salesLedger).toHaveLength(1);
+  });
+
+  it("keeps cashier sales free of owner cost and profit data until server sync", () => {
+    const client = usePOSStore.getState().createClient({
+      businessName: "Cashier-safe Shop",
+      ownerName: "Owner",
+      ownerEmail: "owner@cashier-safe.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "1234"
+    });
+    const product = usePOSStore.getState().createProduct({
+      name: "Cashier-safe item",
+      sku: "SAFE-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 1000,
+      cost: 625,
+      stock: 4,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+
+    usePOSStore.setState({ isUnlocked: true, sessionRole: "shop_owner" });
+    usePOSStore.getState().lockTerminal();
+    expect(usePOSStore.getState().unlockClientSession(client.id, "1234")).toBe(true);
+
+    const cashierProduct = usePOSStore.getState().products.find((item) => item.id === product.id);
+    expect(cashierProduct?.cost).toBe(0);
+    usePOSStore.getState().addProductToCart(cashierProduct!);
+
+    const entries = usePOSStore.getState().completeSale("2026-06-19T08:00:00.000Z", undefined, "cashier-sale");
+    const cashierState = usePOSStore.getState();
+    expect(entries[0]).toMatchObject({ cost: 0, grossProfit: 0 });
+    expect(cashierState.products.find((item) => item.id === product.id)).toMatchObject({ stock: 3, cost: 0 });
+    expect(cashierState.inventoryMovements).toEqual([]);
+    expect(cashierState.salesLedger).toEqual([]);
+    expect(cashierState.tenantInventory[client.id]?.products.find((item) => item.id === product.id)).toMatchObject({
+      stock: 3,
+      cost: 0
+    });
+    expect(cashierState.tenantInventory[client.id]?.salesLedger).toEqual([]);
+
+    expect(usePOSStore.getState().unlockShopOwnerSession(client.id)).toBe(true);
+    const ownerState = usePOSStore.getState();
+    expect(ownerState.products.find((item) => item.id === product.id)).toMatchObject({ stock: 3, cost: 0 });
+    expect(ownerState.salesLedger).toEqual([]);
+  });
+
+  it("merges provisioned clients without persisting a cashier PIN", () => {
     const localClient = usePOSStore.getState().createClient({
       businessName: "Remote Shop",
       ownerName: "Owner",
@@ -191,7 +359,7 @@ describe("POS store behavior", () => {
     expect(merged.id).toBe("platform-client-id");
     expect(merged.authUserId).toBe("auth-user-id");
     expect(merged.storeId).toBe("store-id");
-    expect(merged.cashierPin).toBe("8642");
+    expect(merged.cashierPin).toBe("");
     expect(merged.modules).toEqual(["manual_sales", "camera_scan", "browser_print"]);
   });
 
@@ -227,6 +395,7 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().clients[0].id).toBe(secondClient.id);
     expect(usePOSStore.getState().clients.some((client) => client.id === firstClient.id)).toBe(false);
     expect(usePOSStore.getState().activeClientId).toBe(secondClient.id);
+    expect(Object.keys(usePOSStore.getState().tenantInventory)).toEqual([secondClient.id]);
   });
 
   it("keeps product catalogs separated per client tenant", () => {
@@ -274,6 +443,90 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().products.some((product) => product.id === firstProduct.id)).toBe(true);
   });
 
+  it("fails closed between branches and tags branch stock activity", () => {
+    const client = usePOSStore.getState().createClient({
+      businessName: "Branch-safe Shop",
+      ownerName: "Owner",
+      ownerEmail: "owner@branch-safe.test",
+      plan: "growth",
+      presetId: defaultPreset.id,
+      modules: [...defaultPreset.modules, "multi_branch"],
+      monthlyPrice: 90000,
+      setupFee: 200000,
+      trialDays: 30,
+      cashierPin: "1234"
+    });
+    const now = "2026-09-27T00:00:00.000Z";
+    const mainBranch: Branch = {
+      id: "branch-main",
+      storeId: client.id,
+      name: "Main branch",
+      code: "MAIN",
+      isActive: true,
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now
+    };
+    const secondBranch: Branch = {
+      id: "branch-east",
+      storeId: client.id,
+      name: "East branch",
+      code: "EAST",
+      isActive: true,
+      isDefault: false,
+      createdAt: now,
+      updatedAt: now
+    };
+    const foreignBranch: Branch = {
+      id: "branch-foreign",
+      storeId: "another-shop",
+      name: "Another shop",
+      isActive: true,
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    usePOSStore.getState().setBranches([mainBranch, secondBranch, foreignBranch], mainBranch.id);
+    usePOSStore.setState({ isUnlocked: true, sessionRole: "shop_owner" });
+
+    const product = usePOSStore.getState().createProduct({
+      name: "Branch item",
+      sku: "BRANCH-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 3000,
+      cost: 1200,
+      stock: 3,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+    usePOSStore.getState().addProductToCart(product);
+    const saleEntries = usePOSStore.getState().completeSale(now, undefined, "branch-sale");
+
+    expect(product.branchId).toBe(mainBranch.id);
+    expect(saleEntries[0]).toMatchObject({ branchId: mainBranch.id, transactionId: "branch-sale" });
+    expect(usePOSStore.getState().inventoryMovements).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ branchId: mainBranch.id, movementType: "receive" }),
+        expect.objectContaining({ branchId: mainBranch.id, movementType: "sale" })
+      ])
+    );
+
+    usePOSStore.getState().setActiveBranch(secondBranch.id);
+    const eastState = usePOSStore.getState();
+    expect(eastState.activeBranchId).toBe(secondBranch.id);
+    expect(eastState.products).toEqual([]);
+    expect(eastState.inventoryMovements).toEqual([]);
+    expect(eastState.salesLedger).toEqual([]);
+    expect(eastState.cart).toEqual([]);
+    expect(eastState.discount).toBe(0);
+    expect(eastState.branches.map((branch) => branch.id)).toEqual([mainBranch.id, secondBranch.id]);
+
+    usePOSStore.getState().setActiveBranch(foreignBranch.id);
+    expect(usePOSStore.getState().activeBranchId).toBe(secondBranch.id);
+  });
+
   it("updates modules for the active client", () => {
     const client = usePOSStore.getState().createClient({
       businessName: "Mini Client",
@@ -288,14 +541,14 @@ describe("POS store behavior", () => {
       cashierPin: "4444"
     });
 
-    usePOSStore.getState().updateClientModules(client.id, ["manual_sales", "camera_scan", "batch_expiry"]);
+    usePOSStore.getState().updateClientModules(client.id, ["manual_sales", "camera_scan", "hardware_scan"]);
 
     expect(usePOSStore.getState().clients[0].modules).toEqual([
       "manual_sales",
       "camera_scan",
-      "batch_expiry"
+      "hardware_scan"
     ]);
-    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "camera_scan", "batch_expiry"]);
+    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "camera_scan", "hardware_scan"]);
   });
 
   it("creates products with opening stock movement", () => {
@@ -320,6 +573,102 @@ describe("POS store behavior", () => {
       quantityAfter: 20,
       movementType: "receive"
     });
+  });
+
+  it("updates product catalog details without changing stock history", () => {
+    const product = usePOSStore.getState().createProduct({
+      name: "Original cable",
+      sku: "CAB-001",
+      barcode: "1234567890",
+      counterId: defaultPreset.counters[0].id,
+      category: "Accessories",
+      price: 5000,
+      cost: 2800,
+      stock: 20,
+      lowStockThreshold: 5,
+      trackingModes: ["simple"]
+    });
+    const originalMovementCount = usePOSStore.getState().inventoryMovements.length;
+
+    const updated = usePOSStore.getState().updateProduct(product.id, {
+      name: "Revised cable",
+      sku: "CAB-002",
+      barcode: "0987654321",
+      counterId: defaultPreset.counters[0].id,
+      category: "Electronics",
+      price: 5500,
+      cost: 3000,
+      lowStockThreshold: 3,
+      trackingModes: ["simple", "warranty"],
+      color: "#2563eb"
+    });
+
+    expect(updated).toMatchObject({
+      id: product.id,
+      name: "Revised cable",
+      sku: "CAB-002",
+      barcode: "0987654321",
+      stock: 20,
+      price: 5500,
+      cost: 3000,
+      trackingModes: ["simple"]
+    });
+    expect(usePOSStore.getState().inventoryMovements).toHaveLength(originalMovementCount);
+    expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.stock).toBe(20);
+  });
+
+  it("does not update a product from another tenant catalog", () => {
+    const firstClient = usePOSStore.getState().createClient({
+      businessName: "Editable Tenant",
+      ownerName: "Owner",
+      ownerEmail: "owner@editable.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "1111"
+    });
+    const firstProduct = usePOSStore.getState().createProduct({
+      name: "Tenant protected item",
+      sku: "TENANT-PROTECTED",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 1000,
+      cost: 500,
+      stock: 2,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+    usePOSStore.getState().createClient({
+      businessName: "Other Tenant",
+      ownerName: "Owner",
+      ownerEmail: "owner@other-tenant.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "2222"
+    });
+
+    expect(
+      usePOSStore.getState().updateProduct(firstProduct.id, {
+        name: "Should not update",
+        sku: "WRONG-TENANT",
+        counterId: defaultPreset.counters[0].id,
+        category: "General",
+        price: 1,
+        cost: 0,
+        lowStockThreshold: 0,
+        trackingModes: ["simple"]
+      })
+    ).toBeUndefined();
+
+    usePOSStore.getState().setActiveClient(firstClient.id);
+    expect(usePOSStore.getState().products.find((item) => item.id === firstProduct.id)?.name).toBe("Tenant protected item");
   });
 
   it("adjusts stock and records movement history", () => {
@@ -427,6 +776,52 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().sessionRole).toBe("client");
   });
 
+  it("requires a verified Supabase PIN for provisioned clients", () => {
+    const localClient = usePOSStore.getState().createClient({
+      businessName: "Provisioned Client",
+      ownerName: "Owner",
+      ownerEmail: "owner@provisioned.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "2468"
+    });
+
+    usePOSStore.getState().updateClientProvisioning(localClient.id, {
+      storeId: "store-id",
+      authUserId: "auth-user-id",
+      provisionStatus: "provisioned",
+      provisionError: undefined
+    });
+
+    expect(usePOSStore.getState().unlockClientSession(localClient.id, "2468")).toBe(false);
+    expect(usePOSStore.getState().isUnlocked).toBe(false);
+
+    expect(usePOSStore.getState().unlockVerifiedClientSession(localClient.id)).toBe(true);
+    expect(usePOSStore.getState().sessionRole).toBe("client");
+  });
+
+  it("opens a verified owner's management workspace with the shop-owner role", () => {
+    const client = usePOSStore.getState().createClient({
+      businessName: "Owner Workspace",
+      ownerName: "Owner",
+      ownerEmail: "owner@workspace.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "2468"
+    });
+
+    expect(usePOSStore.getState().unlockShopOwnerSession(client.id)).toBe(true);
+    expect(usePOSStore.getState().sessionRole).toBe("shop_owner");
+  });
+
   it("adds scanned barcode products to the cart", () => {
     const product = usePOSStore.getState().addByScannedCode("8850001000010");
 
@@ -462,13 +857,11 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().cart[0].productName).toBe("UPC Test Item");
   });
 
-  it("adds scanned variant SKUs with variant pricing", () => {
+  it("does not resolve legacy variant codes when variants are not issued", () => {
     const product = usePOSStore.getState().addByScannedCode("CLO-TS-L-NVY");
-    const line = usePOSStore.getState().cart[0];
 
-    expect(product?.name).toBe("Cotton T-Shirt");
-    expect(line.variantLabel).toBe("Size L / Navy");
-    expect(line.unitPrice).toBe(19500);
+    expect(product).toBeUndefined();
+    expect(usePOSStore.getState().cart).toEqual([]);
   });
 
   it("completes a sale by reducing stock and calculating gross profit", () => {
@@ -484,6 +877,7 @@ describe("POS store behavior", () => {
       trackingModes: ["simple"]
     });
 
+    usePOSStore.setState({ isUnlocked: true, sessionRole: "shop_owner" });
     usePOSStore.getState().addProductToCart(product);
     usePOSStore.getState().updateQuantity(`${product.id}:base`, 2);
     const entries = usePOSStore.getState().completeSale("2026-06-19T08:00:00.000Z");
@@ -502,5 +896,62 @@ describe("POS store behavior", () => {
       quantityChange: -2,
       quantityAfter: 3
     });
+  });
+
+  it("records gross profit after the sale discount is applied", () => {
+    const product = usePOSStore.getState().createProduct({
+      name: "Discounted Item",
+      sku: "DISC-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 1000,
+      cost: 600,
+      stock: 4,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+
+    usePOSStore.setState({ isUnlocked: true, sessionRole: "shop_owner" });
+    usePOSStore.getState().addProductToCart(product);
+    usePOSStore.getState().updateQuantity(`${product.id}:base`, 2);
+    const entries = usePOSStore.getState().completeSale(
+      "2026-06-19T08:00:00.000Z",
+      undefined,
+      "discounted-sale",
+      300
+    );
+
+    expect(entries[0]).toMatchObject({
+      revenue: 1700,
+      cost: 1200,
+      grossProfit: 500
+    });
+    expect(usePOSStore.getState().salesLedger[0]).toMatchObject({
+      revenue: 1700,
+      cost: 1200,
+      grossProfit: 500
+    });
+  });
+
+  it("rejects a checkout snapshot when stock changed after the cart was prepared", () => {
+    const product = usePOSStore.getState().createProduct({
+      name: "Last Unit",
+      sku: "LAST-001",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 2000,
+      cost: 900,
+      stock: 1,
+      lowStockThreshold: 1,
+      trackingModes: ["simple"]
+    });
+
+    usePOSStore.getState().addProductToCart(product);
+    const checkoutSnapshot = usePOSStore.getState().cart.map((item) => ({ ...item }));
+    expect(usePOSStore.getState().adjustStock(product.id, -1, "Damaged before payment")).toBeDefined();
+
+    expect(usePOSStore.getState().completeSale(undefined, checkoutSnapshot, "retry-safe-id")).toEqual([]);
+    expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.stock).toBe(0);
+    expect(usePOSStore.getState().salesLedger).toHaveLength(0);
   });
 });

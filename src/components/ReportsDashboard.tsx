@@ -108,7 +108,9 @@ export function ReportsDashboard() {
     const cost = filteredLedger.reduce((sum, entry) => sum + entry.cost, 0);
     const grossProfit = revenue - cost;
     const quantitySold = filteredLedger.reduce((sum, entry) => sum + entry.quantity, 0);
-    const saleCount = new Set(filteredLedger.map((entry) => entry.createdAt)).size;
+    const saleCount = new Set(
+      filteredLedger.map((entry) => entry.transactionId ?? `${entry.createdAt}:${entry.id}`)
+    ).size;
     const inventoryCost = products.reduce((sum, product) => sum + product.stock * product.cost, 0);
     const inventoryRetail = products.reduce((sum, product) => sum + product.stock * product.price, 0);
     const lowStock = products.filter((product) => product.stock <= product.lowStockThreshold);
@@ -187,9 +189,12 @@ export function ReportsDashboard() {
     >();
 
     for (const entry of filteredLedger) {
-      const current = grouped.get(entry.createdAt) ?? {
-        key: entry.createdAt,
-        orderId: `#NX-${new Date(entry.createdAt).getTime().toString().slice(-7)}`,
+      const transactionKey = entry.transactionId ?? `${entry.createdAt}:${entry.id}`;
+      const current = grouped.get(transactionKey) ?? {
+        key: transactionKey,
+        orderId: entry.transactionId
+          ? `#NX-${entry.transactionId.replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase()}`
+          : `#NX-${new Date(entry.createdAt).getTime().toString().slice(-7)}`,
         createdAt: entry.createdAt,
         items: [],
         quantity: 0,
@@ -207,7 +212,7 @@ export function ReportsDashboard() {
       current.grossProfit += entry.grossProfit;
       current.counters.add(counterNames.get(entry.counterId) ?? "General");
       current.categories.add(productMeta.get(entry.productId)?.category ?? "Manual");
-      grouped.set(entry.createdAt, current);
+      grouped.set(transactionKey, current);
     }
 
     return Array.from(grouped.values()).sort(

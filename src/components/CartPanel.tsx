@@ -1,4 +1,8 @@
-import { Minus, Plus, ReceiptText, Trash2 } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Minus, Plus, ReceiptText, ShieldCheck, Trash2 } from "lucide-react";
+import { isSupabaseUuid } from "../services/catalogService";
+import { isSupabaseConfigured } from "../services/supabase";
+import { getCashierTerminalSession } from "../services/terminalSession";
 import { usePOSStore } from "../stores/posStore";
 import type { CartTotals } from "../types/pos";
 import { formatMoney } from "../utils/currency";
@@ -14,6 +18,28 @@ export function CartPanel({ totals }: CartPanelProps) {
   const clearCart = usePOSStore((state) => state.clearCart);
   const discount = usePOSStore((state) => state.discount);
   const setDiscount = usePOSStore((state) => state.setDiscount);
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
+  const activeClient = useMemo(
+    () => clients.find((client) => client.id === activeClientId),
+    [activeClientId, clients]
+  );
+  const cashierSession = getCashierTerminalSession(activeClient?.storeId);
+  const isManagedCashier = Boolean(
+    sessionRole === "client" &&
+      isSupabaseConfigured &&
+      activeClient?.storeId &&
+      isSupabaseUuid(activeClient.storeId) &&
+      cashierSession
+  );
+  const canApplyDiscount = !isManagedCashier || cashierSession?.cashierRole === "manager";
+
+  useEffect(() => {
+    if (!canApplyDiscount && discount > 0) {
+      setDiscount(0);
+    }
+  }, [canApplyDiscount, discount, setDiscount]);
 
   return (
     <section className="cart-panel">
@@ -57,13 +83,18 @@ export function CartPanel({ totals }: CartPanelProps) {
       </div>
 
       <label className="discount-field">
-        Discount
+        <span>
+          Discount
+          {!canApplyDiscount && <ShieldCheck size={15} aria-label="Manager approval required" />}
+        </span>
         <input
           inputMode="numeric"
           value={discount || ""}
           onChange={(event) => setDiscount(Number(event.target.value) || 0)}
           placeholder="0"
+          disabled={!canApplyDiscount}
         />
+        {!canApplyDiscount && <small>Manager PIN required for discounts.</small>}
       </label>
 
       <footer className="cart-totals">

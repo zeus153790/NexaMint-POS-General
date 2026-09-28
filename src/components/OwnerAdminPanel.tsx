@@ -12,7 +12,10 @@ import {
   Store,
   UserRound
 } from "lucide-react";
-import { shopPresets } from "../data/presets";
+import { SELLABLE_POS_MODULES, supportedModules } from "../data/capabilities";
+import { moduleNames } from "../data/moduleLabels";
+import { shopPresets, supportedPresetModules } from "../data/presets";
+import { isSupabaseConfigured } from "../services/supabase";
 import {
   listPlatformClients,
   provisionPlatformClient,
@@ -20,30 +23,8 @@ import {
   updatePlatformClientStatus
 } from "../services/platformClientService";
 import { usePOSStore } from "../stores/posStore";
-import { POS_MODULES, type ClientAccount, type PosModule } from "../types/pos";
+import type { ClientAccount, PosModule } from "../types/pos";
 import { formatMoney } from "../utils/currency";
-
-interface OwnerAdminPanelProps {
-  onOpenClient: () => void;
-}
-
-const moduleNames: Record<PosModule, string> = {
-  manual_sales: "Manual Sales",
-  camera_scan: "Camera Scan",
-  hardware_scan: "Hardware Scanner",
-  companion_scanner: "Phone Scanner",
-  variants: "Variants",
-  batch_expiry: "Batch / Expiry",
-  serial_warranty: "Serial / Warranty",
-  counters: "Counters",
-  loyalty: "Loyalty",
-  suppliers: "Suppliers",
-  promotions: "Promotions",
-  reports: "Reports",
-  multi_branch: "Multi-Branch",
-  browser_print: "Browser Print",
-  escpos_print: "ESC/POS Print"
-};
 
 function daysLeft(value: string) {
   const diff = new Date(value).getTime() - Date.now();
@@ -58,7 +39,7 @@ function createInitialForm() {
     ownerEmail: "",
     plan: "starter" as ClientAccount["plan"],
     presetId: preset.id,
-    modules: preset.modules,
+    modules: supportedPresetModules(preset),
     monthlyPrice: 70000,
     setupFee: 200000,
     trialDays: 30,
@@ -68,12 +49,11 @@ function createInitialForm() {
   };
 }
 
-export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
+export function OwnerAdminPanel() {
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const createClient = usePOSStore((state) => state.createClient);
   const mergeClients = usePOSStore((state) => state.mergeClients);
-  const setActiveClient = usePOSStore((state) => state.setActiveClient);
   const updateClientModules = usePOSStore((state) => state.updateClientModules);
   const updateClientProvisioning = usePOSStore((state) => state.updateClientProvisioning);
   const toggleClientActive = usePOSStore((state) => state.toggleClientActive);
@@ -96,9 +76,22 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
 
   const submitClient = async () => {
     if (!form.businessName.trim() || !form.ownerEmail.trim()) {
+      setProvisionNote("Business name and owner email are required.");
       return;
     }
-    const client = createClient(form);
+    if (!/^\d{4,12}$/.test(form.cashierPin.trim())) {
+      setProvisionNote("Cashier PIN must be 4 to 12 digits.");
+      return;
+    }
+    if (form.ownerPassword && form.ownerPassword.length < 8) {
+      setProvisionNote("Owner account password must have at least eight characters.");
+      return;
+    }
+    if (isSupabaseConfigured && !form.ownerPassword) {
+      setProvisionNote("Enter an owner account password to provision this shop in Supabase.");
+      return;
+    }
+    const client = createClient({ ...form, modules: supportedModules(form.modules) });
     setSelectedClientId(client.id);
     setProvisionNote("Client saved locally.");
 
@@ -184,11 +177,6 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
     }
   };
 
-  const openClient = (clientId: string) => {
-    setActiveClient(clientId);
-    onOpenClient();
-  };
-
   return (
     <section className="owner-admin-shell">
       <div className="owner-admin-hero">
@@ -261,7 +249,7 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
                   setForm((current) => ({
                     ...current,
                     presetId: nextPreset.id,
-                    modules: nextPreset.modules
+                    modules: supportedPresetModules(nextPreset)
                   }));
                 }}
               >
@@ -340,7 +328,7 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
           </div>
 
           <div className="admin-module-grid">
-            {POS_MODULES.map((module) => (
+            {SELLABLE_POS_MODULES.map((module) => (
               <button
                 key={module}
                 className={form.modules.includes(module) ? "active" : ""}
@@ -351,6 +339,11 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
               </button>
             ))}
           </div>
+
+          <p className="admin-provision-note">
+            This package includes only verified retail workflows. Advanced inventory, loyalty, supplier, branch, and
+            companion-scanner tools are kept off until their end-to-end releases are ready.
+          </p>
 
           <button className="admin-primary" type="button" onClick={submitClient}>
             Create client from {preset.name}
@@ -381,7 +374,7 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
                 <span className="client-dot" style={{ "--client-color": client.counters[0]?.accent ?? "#0f766e" } as CSSProperties} />
                 <strong>{client.businessName}</strong>
                 <small>{client.ownerEmail}</small>
-                <em>{client.modules.length} modules · {client.plan}</em>
+                <em>{supportedModules(client.modules).length} verified modules · {client.plan}</em>
                 <span className={`client-provision ${client.provisionStatus ?? "local"}`}>
                   {client.provisionStatus ?? "local"}
                 </span>
@@ -428,7 +421,7 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
             )}
 
             <div className="admin-module-grid compact">
-              {POS_MODULES.map((module) => (
+              {SELLABLE_POS_MODULES.map((module) => (
                 <button
                   key={module}
                   className={selectedClient.modules.includes(module) ? "active" : ""}
@@ -441,10 +434,6 @@ export function OwnerAdminPanel({ onOpenClient }: OwnerAdminPanelProps) {
             </div>
 
             <div className="selected-client-actions">
-              <button type="button" onClick={() => openClient(selectedClient.id)}>
-                <Store size={18} />
-                Open POS
-              </button>
               <button type="button" onClick={() => toggleActive(selectedClient)}>
                 {selectedClient.isActive ? <CircleOff size={18} /> : <Power size={18} />}
                 {selectedClient.isActive ? "Deactivate" : "Activate"}

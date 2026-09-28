@@ -1,9 +1,10 @@
 import { isSupabaseConfigured, supabase } from "./supabase";
-import type { InventoryMovement, Product } from "../types/pos";
+import type { Counter, InventoryMovement, Product, SalesLedgerEntry } from "../types/pos";
 
 interface ProductRow {
   id: string;
   store_id: string;
+  branch_id?: string | null;
   counter_id: string | null;
   name: string;
   name_mm: string | null;
@@ -18,7 +19,52 @@ interface ProductRow {
   custom_fields: { color?: string; category?: string } | null;
 }
 
-function isUuid(value: string | undefined) {
+interface InventoryMovementRow {
+  id: string;
+  store_id: string;
+  branch_id?: string | null;
+  product_id: string;
+  variant_id: string | null;
+  movement_type: InventoryMovement["movementType"];
+  quantity_change: number | string;
+  quantity_after: number | string;
+  reason: string | null;
+  created_at: string;
+  products:
+    | { name: string; sku: string; counter_id: string | null; cost: number | string }
+    | Array<{ name: string; sku: string; counter_id: string | null; cost: number | string }>
+    | null;
+}
+
+interface TransactionRelation {
+  id: string;
+  local_id: string | null;
+  created_at: string;
+  status: string;
+  branch_id?: string | null;
+}
+
+interface TransactionItemRow {
+  id: string;
+  transaction_id: string;
+  store_id: string;
+  product_id: string | null;
+  product_name: string;
+  sku: string | null;
+  counter_id: string | null;
+  quantity: number | string;
+  line_total: number | string;
+  line_cost: number | string;
+  gross_profit: number | string;
+  transactions: TransactionRelation | TransactionRelation[] | null;
+}
+
+export interface StoreActivity {
+  inventoryMovements: InventoryMovement[];
+  salesLedger: SalesLedgerEntry[];
+}
+
+export function isSupabaseUuid(value: string | undefined): value is string {
   return Boolean(value?.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));
 }
 
@@ -27,6 +73,7 @@ function mapProduct(row: ProductRow): Product {
     id: row.id,
     tenantId: row.store_id,
     storeId: row.store_id,
+    branchId: row.branch_id ?? undefined,
     name: row.name,
     nameMm: row.name_mm ?? undefined,
     sku: row.sku,
@@ -43,9 +90,23 @@ function mapProduct(row: ProductRow): Product {
   };
 }
 
-export async function listStoreProducts(storeId: string): Promise<{ products?: Product[]; error?: string }> {
+export async function listStoreProducts(
+  storeId: string,
+  branchId?: string
+): Promise<{ products?: Product[]; error?: string }> {
   if (!isSupabaseConfigured || !supabase) {
     return { products: [] };
+  }
+
+  if (branchId && isSupabaseUuid(branchId)) {
+    const { data, error } = await supabase.rpc("get_owner_catalog", {
+      target_store_id: storeId,
+      target_branch_id: branchId
+    });
+    if (error) {
+      return { error: error.message };
+    }
+    return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
   }
 
   const { data, error } = await supabase
@@ -64,56 +125,85 @@ export async function listStoreProducts(storeId: string): Promise<{ products?: P
   return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
 }
 
-export async function saveProductToSupabase(product: Product): Promise<{ error?: string; skippedReason?: string }> {
+export async function listTerminalStoreProducts(
+  storeId: string,
+  terminalToken: string
+): Promise<{ products?: Product[]; error?: string }> {
   if (!isSupabaseConfigured || !supabase) {
-    return { skippedReason: "Supabase is not configured." };
+    return { products: [] };
   }
 
-  if (!product.storeId || !isUuid(product.id)) {
-    return { skippedReason: "Product has no Supabase store or UUID id yet." };
+  if (!isSupabaseUuid(storeId) || !terminalToken) {
+    return { error: "A valid cashier terminal session is required." };
   }
 
-  const { error } = await supabase.from("products").upsert({
-    id: product.id,
-    store_id: product.storeId,
-    counter_id: isUuid(product.counterId) ? product.counterId : null,
-    name: product.name,
-    name_mm: product.nameMm ?? null,
-    sku: product.sku,
-    barcode: product.barcode ?? null,
-    qr_code: product.qrCode ?? null,
-    price: product.price,
-    cost: product.cost,
-    stock: 0,
-    low_stock_threshold: product.lowStockThreshold,
-    tracking_modes: product.trackingModes,
-    custom_fields: {
-      color: product.color,
-      category: product.category
-    }
+  const { data, error } = await supabase.rpc("get_terminal_catalog", {
+    target_store_id: storeId,
+    terminal_token: terminalToken
   });
 
   if (error) {
     return { error: error.message };
   }
 
-  if (product.stock > 0) {
-    const { error: movementError } = await supabase.rpc("record_inventory_movement", {
-      movement_payload: {
-        storeId: product.storeId,
-        productId: product.id,
-        movementType: "receive",
-        quantityChange: product.stock,
-        reason: "Opening stock"
-      }
-    });
+  return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
+}
 
-    if (movementError) {
-      return { error: movementError.message };
-    }
+export async function saveProductToSupabase(product: Product): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!product.storeId || !isSupabaseUuid(product.id)) {
+    return { skippedReason: "Product has no Supabase store or UUID id yet." };
+  }
+
+  const { error } = await supabase.rpc("create_product_with_opening_stock", {
+    product_payload: productPayload(product)
+  });
+
+  if (error) {
+    return { error: error.message };
   }
 
   return {};
+}
+
+function productPayload(product: Product) {
+  return {
+    id: product.id,
+    storeId: product.storeId,
+    branchId: product.branchId,
+    counterId: isSupabaseUuid(product.counterId) ? product.counterId : null,
+    name: product.name,
+    nameMm: product.nameMm ?? null,
+    sku: product.sku,
+    barcode: product.barcode ?? null,
+    qrCode: product.qrCode ?? null,
+    price: product.price,
+    cost: product.cost,
+    stock: product.stock,
+    lowStockThreshold: product.lowStockThreshold,
+    trackingModes: product.trackingModes,
+    color: product.color,
+    category: product.category
+  };
+}
+
+export async function updateProductInSupabase(product: Product): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!product.storeId || !isSupabaseUuid(product.id)) {
+    return { skippedReason: "Product has no Supabase store or UUID id yet." };
+  }
+
+  const { error } = await supabase.rpc("update_product_catalog", {
+    product_payload: productPayload(product)
+  });
+
+  return error ? { error: error.message } : {};
 }
 
 export async function saveInventoryMovementToSupabase(
@@ -123,13 +213,15 @@ export async function saveInventoryMovementToSupabase(
     return { skippedReason: "Supabase is not configured." };
   }
 
-  if (!movement.storeId || !isUuid(movement.productId)) {
+  if (!movement.storeId || !isSupabaseUuid(movement.productId)) {
     return { skippedReason: "Movement has no Supabase store or product UUID." };
   }
 
   const { error } = await supabase.rpc("record_inventory_movement", {
     movement_payload: {
+      id: isSupabaseUuid(movement.id) ? movement.id : undefined,
       storeId: movement.storeId,
+      branchId: movement.branchId,
       productId: movement.productId,
       variantId: movement.variantId,
       movementType: movement.movementType,
@@ -143,4 +235,140 @@ export async function saveInventoryMovementToSupabase(
   }
 
   return {};
+}
+
+export async function saveCounterToSupabase(
+  counter: Counter,
+  storeId: string | undefined
+): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!storeId || !isSupabaseUuid(storeId) || !isSupabaseUuid(counter.id)) {
+    return { skippedReason: "Counter has no Supabase store or UUID id yet." };
+  }
+
+  const { error } = await supabase.rpc("save_store_counter", {
+    target_store_id: storeId,
+    target_counter_id: counter.id,
+    counter_name: counter.name.trim(),
+    counter_accent: counter.accent.toLowerCase()
+  });
+
+  return error ? { error: error.message } : {};
+}
+
+export async function retireCounterInSupabase(
+  storeId: string | undefined,
+  counterId: string,
+  fallbackCounterId: string
+): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!isSupabaseUuid(storeId) || !isSupabaseUuid(counterId) || !isSupabaseUuid(fallbackCounterId)) {
+    return { skippedReason: "Counter has no Supabase store or UUID id yet." };
+  }
+
+  const { error } = await supabase.rpc("retire_store_counter", {
+    target_store_id: storeId,
+    target_counter_id: counterId,
+    fallback_counter_id: fallbackCounterId
+  });
+
+  return error ? { error: error.message } : {};
+}
+
+function transactionForRow(row: TransactionItemRow) {
+  return Array.isArray(row.transactions) ? row.transactions[0] : row.transactions;
+}
+
+function productForMovement(row: InventoryMovementRow) {
+  return Array.isArray(row.products) ? row.products[0] : row.products;
+}
+
+export async function listStoreActivity(
+  storeId: string,
+  branchId?: string
+): Promise<{ activity?: StoreActivity; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { activity: { inventoryMovements: [], salesLedger: [] } };
+  }
+
+  const salesQuery = supabase
+      .from("transaction_items")
+      .select(
+        "id, transaction_id, store_id, product_id, product_name, sku, counter_id, quantity, line_total, line_cost, gross_profit, transactions!inner(id, local_id, created_at, status, branch_id)"
+      )
+      .eq("store_id", storeId)
+      .eq("transactions.status", "completed")
+      .order("created_at", { foreignTable: "transactions", ascending: false });
+  const movementsQuery = supabase
+      .from("inventory_movements")
+      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, reason, created_at, products(name, sku, counter_id, cost)")
+      .eq("store_id", storeId)
+      .order("created_at", { ascending: false });
+
+  const [salesResult, movementsResult] = await Promise.all([
+    branchId && isSupabaseUuid(branchId) ? salesQuery.eq("transactions.branch_id", branchId) : salesQuery,
+    branchId && isSupabaseUuid(branchId) ? movementsQuery.eq("branch_id", branchId) : movementsQuery
+  ]);
+
+  if (salesResult.error || movementsResult.error) {
+    return { error: salesResult.error?.message ?? movementsResult.error?.message ?? "Could not load store activity." };
+  }
+
+  const salesLedger = ((salesResult.data ?? []) as TransactionItemRow[]).flatMap((row) => {
+    const transaction = transactionForRow(row);
+    if (!transaction) {
+      return [];
+    }
+
+    const quantity = Number(row.quantity ?? 0);
+    const revenue = Number(row.line_total ?? 0);
+    const cost = Number(row.line_cost ?? 0);
+    return [
+      {
+        id: row.id,
+        transactionId: transaction.local_id ?? transaction.id,
+        tenantId: row.store_id,
+        storeId: row.store_id,
+        branchId: transaction.branch_id ?? undefined,
+        productId: row.product_id ?? "manual",
+        productName: row.product_name,
+        sku: row.sku ?? "MANUAL",
+        counterId: row.counter_id ?? "general",
+        quantity,
+        revenue,
+        cost,
+        grossProfit: Number(row.gross_profit ?? revenue - cost),
+        createdAt: transaction.created_at
+      } satisfies SalesLedgerEntry
+    ];
+  });
+
+  const inventoryMovements = ((movementsResult.data ?? []) as InventoryMovementRow[]).map((row) => {
+    const product = productForMovement(row);
+    return {
+      id: row.id,
+      tenantId: row.store_id,
+      storeId: row.store_id,
+      branchId: row.branch_id ?? undefined,
+      productId: row.product_id,
+      variantId: row.variant_id ?? undefined,
+      productName: product?.name ?? "Product",
+      sku: product?.sku ?? "",
+      counterId: product?.counter_id ?? "general",
+      movementType: row.movement_type,
+      quantityChange: Number(row.quantity_change ?? 0),
+      quantityAfter: Number(row.quantity_after ?? 0),
+      unitCost: Number(product?.cost ?? 0),
+      reason: row.reason ?? undefined,
+      createdAt: row.created_at
+    };
+  });
+
+  return { activity: { salesLedger, inventoryMovements } };
 }

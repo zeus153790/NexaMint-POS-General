@@ -8,6 +8,7 @@ interface UseHardwareScannerOptions {
   maxInterKeyDelayMs?: number;
   duplicateCooldownMs?: number;
   terminators?: string[];
+  ignoreWhenInputFocused?: boolean;
 }
 
 const DEFAULT_TERMINATORS = ["Enter", "Tab"];
@@ -17,8 +18,11 @@ export function useHardwareScanner({
   onScan,
   minLength = 4,
   maxInterKeyDelayMs = 80,
-  duplicateCooldownMs = 650,
-  terminators = DEFAULT_TERMINATORS
+  // Hardware scanners send one complete key sequence per physical scan, so a short
+  // debounce stops key-bounce without dropping a cashier's next identical item.
+  duplicateCooldownMs = 180,
+  terminators = DEFAULT_TERMINATORS,
+  ignoreWhenInputFocused = true
 }: UseHardwareScannerOptions) {
   const buffer = useRef("");
   const lastKeyAt = useRef(0);
@@ -56,6 +60,17 @@ export function useHardwareScanner({
         return;
       }
 
+      const target = event.target as HTMLElement | null;
+      const isTextInput = Boolean(
+        target &&
+          (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      );
+      if (ignoreWhenInputFocused && isTextInput) {
+        buffer.current = "";
+        lastKeyAt.current = 0;
+        return;
+      }
+
       const now = Date.now();
       const isRapidInput = now - lastKeyAt.current < maxInterKeyDelayMs;
       lastKeyAt.current = now;
@@ -79,5 +94,5 @@ export function useHardwareScanner({
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [duplicateCooldownMs, enabled, maxInterKeyDelayMs, minLength, terminators]);
+  }, [duplicateCooldownMs, enabled, ignoreWhenInputFocused, maxInterKeyDelayMs, minLength, terminators]);
 }

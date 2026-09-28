@@ -39,29 +39,39 @@ function playTone(context: AudioContext, frequency: number, startAt: number, dur
   oscillator.stop(startAt + duration + 0.015);
 }
 
-export function primeScanSound() {
+export async function primeScanSound() {
   try {
     const context = getAudioContext();
     if (!context) {
-      return;
+      return false;
     }
 
     if (context.state === "suspended") {
-      void context.resume();
+      await context.resume();
+    }
+
+    if (context.state !== "running") {
+      return false;
     }
 
     if (audioPrimed) {
-      return;
+      return true;
     }
 
-    const silentBuffer = context.createBuffer(1, 1, context.sampleRate);
-    const source = context.createBufferSource();
-    source.buffer = silentBuffer;
-    source.connect(context.destination);
-    source.start(0);
+    // Starting a near-silent oscillator in the user gesture reliably unlocks Web
+    // Audio on Chromium and Safari; a silent buffer alone is ignored on some builds.
+    const gain = context.createGain();
+    const oscillator = context.createOscillator();
+    gain.gain.setValueAtTime(0.00001, context.currentTime);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(context.currentTime);
+    oscillator.stop(context.currentTime + 0.01);
     audioPrimed = true;
+    return true;
   } catch {
     // Some browsers block audio until a later user gesture.
+    return false;
   }
 }
 
@@ -77,10 +87,14 @@ export async function playScanSound(kind: ScanSoundKind = "success") {
       await context.resume();
     }
 
+    if (context.state !== "running") {
+      return;
+    }
+
     const now = context.currentTime;
     if (kind === "success") {
-      playTone(context, 1568, now, 0.1, 0.42);
-      playTone(context, 2093, now + 0.06, 0.09, 0.34);
+      playTone(context, 1568, now, 0.1, 0.56);
+      playTone(context, 2093, now + 0.06, 0.09, 0.44);
       return;
     }
 

@@ -14,13 +14,8 @@ export const demoProducts: Product[] = [
     cost: 11500,
     stock: 38,
     lowStockThreshold: 8,
-    trackingModes: ["variant"],
-    color: "#d946ef",
-    variants: [
-      { id: "v-s", label: "Size S / Black", sku: "CLO-TS-S-BLK", barcode: "8850001000011", priceDelta: 0, stock: 10 },
-      { id: "v-m", label: "Size M / White", sku: "CLO-TS-M-WHT", barcode: "8850001000012", priceDelta: 0, stock: 16 },
-      { id: "v-l", label: "Size L / Navy", sku: "CLO-TS-L-NVY", barcode: "8850001000013", priceDelta: 1000, stock: 12 }
-    ]
+    trackingModes: ["simple"],
+    color: "#d946ef"
   },
   {
     id: "p-jeans",
@@ -33,13 +28,8 @@ export const demoProducts: Product[] = [
     cost: 28000,
     stock: 12,
     lowStockThreshold: 5,
-    trackingModes: ["variant"],
-    color: "#2563eb",
-    variants: [
-      { id: "v-30", label: "Waist 30", sku: "CLO-JN-30", priceDelta: 0, stock: 4 },
-      { id: "v-32", label: "Waist 32", sku: "CLO-JN-32", priceDelta: 0, stock: 5 },
-      { id: "v-34", label: "Waist 34", sku: "CLO-JN-34", priceDelta: 2000, stock: 3 }
-    ]
+    trackingModes: ["simple"],
+    color: "#2563eb"
   },
   {
     id: "p-rice",
@@ -53,9 +43,8 @@ export const demoProducts: Product[] = [
     cost: 17800,
     stock: 24,
     lowStockThreshold: 6,
-    trackingModes: ["batch"],
-    color: "#16a34a",
-    lots: [{ id: "lot-rice-a", batchNumber: "RICE-A0626", quantity: 24 }]
+    trackingModes: ["simple"],
+    color: "#16a34a"
   },
   {
     id: "p-water",
@@ -82,9 +71,8 @@ export const demoProducts: Product[] = [
     cost: 53000,
     stock: 11,
     lowStockThreshold: 4,
-    trackingModes: ["batch", "expiry"],
-    color: "#f97316",
-    lots: [{ id: "lot-bf-1", batchNumber: "BF0626", expiryDate: "2027-05-31", quantity: 11 }]
+    trackingModes: ["simple"],
+    color: "#f97316"
   },
   {
     id: "p-paracetamol",
@@ -98,9 +86,8 @@ export const demoProducts: Product[] = [
     cost: 1500,
     stock: 70,
     lowStockThreshold: 20,
-    trackingModes: ["batch", "expiry"],
-    color: "#0ea5e9",
-    lots: [{ id: "lot-med-1", batchNumber: "MED-P500-26A", expiryDate: "2027-02-28", quantity: 70 }]
+    trackingModes: ["simple"],
+    color: "#0ea5e9"
   },
   {
     id: "p-shampoo",
@@ -113,9 +100,8 @@ export const demoProducts: Product[] = [
     cost: 6100,
     stock: 18,
     lowStockThreshold: 6,
-    trackingModes: ["batch", "expiry"],
-    color: "#ec4899",
-    lots: [{ id: "lot-shampoo-1", batchNumber: "SHM0626", expiryDate: "2028-01-31", quantity: 18 }]
+    trackingModes: ["simple"],
+    color: "#ec4899"
   },
   {
     id: "p-charger",
@@ -129,12 +115,8 @@ export const demoProducts: Product[] = [
     cost: 19500,
     stock: 9,
     lowStockThreshold: 3,
-    trackingModes: ["serial", "warranty"],
-    color: "#7c3aed",
-    lots: [
-      { id: "sn-chg-1", serialNumber: "CHG30W-0001", warrantyMonths: 6, quantity: 1 },
-      { id: "sn-chg-2", serialNumber: "CHG30W-0002", warrantyMonths: 6, quantity: 1 }
-    ]
+    trackingModes: ["simple"],
+    color: "#7c3aed"
   },
   {
     id: "p-engine-oil",
@@ -147,9 +129,8 @@ export const demoProducts: Product[] = [
     cost: 61000,
     stock: 7,
     lowStockThreshold: 3,
-    trackingModes: ["batch"],
-    color: "#0f766e",
-    lots: [{ id: "lot-oil-1", batchNumber: "OIL4L-26A", quantity: 7 }]
+    trackingModes: ["simple"],
+    color: "#0f766e"
   },
   {
     id: "p-brake-pad",
@@ -162,9 +143,8 @@ export const demoProducts: Product[] = [
     cost: 76000,
     stock: 5,
     lowStockThreshold: 2,
-    trackingModes: ["serial", "warranty"],
-    color: "#f59e0b",
-    lots: [{ id: "sn-brk-1", serialNumber: "BRK-SET-0001", warrantyMonths: 12, quantity: 1 }]
+    trackingModes: ["simple"],
+    color: "#f59e0b"
   },
   {
     id: "p-wrench",

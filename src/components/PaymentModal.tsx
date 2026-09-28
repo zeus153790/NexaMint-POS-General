@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
-import { Banknote, CreditCard, Printer, QrCode, X } from "lucide-react";
-import { queueTransaction } from "../services/offlineQueue";
-import { printBrowserReceipt, printEscPosSerialReceipt } from "../services/receiptPrinter";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Banknote, CreditCard, Printer, QrCode, Settings2, X } from "lucide-react";
+import { deleteTransaction, queueTransaction } from "../services/offlineQueue";
+import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
+import {
+  openBrowserReceiptWindow,
+  printBrowserReceipt,
+  printEscPosSerialReceipt,
+  requestEscPosSerialPort
+} from "../services/receiptPrinter";
+import { isSupabaseUuid } from "../services/catalogService";
+import { isSupabaseConfigured } from "../services/supabase";
+import { syncQueuedTransactions } from "../services/syncService";
+import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
-import type { PaymentMethod, PrinterSettings } from "../types/pos";
+import type { PaymentMethod, POSTransaction, PrinterSettings } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 
 interface PaymentModalProps {
@@ -39,25 +49,37 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [amountReceived, setAmountReceived] = useState("");
   const [reference, setReference] = useState("");
   const [status, setStatus] = useState("");
-  const [printerSettings, setPrinterSettings] = useState<PrinterSettings>({
-    printerType: "browser",
-    paperWidth: "80mm",
-    receiptFooter: "Thank you. Please come again."
-  });
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [receiptOptionsOpen, setReceiptOptionsOpen] = useState(false);
+  // State updates are asynchronous; this closes the tiny gap between two rapid clicks.
+  const completionInFlightRef = useRef(false);
+  const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(defaultPrinterSettings);
   const cart = usePOSStore((state) => state.cart);
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
   const clearCart = usePOSStore((state) => state.clearCart);
   const completeSale = usePOSStore((state) => state.completeSale);
+  const canCompleteSale = usePOSStore((state) => state.canCompleteSale);
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const cashierName = usePOSStore((state) => state.cashierName);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
+  const branches = usePOSStore((state) => state.branches);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
   const storeName = usePOSStore((state) => state.storeName);
+  const forceOffline = usePOSStore((state) => state.forceOffline);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
+  const activeClient = useMemo(() => clients.find((client) => client.id === activeClientId), [activeClientId, clients]);
+  const activeBranch = useMemo(
+    () => branches.find((branch) => branch.id === activeBranchId && branch.isActive) ?? branches.find((branch) => branch.isActive),
+    [activeBranchId, branches]
+  );
+  const receiptStoreId = activeClient?.storeId ?? activeClientId;
   const totals = useMemo(() => calculateCartTotals(cart, discount, taxRate), [cart, discount, taxRate]);
   const cashTenderOptions = useMemo(() => getCashTenderOptions(totals.total), [totals.total]);
   const cashReceived = method === "cash" && cashMode === "custom" ? Number(amountReceived || totals.total) : totals.total;
   const change = method === "cash" ? Math.max(0, cashReceived - totals.total) : 0;
+  const printerLabel = printerSettings.printerType === "escpos_serial" ? "ESC/POS thermal" : "Browser print";
 
   useEffect(() => {
     if (!open) {
@@ -69,59 +91,153 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setAmountReceived("");
     setReference("");
     setStatus("");
-  }, [open]);
+    setIsCompleting(false);
+    setReceiptOptionsOpen(false);
+    completionInFlightRef.current = false;
+    const saved = getReceiptSettings(receiptStoreId);
+    const nextSettings = {
+      ...saved,
+      printerType:
+        saved.printerType === "browser" && enabledModules.includes("browser_print")
+          ? "browser"
+          : enabledModules.includes("escpos_print")
+            ? "escpos_serial"
+            : "browser"
+    } as PrinterSettings;
+    setPrinterSettings(nextSettings);
+  }, [enabledModules, open, receiptStoreId]);
+
+  const updatePrinterSettings = (nextValues: Partial<PrinterSettings>) => {
+    setPrinterSettings((current) => {
+      const next = { ...current, ...nextValues };
+      saveReceiptSettings(receiptStoreId, next);
+      return next;
+    });
+  };
 
   if (!open) {
     return null;
   }
 
   const completePayment = async () => {
-    if (cart.length === 0) {
+    if (completionInFlightRef.current || isCompleting || cart.length === 0) {
       return;
     }
 
-    if (method === "cash" && cashReceived < totals.total) {
+    if (method === "cash" && (!Number.isFinite(cashReceived) || cashReceived < totals.total)) {
       setStatus("Cash received is less than the sale total.");
       return;
     }
 
+    const saleCart = cart.map((item) => ({ ...item }));
+    const saleTotals = { ...totals };
+    if (!canCompleteSale(saleCart)) {
+      setStatus("Stock changed before checkout. Review the cart and try again.");
+      return;
+    }
+
     const createdAt = new Date().toISOString();
-    completeSale(createdAt);
-    const activeClient = clients.find((client) => client.id === activeClientId);
-    const transaction = {
-      localId: crypto.randomUUID(),
+    const terminalSession = getCashierTerminalSession(activeClient?.storeId);
+    const requiresCashShift = Boolean(
+      sessionRole === "client" &&
+        isSupabaseConfigured &&
+        activeClient?.storeId &&
+        isSupabaseUuid(activeClient.storeId)
+    );
+
+    if (requiresCashShift && !terminalSession?.activeShiftId) {
+      setStatus("Open a cash shift before completing a cashier sale.");
+      return;
+    }
+
+    completionInFlightRef.current = true;
+
+    const localId = crypto.randomUUID();
+    const transaction: POSTransaction = {
+      localId,
       storeId: activeClient?.storeId ?? activeClientId,
       storeName,
-      transactionNumber: `POS-${Date.now().toString().slice(-8)}`,
+      transactionNumber: `POS-${Date.now().toString().slice(-10)}-${localId.slice(0, 6).toUpperCase()}`,
       cashierName,
+      cashierMemberId: terminalSession?.cashierId,
+      cashShiftId: terminalSession?.activeShiftId,
+      branchId: terminalSession?.branchId ?? activeBranch?.id,
+      branchName: terminalSession?.branchName ?? activeBranch?.name,
       createdAt,
-      items: cart,
-      totals,
+      items: saleCart,
+      totals: saleTotals,
       payments: [
         {
           method,
-          amount: totals.total,
-          reference: reference || undefined
+          amount: saleTotals.total,
+          reference: reference.trim() || undefined,
+          receivedAmount: method === "cash" ? cashReceived : undefined,
+          changeAmount: method === "cash" ? change : undefined
         }
       ],
       syncStatus: "queued" as const
     };
 
-    await queueTransaction(transaction);
+    // Open permission-gated print connections before IndexedDB work breaks the click gesture.
+    const shouldBrowserPrint = printerSettings.printerType === "browser" && enabledModules.includes("browser_print");
+    const shouldUseSerialPrinter = printerSettings.printerType === "escpos_serial" && enabledModules.includes("escpos_print");
+    const browserReceiptWindow = shouldBrowserPrint ? openBrowserReceiptWindow() : null;
+    const serialPortRequest = shouldUseSerialPrinter ? requestEscPosSerialPort() : null;
+    setIsCompleting(true);
+    setStatus("Saving sale...");
 
+    let saleSaved = false;
     try {
-      if (printerSettings.printerType === "escpos_serial") {
-        await printEscPosSerialReceipt(transaction, printerSettings);
-      } else {
-        printBrowserReceipt(transaction, printerSettings);
+      await queueTransaction(transaction);
+      const saleEntries = completeSale(createdAt, saleCart, transaction.localId, saleTotals.discount);
+      if (!saleEntries.length) {
+        await deleteTransaction(transaction.localId);
+        browserReceiptWindow?.close();
+        setStatus("Stock changed before checkout. Review the cart and try again.");
+        return;
       }
-      setStatus("Saved offline and sent to printer.");
+
+      clearCart();
+      saleSaved = true;
+      window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
+
+      // The durable queue is always written first. Online terminals then make an
+      // immediate best-effort sync without delaying a receipt or the next sale.
+      if (
+        isSupabaseConfigured &&
+        !forceOffline &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine &&
+        isSupabaseUuid(transaction.storeId)
+      ) {
+        void syncQueuedTransactions(transaction.storeId).catch(() => undefined);
+      }
+
+      let printMessage = "Sale saved.";
+      if (shouldUseSerialPrinter) {
+        const port = await serialPortRequest;
+        if (!port) {
+          throw new Error("Thermal printer connection was not started.");
+        }
+        await printEscPosSerialReceipt(transaction, printerSettings, port);
+        printMessage = "Sale saved and sent to thermal printer.";
+      } else if (shouldBrowserPrint && browserReceiptWindow) {
+        printBrowserReceipt(transaction, printerSettings, browserReceiptWindow);
+        printMessage = "Sale saved and opened the receipt.";
+      } else if (shouldBrowserPrint) {
+        printMessage = "Sale saved. Browser blocked the receipt window.";
+      }
+      setStatus(printMessage);
     } catch (error) {
+      browserReceiptWindow?.close();
       const message = error instanceof Error ? error.message : "Receipt print failed.";
-      setStatus(`Saved offline. ${message}`);
+      setStatus(saleSaved ? `Sale saved. Receipt could not print: ${message}` : `Sale was not completed. ${message}`);
+      return;
+    } finally {
+      completionInFlightRef.current = false;
+      setIsCompleting(false);
     }
 
-    clearCart();
     window.setTimeout(() => {
       setStatus("");
       onClose();
@@ -136,7 +252,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
             <strong>Payment</strong>
             <span>{formatMoney(totals.total)}</span>
           </div>
-          <button type="button" onClick={onClose} title="Close">
+          <button type="button" onClick={onClose} title="Close" disabled={isCompleting}>
             <X size={18} />
           </button>
         </header>
@@ -150,6 +266,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 type="button"
                 className={method === item.id ? "active" : ""}
                 onClick={() => setMethod(item.id)}
+                disabled={isCompleting}
               >
                 <Icon size={18} />
                 {item.label}
@@ -189,6 +306,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                         setAmountReceived(String(amount));
                       }
                     }}
+                    disabled={isCompleting}
                   >
                     <span>{isExact ? "Exact" : "Received"}</span>
                     <strong>{formatMoney(amount)}</strong>
@@ -207,6 +325,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   setAmountReceived(event.target.value);
                 }}
                 onFocus={() => setCashMode("custom")}
+                disabled={isCompleting}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     void completePayment();
@@ -219,50 +338,80 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         ) : (
           <label className="field-block qr-confirm">
             Reference number
-            <input value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Manual confirmation" />
+            <input
+              value={reference}
+              onChange={(event) => setReference(event.target.value)}
+              placeholder="Manual confirmation"
+              disabled={isCompleting}
+            />
             <span>Cashier confirms after customer payment.</span>
           </label>
         )}
 
-        <section className="printer-box">
-          <div>
-            <Printer size={18} />
-            <strong>Receipt</strong>
+        <section className={`printer-box ${receiptOptionsOpen ? "is-expanded" : ""}`}>
+          <div className="printer-box-summary">
+            <div>
+              <Printer size={18} />
+              <div>
+                <strong>Receipt</strong>
+                <span>{printerLabel} · {printerSettings.paperWidth}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="receipt-settings-toggle"
+              aria-label="Receipt settings"
+              aria-expanded={receiptOptionsOpen}
+              title="Receipt settings"
+              onClick={() => setReceiptOptionsOpen((isOpen) => !isOpen)}
+              disabled={isCompleting}
+            >
+              <Settings2 size={18} />
+            </button>
           </div>
-          <label>
-            Printer
-            <select
-              value={printerSettings.printerType}
-              onChange={(event) =>
-                setPrinterSettings((settings) => ({
-                  ...settings,
-                  printerType: event.target.value as PrinterSettings["printerType"]
-                }))
-              }
-            >
-              {enabledModules.includes("browser_print") && <option value="browser">Browser print</option>}
-              {enabledModules.includes("escpos_print") && <option value="escpos_serial">ESC/POS WebSerial</option>}
-            </select>
-          </label>
-          <label>
-            Paper
-            <select
-              value={printerSettings.paperWidth}
-              onChange={(event) =>
-                setPrinterSettings((settings) => ({
-                  ...settings,
-                  paperWidth: event.target.value as PrinterSettings["paperWidth"]
-                }))
-              }
-            >
-              <option value="58mm">58mm</option>
-              <option value="80mm">80mm</option>
-            </select>
-          </label>
+          {receiptOptionsOpen && (
+            <div className="receipt-options">
+              <label>
+                Printer
+                <select
+                  value={printerSettings.printerType}
+                  onChange={(event) =>
+                    updatePrinterSettings({ printerType: event.target.value as PrinterSettings["printerType"] })
+                  }
+                  disabled={isCompleting}
+                >
+                  {enabledModules.includes("browser_print") && <option value="browser">Browser print</option>}
+                  {enabledModules.includes("escpos_print") && <option value="escpos_serial">ESC/POS WebSerial</option>}
+                </select>
+              </label>
+              <label>
+                Paper
+                <select
+                  value={printerSettings.paperWidth}
+                  onChange={(event) =>
+                    updatePrinterSettings({ paperWidth: event.target.value as PrinterSettings["paperWidth"] })
+                  }
+                  disabled={isCompleting}
+                >
+                  <option value="58mm">58mm</option>
+                  <option value="80mm">80mm</option>
+                </select>
+              </label>
+              <label className="receipt-footer-field">
+                Footer
+                <input
+                  value={printerSettings.receiptFooter}
+                  onChange={(event) => updatePrinterSettings({ receiptFooter: event.target.value.slice(0, 180) })}
+                  placeholder="Thank you. Please come again."
+                  disabled={isCompleting}
+                />
+              </label>
+            </div>
+          )}
         </section>
 
-        <button className="complete-payment" type="button" onClick={completePayment}>
-          {method === "cash" ? "Confirm cash sale + print" : "Confirm payment + print"}
+        <button className="complete-payment" type="button" onClick={() => void completePayment()} disabled={isCompleting}>
+          {isCompleting ? "Saving sale..." : method === "cash" ? "Confirm cash sale + print" : "Confirm payment + print"}
         </button>
         {status && <p className="payment-status">{status}</p>}
       </section>

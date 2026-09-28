@@ -1,9 +1,10 @@
 import { isSupabaseConfigured, supabase } from "./supabase";
-import type { ClientAccount, CreateClientInput } from "../types/pos";
+import type { CashierRole, ClientAccount, CreateClientInput } from "../types/pos";
+import { supportedModules } from "../data/capabilities";
 import { defaultPreset, shopPresets } from "../data/presets";
 
 const platformClientSelect =
-  "id, auth_user_id, store_id, business_name, owner_name, owner_email, cashier_pin, plan, preset_id, modules, monthly_price, setup_fee, trial_ends_at, is_active, notes, created_at, updated_at";
+  "id, auth_user_id, store_id, business_name, owner_name, owner_email, plan, preset_id, modules, monthly_price, setup_fee, trial_ends_at, is_active, notes, created_at, updated_at";
 
 export interface ProvisionClientResult {
   client?: ClientAccount;
@@ -18,6 +19,31 @@ export interface PlatformClientSyncResult {
   error?: string;
 }
 
+export interface CashierTerminalSessionResult {
+  valid?: boolean;
+  sessionToken?: string;
+  expiresAt?: string;
+  cashierId?: string;
+  cashierName?: string;
+  cashierRole?: CashierRole;
+  branchId?: string;
+  branchName?: string;
+  deviceId?: string;
+  terminalLabel?: string;
+  error?: string;
+  skippedReason?: string;
+}
+
+export interface CashierTerminalDeviceResult {
+  deviceToken?: string;
+  branchId?: string;
+  branchName?: string;
+  deviceId?: string;
+  terminalLabel?: string;
+  error?: string;
+  skippedReason?: string;
+}
+
 interface PlatformClientRow {
   id: string;
   auth_user_id: string | null;
@@ -25,7 +51,6 @@ interface PlatformClientRow {
   business_name: string;
   owner_name: string | null;
   owner_email: string;
-  cashier_pin: string | null;
   plan: ClientAccount["plan"];
   preset_id: string | null;
   modules: string[] | null;
@@ -64,13 +89,16 @@ function mapPlatformClient(row: PlatformClientRow, counters: CounterRow[]): Clie
     ownerEmail: row.owner_email,
     plan: row.plan,
     presetId: row.preset_id ?? preset.id,
-    modules: (row.modules?.length ? row.modules : preset.modules) as ClientAccount["modules"],
+    // Older rows can contain planned module keys. Never let those reappear in
+    // the platform console merely because they are stored in a legacy record.
+    modules: supportedModules((row.modules?.length ? row.modules : preset.modules) as ClientAccount["modules"]),
     counters: storeCounters.length ? storeCounters : preset.counters,
     monthlyPrice: Number(row.monthly_price ?? 0),
     setupFee: Number(row.setup_fee ?? 0),
     trialEndsAt: row.trial_ends_at ?? "",
     isActive: row.is_active,
-    cashierPin: row.cashier_pin ?? "1234",
+    // Provisioned shops verify the PIN through a server RPC. Never persist it in the browser.
+    cashierPin: "",
     provisionStatus: "provisioned",
     notes: row.notes ?? undefined,
     createdAt: row.created_at,
@@ -84,7 +112,7 @@ export async function provisionPlatformClient(input: CreateClientInput): Promise
   }
 
   const { data, error } = await supabase.functions.invoke<{ client: ClientAccount }>("create-platform-client", {
-    body: input
+    body: { ...input, modules: supportedModules(input.modules) }
   });
 
   if (error) {
@@ -117,7 +145,8 @@ export async function listPlatformClients(): Promise<PlatformClientSyncResult> {
     const { data: counterRows, error: counterError } = await supabase
       .from("counters")
       .select("id, store_id, name, accent")
-      .in("store_id", storeIds);
+      .in("store_id", storeIds)
+      .eq("is_active", true);
 
     if (counterError) {
       return { error: counterError.message };
@@ -135,9 +164,10 @@ export async function updatePlatformClientModules(client: ClientAccount, modules
     return { skippedReason: "Supabase is not configured or this client is local only." };
   }
 
+  const supported = supportedModules(modules);
   const { error: clientError } = await supabase
     .from("platform_clients")
-    .update({ modules, updated_at: new Date().toISOString() })
+    .update({ modules: supported, updated_at: new Date().toISOString() })
     .eq("id", client.id);
 
   if (clientError) {
@@ -150,7 +180,7 @@ export async function updatePlatformClientModules(client: ClientAccount, modules
   }
 
   const { error: insertError } = await supabase.from("store_modules").insert(
-    modules.map((moduleKey) => ({
+    supported.map((moduleKey) => ({
       store_id: client.storeId,
       module_key: moduleKey,
       is_enabled: true
@@ -238,31 +268,15 @@ export async function signInPlatformClientOwner(
     return { error: "Use the Owner Admin login for platform admin accounts." };
   }
 
-  const authUserResult = user?.id
-    ? await supabase.from("platform_clients").select(platformClientSelect).eq("auth_user_id", user.id).limit(1)
-    : { data: [], error: null };
-
-  if (authUserResult.error) {
-    return { error: authUserResult.error.message };
+  const { data: profileRows, error: profileError } = await supabase.rpc("get_current_platform_client");
+  if (profileError) {
+    return { error: profileError.message };
   }
 
-  let row = (authUserResult.data?.[0] ?? null) as PlatformClientRow | null;
-  if (!row) {
-    const { data: clientRows, error } = await supabase
-      .from("platform_clients")
-      .select(platformClientSelect)
-      .eq("owner_email", email)
-      .limit(1);
-
-    if (error) {
-      return { error: error.message };
-    }
-
-    row = (clientRows?.[0] ?? null) as PlatformClientRow | null;
-  }
+  const row = ((profileRows ?? [])[0] ?? null) as PlatformClientRow | null;
 
   if (!row) {
-    return { error: "No POS client account found for this owner email." };
+    return { error: "No POS client account is linked to this signed-in user." };
   }
 
   let counters: CounterRow[] = [];
@@ -270,7 +284,8 @@ export async function signInPlatformClientOwner(
     const { data: counterRows, error: counterError } = await supabase
       .from("counters")
       .select("id, store_id, name, accent")
-      .eq("store_id", row.store_id);
+      .eq("store_id", row.store_id)
+      .eq("is_active", true);
 
     if (counterError) {
       return { error: counterError.message };
@@ -281,10 +296,97 @@ export async function signInPlatformClientOwner(
   return { client: mapPlatformClient(row, counters) };
 }
 
-export async function signOutPlatformSession() {
+export async function registerCashierTerminalDevice(
+  storeId: string,
+  label = "POS terminal",
+  branchId?: string
+): Promise<CashierTerminalDeviceResult> {
   if (!isSupabaseConfigured || !supabase) {
-    return;
+    return { skippedReason: "Supabase is not configured. Use the local client PIN." };
   }
 
-  await supabase.auth.signOut();
+  if (!storeId) {
+    return { error: "This shop does not have a Supabase store id." };
+  }
+
+  const {
+    data: { session },
+    error: sessionError
+  } = await supabase.auth.getSession();
+  if (sessionError || !session) {
+    return { error: "Sign in with the shop owner account before setting up this terminal." };
+  }
+
+  const { data, error } = await supabase.rpc("register_cashier_terminal_device", {
+    target_store_id: storeId,
+    terminal_label: label.slice(0, 120),
+    target_branch_id: branchId ?? null
+  });
+  if (error) {
+    return { error: error.message };
+  }
+
+  const device = Array.isArray(data) ? data[0] : data;
+  return {
+    deviceToken: typeof device?.device_token === "string" ? device.device_token : undefined,
+    branchId: typeof device?.branch_id === "string" ? device.branch_id : undefined,
+    branchName: typeof device?.branch_name === "string" ? device.branch_name : undefined,
+    deviceId: typeof device?.device_id === "string" ? device.device_id : undefined,
+    terminalLabel:
+      typeof device?.registered_terminal_label === "string"
+        ? device.registered_terminal_label
+        : typeof device?.terminal_label === "string"
+          ? device.terminal_label
+          : undefined
+  };
+}
+
+export async function verifyPlatformClientCashierPin(
+  storeId: string,
+  pin: string,
+  terminalDeviceToken: string
+): Promise<CashierTerminalSessionResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured. Use the local client PIN." };
+  }
+
+  if (!storeId || !pin.trim() || !terminalDeviceToken) {
+    return { valid: false };
+  }
+
+  const { data, error } = await supabase.rpc("verify_cashier_pin", {
+    target_store_id: storeId,
+    supplied_pin: pin,
+    terminal_device_token: terminalDeviceToken
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  const terminalSession = Array.isArray(data) ? data[0] : data;
+  const sessionToken = terminalSession?.session_token;
+  const expiresAt = terminalSession?.expires_at;
+  const cashierRole = terminalSession?.cashier_role;
+  return {
+    valid: Boolean(sessionToken && expiresAt),
+    sessionToken: typeof sessionToken === "string" ? sessionToken : undefined,
+    expiresAt: typeof expiresAt === "string" ? expiresAt : undefined,
+    cashierId: typeof terminalSession?.cashier_id === "string" ? terminalSession.cashier_id : undefined,
+    cashierName: typeof terminalSession?.cashier_name === "string" ? terminalSession.cashier_name : undefined,
+    cashierRole: cashierRole === "manager" || cashierRole === "cashier" ? cashierRole : undefined,
+    branchId: typeof terminalSession?.branch_id === "string" ? terminalSession.branch_id : undefined,
+    branchName: typeof terminalSession?.branch_name === "string" ? terminalSession.branch_name : undefined,
+    deviceId: typeof terminalSession?.device_id === "string" ? terminalSession.device_id : undefined,
+    terminalLabel: typeof terminalSession?.terminal_label === "string" ? terminalSession.terminal_label : undefined
+  };
+}
+
+export async function signOutPlatformSession(): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {};
+  }
+
+  const { error } = await supabase.auth.signOut();
+  return error ? { error: error.message } : {};
 }

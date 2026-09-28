@@ -1,9 +1,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { defaultPreset, shopPresets } from "../data/presets";
+import { supportedModules } from "../data/capabilities";
 import { defaultClients } from "../data/defaultClients";
 import { demoProducts } from "../data/demoProducts";
 import type {
+  Branch,
   CartItem,
   CartTotals,
   ClientAccount,
@@ -16,7 +18,8 @@ import type {
   ProductVariant,
   SalesLedgerEntry,
   SessionRole,
-  ShopPreset
+  ShopPreset,
+  UpdateProductInput
 } from "../types/pos";
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 
@@ -25,6 +28,8 @@ interface TenantInventorySnapshot {
   inventoryMovements: InventoryMovement[];
   salesLedger: SalesLedgerEntry[];
 }
+
+type CatalogVisibility = "owner" | "cashier";
 
 interface POSState {
   storeName: string;
@@ -36,6 +41,8 @@ interface POSState {
   selectedPresetId: string;
   enabledModules: PosModule[];
   counters: Counter[];
+  branches: Branch[];
+  activeBranchId: string;
   products: Product[];
   inventoryMovements: InventoryMovement[];
   salesLedger: SalesLedgerEntry[];
@@ -49,11 +56,15 @@ interface POSState {
   setStoreProfile: (storeName: string, cashierName: string) => void;
   unlockWithPin: (pin: string) => boolean;
   unlockClientSession: (clientId: string, pin: string) => boolean;
+  unlockVerifiedClientSession: (clientId: string) => boolean;
+  unlockShopOwnerSession: (clientId: string) => boolean;
   unlockAdmin: (pin: string) => boolean;
   unlockAdminSession: () => void;
   lockTerminal: () => void;
   setPreset: (presetId: string) => void;
   setActiveClient: (clientId: string) => void;
+  setBranches: (branches: Branch[], preferredBranchId?: string) => void;
+  setActiveBranch: (branchId: string) => void;
   createClient: (input: CreateClientInput) => ClientAccount;
   mergeClients: (clients: ClientAccount[]) => void;
   replaceClientsForSession: (clients: ClientAccount[]) => void;
@@ -75,15 +86,24 @@ interface POSState {
   setSearch: (search: string) => void;
   setForceOffline: (forceOffline: boolean) => void;
   createProduct: (input: CreateProductInput) => Product;
+  updateProduct: (productId: string, input: UpdateProductInput) => Product | undefined;
   adjustStock: (productId: string, quantityChange: number, reason?: string) => InventoryMovement | undefined;
-  setProductsForActiveTenant: (products: Product[]) => void;
+  setProductsForActiveTenant: (products: Product[], visibility?: CatalogVisibility) => void;
+  setActivityForActiveTenant: (activity: Pick<TenantInventorySnapshot, "inventoryMovements" | "salesLedger">) => void;
   addProductToCart: (product: Product, variant?: ProductVariant) => void;
   addManualItem: (name: string, price: number, counterId: string) => void;
   addByScannedCode: (code: string) => Product | undefined;
   updateQuantity: (lineId: string, quantity: number) => void;
   removeLine: (lineId: string) => void;
   setDiscount: (discount: number) => void;
-  completeSale: (createdAt?: string) => SalesLedgerEntry[];
+  setTaxRate: (taxRate: number) => void;
+  canCompleteSale: (saleCart?: CartItem[]) => boolean;
+  completeSale: (
+    createdAt?: string,
+    saleCart?: CartItem[],
+    transactionId?: string,
+    saleDiscount?: number
+  ) => SalesLedgerEntry[];
   clearCart: () => void;
 }
 
@@ -104,10 +124,18 @@ export function calculateCartTotals(cart: CartItem[], discount: number, taxRate:
   };
 }
 
+function normalizedTaxRate(taxRate: number) {
+  if (!Number.isFinite(taxRate)) {
+    return 0;
+  }
+
+  return Math.min(1, Math.max(0, Math.round(taxRate * 10000) / 10000));
+}
+
 function applyPreset(preset: ShopPreset) {
   return {
     selectedPresetId: preset.id,
-    enabledModules: preset.modules,
+    enabledModules: supportedModules(preset.modules),
     counters: preset.counters,
     activeCounterId: "all"
   };
@@ -117,12 +145,36 @@ function tenantKeyForClient(client: ClientAccount | undefined) {
   return client?.storeId ?? client?.id ?? "local-demo";
 }
 
-function withTenant(products: Product[], tenantId: string, storeId?: string) {
+function withTenant(products: Product[], tenantId: string, storeId?: string, branchId?: string) {
   return products.map((product) => ({
     ...product,
     tenantId,
-    storeId
+    storeId,
+    branchId: branchId ?? product.branchId
   }));
+}
+
+function localMainBranch(client: ClientAccount): Branch {
+  const storeId = client.storeId ?? tenantKeyForClient(client);
+  const now = new Date().toISOString();
+  return {
+    id: `main-${storeId}`,
+    storeId,
+    name: "Main branch",
+    code: "MAIN",
+    isActive: true,
+    isDefault: true,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function branchForState(state: Pick<POSState, "branches" | "activeBranchId">, client?: ClientAccount) {
+  const storeId = client?.storeId ?? (client ? tenantKeyForClient(client) : undefined);
+  const active = state.branches.find(
+    (branch) => branch.id === state.activeBranchId && branch.isActive && (!storeId || branch.storeId === storeId)
+  );
+  return active ?? (client ? localMainBranch(client) : undefined);
 }
 
 function emptyTenantInventory(): TenantInventorySnapshot {
@@ -133,10 +185,40 @@ function emptyTenantInventory(): TenantInventorySnapshot {
   };
 }
 
+function cashierSafeInventory(snapshot: TenantInventorySnapshot): TenantInventorySnapshot {
+  return {
+    // Cashiers need sellable catalog data, but never a shop's unit cost or owner reports.
+    products: snapshot.products.map((product) => ({ ...product, cost: 0 })),
+    inventoryMovements: [],
+    salesLedger: []
+  };
+}
+
+function cashierSafeClient(client: ClientAccount): ClientAccount {
+  return {
+    ...client,
+    modules: supportedModules(client.modules),
+    authUserId: undefined,
+    ownerName: "",
+    ownerEmail: "",
+    notes: undefined,
+    // A real terminal PIN never lives in browser storage. The local-only fallback
+    // keeps its demo PIN so the project remains usable without Supabase.
+    cashierPin: client.storeId || client.provisionStatus === "provisioned" ? "" : client.cashierPin
+  };
+}
+
+function cashierTenantInventory(tenantId: string, snapshot: TenantInventorySnapshot) {
+  return {
+    [tenantId]: cashierSafeInventory(snapshot)
+  };
+}
+
 function seededTenantInventory(client: ClientAccount): TenantInventorySnapshot {
   const tenantId = tenantKeyForClient(client);
+  const branch = localMainBranch(client);
   return {
-    products: withTenant(demoProducts, tenantId, client.storeId),
+    products: withTenant(demoProducts, tenantId, client.storeId, branch.id),
     inventoryMovements: [],
     salesLedger: []
   };
@@ -145,28 +227,56 @@ function seededTenantInventory(client: ClientAccount): TenantInventorySnapshot {
 function currentTenantInventory(state: POSState) {
   const client = state.clients.find((item) => item.id === state.activeClientId);
   const tenantId = tenantKeyForClient(client);
+  const branch = branchForState(state, client);
+  const visibleSnapshot: TenantInventorySnapshot = {
+    products: state.products,
+    inventoryMovements: state.inventoryMovements,
+    salesLedger: state.salesLedger
+  };
+
   return {
     tenantId,
     storeId: client?.storeId,
+    branchId: branch?.id,
     tenantInventory: {
       ...state.tenantInventory,
-      [tenantId]: {
-        products: state.products,
-        inventoryMovements: state.inventoryMovements,
-        salesLedger: state.salesLedger
-      }
+      [tenantId]: visibleSnapshot
     }
   };
 }
 
-function applyClient(client: ClientAccount, cashierName?: string, tenantData: TenantInventorySnapshot = emptyTenantInventory()) {
+function branchStateForClient(
+  client: ClientAccount,
+  branchState?: Pick<POSState, "branches" | "activeBranchId">
+) {
+  const storeId = client.storeId ?? tenantKeyForClient(client);
+  const matchingBranches = (branchState?.branches ?? []).filter(
+    (branch) => branch.storeId === storeId && branch.isActive
+  );
+  const branches = matchingBranches.length ? matchingBranches : [localMainBranch(client)];
+  const activeBranchId =
+    branches.find((branch) => branch.id === branchState?.activeBranchId)?.id ??
+    branches.find((branch) => branch.isDefault)?.id ??
+    branches[0].id;
+  return { branches, activeBranchId };
+}
+
+function applyClient(
+  client: ClientAccount,
+  cashierName?: string,
+  tenantData: TenantInventorySnapshot = emptyTenantInventory(),
+  branchState?: Pick<POSState, "branches" | "activeBranchId">
+) {
+  const { branches, activeBranchId } = branchStateForClient(client, branchState);
   return {
     activeClientId: client.id,
     storeName: client.businessName,
     cashierName: cashierName ?? "Cashier 01",
     selectedPresetId: client.presetId,
-    enabledModules: client.modules,
+    enabledModules: supportedModules(client.modules),
     counters: client.counters,
+    branches,
+    activeBranchId,
     activeCounterId: "all",
     products: tenantData.products,
     inventoryMovements: tenantData.inventoryMovements,
@@ -198,12 +308,14 @@ function movementFor(
   quantityAfter: number,
   reason: string,
   tenantId?: string,
-  storeId?: string
+  storeId?: string,
+  branchId?: string
 ): InventoryMovement {
   return {
-    id: `move-${crypto.randomUUID()}`,
+    id: crypto.randomUUID(),
     tenantId,
     storeId,
+    branchId,
     productId: product.id,
     productName: product.name,
     sku: product.sku,
@@ -215,6 +327,42 @@ function movementFor(
     reason,
     createdAt: new Date().toISOString()
   };
+}
+
+function canFulfillCart(products: Product[], cart: CartItem[]) {
+  const productQuantities = new Map<string, number>();
+  const variantQuantities = new Map<string, number>();
+
+  for (const line of cart) {
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.unitPrice) || line.unitPrice < 0) {
+      return false;
+    }
+
+    if (line.productId === "manual") {
+      continue;
+    }
+
+    productQuantities.set(line.productId, (productQuantities.get(line.productId) ?? 0) + line.quantity);
+    if (line.variantId) {
+      variantQuantities.set(line.variantId, (variantQuantities.get(line.variantId) ?? 0) + line.quantity);
+    }
+  }
+
+  for (const [productId, requestedQuantity] of productQuantities) {
+    const product = products.find((item) => item.id === productId);
+    if (!product || product.stock < requestedQuantity) {
+      return false;
+    }
+  }
+
+  for (const [variantId, requestedQuantity] of variantQuantities) {
+    const variant = products.flatMap((product) => product.variants ?? []).find((item) => item.id === variantId);
+    if (!variant || variant.stock < requestedQuantity) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function canClientOpen(client: ClientAccount | undefined) {
@@ -229,22 +377,28 @@ export function canClientOpen(client: ClientAccount | undefined) {
   return true;
 }
 
+const initialClient = cashierSafeClient(defaultClients[0]);
+const initialTenantSnapshot = cashierSafeInventory(seededTenantInventory(initialClient));
+const initialBranch = localMainBranch(initialClient);
+
 export const usePOSStore = create<POSState>()(
   persist(
     (set, get) => ({
       tenantInventory: {
-        [tenantKeyForClient(defaultClients[0])]: seededTenantInventory(defaultClients[0])
+        [tenantKeyForClient(initialClient)]: initialTenantSnapshot
       },
-      storeName: defaultClients[0].businessName,
+      storeName: initialClient.businessName,
       cashierName: "Cashier 01",
       isUnlocked: false,
       sessionRole: "client",
-      activeClientId: defaultClients[0].id,
-      clients: defaultClients,
-      selectedPresetId: defaultPreset.id,
-      enabledModules: defaultPreset.modules,
-      counters: defaultPreset.counters,
-      products: seededTenantInventory(defaultClients[0]).products,
+      activeClientId: initialClient.id,
+      clients: [initialClient],
+      selectedPresetId: initialClient.presetId,
+      enabledModules: initialClient.modules,
+      counters: initialClient.counters,
+      branches: [initialBranch],
+      activeBranchId: initialBranch.id,
+      products: initialTenantSnapshot.products,
       inventoryMovements: [],
       salesLedger: [],
       activeCounterId: "all",
@@ -261,15 +415,21 @@ export const usePOSStore = create<POSState>()(
       unlockWithPin: (pin) => {
         const state = get();
         const client = state.clients.find((item) => item.id === state.activeClientId);
-        const isValid = Boolean(canClientOpen(client) && pin === client?.cashierPin);
+        const isRemoteClient = Boolean(client?.storeId && client.provisionStatus === "provisioned");
+        const isValid = Boolean(!isRemoteClient && canClientOpen(client) && pin === client?.cashierPin);
         if (isValid) {
           const saved = currentTenantInventory(state);
-          const tenantData = saved.tenantInventory[tenantKeyForClient(client)] ?? emptyTenantInventory();
+          const tenantId = tenantKeyForClient(client);
+          const tenantData = saved.tenantInventory[tenantId] ?? emptyTenantInventory();
           set({
-            tenantInventory: saved.tenantInventory,
-            ...(client ? applyClient(client, state.cashierName, tenantData) : {}),
+            tenantInventory: cashierTenantInventory(tenantId, tenantData),
+            clients: client ? [cashierSafeClient(client)] : [],
+            ...(client
+              ? applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state)
+              : {}),
             isUnlocked: true,
-            sessionRole: "client"
+            sessionRole: "client",
+            taxRate: 0
           });
         }
         return isValid;
@@ -277,28 +437,117 @@ export const usePOSStore = create<POSState>()(
       unlockClientSession: (clientId, pin) => {
         const state = get();
         const client = state.clients.find((item) => item.id === clientId);
-        const isValid = Boolean(canClientOpen(client) && pin === client?.cashierPin);
+        const isRemoteClient = Boolean(client?.storeId && client.provisionStatus === "provisioned");
+        const isValid = Boolean(!isRemoteClient && canClientOpen(client) && pin === client?.cashierPin);
         if (isValid && client) {
           const saved = currentTenantInventory(state);
-          const tenantData = saved.tenantInventory[tenantKeyForClient(client)] ?? emptyTenantInventory();
+          const tenantId = tenantKeyForClient(client);
+          const tenantData = saved.tenantInventory[tenantId] ?? emptyTenantInventory();
           set({
-            tenantInventory: saved.tenantInventory,
-            ...applyClient(client, state.cashierName, tenantData),
+            tenantInventory: cashierTenantInventory(tenantId, tenantData),
+            clients: [cashierSafeClient(client)],
+            ...applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state),
             isUnlocked: true,
-            sessionRole: "client"
+            sessionRole: "client",
+            taxRate: 0
           });
         }
         return isValid;
       },
+      unlockVerifiedClientSession: (clientId) => {
+        const state = get();
+        const client = state.clients.find((item) => item.id === clientId);
+        if (!canClientOpen(client) || !client) {
+          return false;
+        }
+
+        const saved = currentTenantInventory(state);
+        const tenantId = tenantKeyForClient(client);
+        const tenantData = saved.tenantInventory[tenantId] ?? emptyTenantInventory();
+        set({
+          tenantInventory: cashierTenantInventory(tenantId, tenantData),
+          clients: [cashierSafeClient(client)],
+          ...applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state),
+          isUnlocked: true,
+          sessionRole: "client",
+          taxRate: 0
+        });
+        return true;
+      },
+      unlockShopOwnerSession: (clientId) => {
+        const state = get();
+        const client = state.clients.find((item) => item.id === clientId);
+        if (!canClientOpen(client) || !client) {
+          return false;
+        }
+
+        const saved = currentTenantInventory(state);
+        const tenantId = tenantKeyForClient(client);
+        const tenantData = saved.tenantInventory[tenantId] ?? emptyTenantInventory();
+        set({
+          tenantInventory: { [tenantId]: tenantData },
+          ...applyClient(client, state.cashierName, tenantData, state),
+          isUnlocked: true,
+          sessionRole: "shop_owner"
+        });
+        return true;
+      },
       unlockAdmin: (pin) => {
         const isValid = pin === "9999";
         if (isValid) {
-          set({ isUnlocked: true, sessionRole: "super_admin" });
+          set((state) => {
+            const activeClient = state.clients.find((client) => client.id === state.activeClientId);
+            const saved = currentTenantInventory(state);
+            const tenantData = activeClient
+              ? cashierSafeInventory(saved.tenantInventory[tenantKeyForClient(activeClient)] ?? emptyTenantInventory())
+              : emptyTenantInventory();
+            return {
+              tenantInventory: activeClient ? cashierTenantInventory(tenantKeyForClient(activeClient), tenantData) : {},
+              ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {}),
+              isUnlocked: true,
+              sessionRole: "super_admin"
+            };
+          });
         }
         return isValid;
       },
-      unlockAdminSession: () => set({ isUnlocked: true, sessionRole: "super_admin" }),
-      lockTerminal: () => set({ isUnlocked: false, sessionRole: "client", cart: [], discount: 0 }),
+      unlockAdminSession: () =>
+        set((state) => {
+          const activeClient = state.clients.find((client) => client.id === state.activeClientId);
+          const saved = currentTenantInventory(state);
+          const tenantData = activeClient
+            ? cashierSafeInventory(saved.tenantInventory[tenantKeyForClient(activeClient)] ?? emptyTenantInventory())
+            : emptyTenantInventory();
+          return {
+            tenantInventory: activeClient ? cashierTenantInventory(tenantKeyForClient(activeClient), tenantData) : {},
+            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {}),
+            isUnlocked: true,
+            sessionRole: "super_admin"
+          };
+        }),
+      lockTerminal: () =>
+        set((state) => {
+          const activeTenant = currentTenantInventory(state);
+          const activeClient = state.clients.find((client) => client.id === state.activeClientId);
+          const safeInventory = cashierSafeInventory({
+            products: state.products,
+            inventoryMovements: state.inventoryMovements,
+            salesLedger: state.salesLedger
+          });
+
+          return {
+            products: safeInventory.products,
+            inventoryMovements: safeInventory.inventoryMovements,
+            salesLedger: safeInventory.salesLedger,
+            tenantInventory: activeClient ? cashierTenantInventory(activeTenant.tenantId, safeInventory) : {},
+            clients: activeClient ? [cashierSafeClient(activeClient)] : [],
+            isUnlocked: false,
+            sessionRole: "client",
+            cart: [],
+            discount: 0,
+            taxRate: 0
+          };
+        }),
       setPreset: (presetId) => {
         const preset = shopPresets.find((item) => item.id === presetId) ?? defaultPreset;
         set(applyPreset(preset));
@@ -311,11 +560,74 @@ export const usePOSStore = create<POSState>()(
         }
         const saved = currentTenantInventory(state);
         const tenantData = saved.tenantInventory[tenantKeyForClient(client)] ?? emptyTenantInventory();
+        const branch = localMainBranch(client);
         set({
-          tenantInventory: saved.tenantInventory,
-          ...applyClient(client, state.cashierName, tenantData)
+          // Switching shops is a data boundary. A branch catalog is reloaded from
+          // Supabase instead of reusing a browser cache from another shop.
+          tenantInventory: { [tenantKeyForClient(client)]: tenantData },
+          ...applyClient(client, state.cashierName, tenantData),
+          branches: [branch],
+          activeBranchId: branch.id,
+          taxRate: 0
         });
       },
+      setBranches: (branches, preferredBranchId) =>
+        set((state) => {
+          const client = state.clients.find((item) => item.id === state.activeClientId);
+          const storeId = client?.storeId ?? tenantKeyForClient(client);
+          const safeBranches = branches.filter((branch) => branch.storeId === storeId && branch.isActive);
+          const availableBranches = safeBranches.length ? safeBranches : client ? [localMainBranch(client)] : [];
+          const nextBranch =
+            availableBranches.find((branch) => branch.id === preferredBranchId) ??
+            availableBranches.find((branch) => branch.id === state.activeBranchId) ??
+            availableBranches.find((branch) => branch.isDefault) ??
+            availableBranches[0];
+
+          if (!nextBranch) {
+            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [] };
+          }
+
+          if (nextBranch.id === state.activeBranchId) {
+            return { branches: availableBranches, activeBranchId: nextBranch.id };
+          }
+
+          const activeTenant = currentTenantInventory(state);
+          return {
+            branches: availableBranches,
+            activeBranchId: nextBranch.id,
+            products: [],
+            inventoryMovements: [],
+            salesLedger: [],
+            cart: [],
+            discount: 0,
+            activeCounterId: "all",
+            search: "",
+            // Never reuse the prior branch's snapshot if a branch changes.
+            tenantInventory: { [activeTenant.tenantId]: emptyTenantInventory() }
+          };
+        }),
+      setActiveBranch: (branchId) =>
+        set((state) => {
+          const nextBranch = state.branches.find((branch) => branch.id === branchId && branch.isActive);
+          if (!nextBranch || nextBranch.id === state.activeBranchId) {
+            return {};
+          }
+
+          const activeTenant = currentTenantInventory(state);
+          return {
+            activeBranchId: nextBranch.id,
+            products: [],
+            inventoryMovements: [],
+            salesLedger: [],
+            cart: [],
+            discount: 0,
+            activeCounterId: "all",
+            search: "",
+            // Failing closed is intentional: the next branch data must be fetched
+            // using an owner or terminal session that is authorized for that branch.
+            tenantInventory: { [activeTenant.tenantId]: emptyTenantInventory() }
+          };
+        }),
       createClient: (input) => {
         const preset = shopPresets.find((item) => item.id === input.presetId) ?? defaultPreset;
         const now = new Date().toISOString();
@@ -326,7 +638,7 @@ export const usePOSStore = create<POSState>()(
           ownerEmail: input.ownerEmail.trim(),
           plan: input.plan,
           presetId: input.presetId,
-          modules: input.modules.length ? input.modules : preset.modules,
+          modules: supportedModules(input.modules.length ? input.modules : preset.modules),
           counters: preset.counters,
           monthlyPrice: input.monthlyPrice,
           setupFee: input.setupFee,
@@ -348,7 +660,8 @@ export const usePOSStore = create<POSState>()(
               [tenantKeyForClient(client)]: tenantData
             },
             clients: [client, ...state.clients],
-            ...applyClient(client, state.cashierName, tenantData)
+            ...applyClient(client, state.cashierName, tenantData, state),
+            taxRate: 0
           };
         });
         return client;
@@ -356,7 +669,11 @@ export const usePOSStore = create<POSState>()(
       mergeClients: (incomingClients) =>
         set((state) => {
           const merged = [...state.clients];
-          for (const incomingClient of incomingClients) {
+          for (const rawIncomingClient of incomingClients) {
+            const incomingClient = {
+              ...rawIncomingClient,
+              modules: supportedModules(rawIncomingClient.modules)
+            };
             const matchIndex = merged.findIndex(
               (client) =>
                 client.id === incomingClient.id ||
@@ -367,7 +684,10 @@ export const usePOSStore = create<POSState>()(
               merged[matchIndex] = {
                 ...merged[matchIndex],
                 ...incomingClient,
-                cashierPin: merged[matchIndex].cashierPin || incomingClient.cashierPin
+                cashierPin:
+                  incomingClient.provisionStatus === "provisioned"
+                    ? ""
+                    : incomingClient.cashierPin || merged[matchIndex].cashierPin
               };
             } else {
               merged.unshift(incomingClient);
@@ -382,21 +702,29 @@ export const usePOSStore = create<POSState>()(
           return {
             tenantInventory: saved.tenantInventory,
             clients: merged,
-            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData) : {})
+            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {})
           };
         }),
       replaceClientsForSession: (incomingClients) =>
         set((state) => {
           const saved = currentTenantInventory(state);
-          const activeClient = incomingClients[0];
+          const supportedClients = incomingClients.map((client) => ({
+            ...client,
+            modules: supportedModules(client.modules)
+          }));
+          const activeClient = supportedClients[0];
           const tenantData = activeClient
             ? saved.tenantInventory[tenantKeyForClient(activeClient)] ?? emptyTenantInventory()
             : emptyTenantInventory();
           return {
-            tenantInventory: saved.tenantInventory,
-            clients: incomingClients,
+            // A session refresh is a trust boundary. Keep only its active shop's
+            // cached catalog rather than leaving another shop's local data resident.
+            tenantInventory: activeClient
+              ? { [tenantKeyForClient(activeClient)]: tenantData }
+              : {},
+            clients: supportedClients,
             ...(activeClient
-              ? applyClient(activeClient, state.cashierName, tenantData)
+              ? applyClient(activeClient, state.cashierName, tenantData, state)
               : {
                   activeClientId: "",
                   storeName: "NexaMint POS",
@@ -408,14 +736,16 @@ export const usePOSStore = create<POSState>()(
                   inventoryMovements: [],
                   salesLedger: [],
                   cart: [],
-                  discount: 0
+                  discount: 0,
+                  taxRate: 0
                 })
           };
         }),
       updateClientModules: (clientId, modules) =>
         set((state) => {
+          const supported = supportedModules(modules);
           const clients = state.clients.map((client) =>
-            client.id === clientId ? { ...client, modules, updatedAt: new Date().toISOString() } : client
+            client.id === clientId ? { ...client, modules: supported, updatedAt: new Date().toISOString() } : client
           );
           const saved = currentTenantInventory(state);
           const activeClient = clients.find((client) => client.id === state.activeClientId);
@@ -425,7 +755,7 @@ export const usePOSStore = create<POSState>()(
           return {
             tenantInventory: saved.tenantInventory,
             clients,
-            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData) : {})
+            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {})
           };
         }),
       toggleClientActive: (clientId) =>
@@ -450,10 +780,14 @@ export const usePOSStore = create<POSState>()(
         })),
       toggleModule: (module) =>
         set((state) => {
+          if (!supportedModules([module]).includes(module)) {
+            return {};
+          }
           const hasModule = state.enabledModules.includes(module);
-          const enabledModules = hasModule
+          const requestedModules = hasModule
             ? state.enabledModules.filter((item) => item !== module)
             : [...state.enabledModules, module];
+          const enabledModules = supportedModules(requestedModules);
           const clients = state.clients.map((client) =>
             client.id === state.activeClientId
               ? { ...client, modules: enabledModules, updatedAt: new Date().toISOString() }
@@ -463,7 +797,7 @@ export const usePOSStore = create<POSState>()(
         }),
       createCounter: (input) => {
         let createdCounter: Counter = {
-          id: `counter-${crypto.randomUUID()}`,
+          id: crypto.randomUUID(),
           name: input.name.trim() || "New Counter",
           accent: input.accent || productColor(input.name || "counter")
         };
@@ -551,6 +885,7 @@ export const usePOSStore = create<POSState>()(
           id: crypto.randomUUID(),
           tenantId: activeTenant.tenantId,
           storeId: activeTenant.storeId,
+          branchId: activeTenant.branchId,
           name,
           sku,
           barcode: input.barcode?.trim() || undefined,
@@ -561,12 +896,20 @@ export const usePOSStore = create<POSState>()(
           cost,
           stock,
           lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
-          trackingModes: input.trackingModes.length ? input.trackingModes : ["simple"],
+          trackingModes: ["simple"],
           color: input.color || productColor(`${name}-${sku}`)
         };
 
         const openingMovement = stock > 0
-          ? movementFor(product, stock, stock, "Opening stock", activeTenant.tenantId, activeTenant.storeId)
+          ? movementFor(
+              product,
+              stock,
+              stock,
+              "Opening stock",
+              activeTenant.tenantId,
+              activeTenant.storeId,
+              activeTenant.branchId
+            )
           : undefined;
         set((state) => ({
           products: [product, ...state.products],
@@ -582,10 +925,57 @@ export const usePOSStore = create<POSState>()(
         }));
         return product;
       },
+      updateProduct: (productId, input) => {
+        let updatedProduct: Product | undefined;
+
+        set((state) => {
+          const activeTenant = currentTenantInventory(state);
+          const products = state.products.map((product) => {
+            if (product.id !== productId) {
+              return product;
+            }
+
+            updatedProduct = {
+              ...product,
+              name: input.name.trim(),
+              sku: input.sku.trim(),
+              barcode: input.barcode?.trim() || undefined,
+              qrCode: input.qrCode?.trim() || undefined,
+              counterId: input.counterId,
+              category: input.category.trim() || "General",
+              price: Math.max(0, boundedNumber(input.price)),
+              cost: Math.max(0, boundedNumber(input.cost)),
+              lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
+              trackingModes: ["simple"],
+              color: input.color || product.color
+            };
+            return updatedProduct;
+          });
+
+          if (!updatedProduct) {
+            return {};
+          }
+
+          return {
+            products,
+            tenantInventory: {
+              ...activeTenant.tenantInventory,
+              [activeTenant.tenantId]: {
+                products,
+                inventoryMovements: state.inventoryMovements,
+                salesLedger: state.salesLedger
+              }
+            }
+          };
+        });
+
+        return updatedProduct;
+      },
       adjustStock: (productId, quantityChange, reason) => {
         const amount = boundedNumber(quantityChange);
-        if (!amount) {
-        return undefined;
+        const currentProduct = get().products.find((product) => product.id === productId);
+        if (!amount || !currentProduct || (amount < 0 && currentProduct.stock + amount < 0)) {
+          return undefined;
         }
 
         let movement: InventoryMovement | undefined;
@@ -603,7 +993,8 @@ export const usePOSStore = create<POSState>()(
               nextStock,
               reason?.trim() || "Stock adjustment",
               activeTenant.tenantId,
-              activeTenant.storeId
+              activeTenant.storeId,
+              activeTenant.branchId
             );
             return {
               ...product,
@@ -626,10 +1017,30 @@ export const usePOSStore = create<POSState>()(
         });
         return movement;
       },
-      setProductsForActiveTenant: (products) =>
+      setProductsForActiveTenant: (products, visibility = "owner") =>
         set((state) => {
           const activeTenant = currentTenantInventory(state);
-          const tenantProducts = withTenant(products, activeTenant.tenantId, activeTenant.storeId);
+          const tenantProducts = withTenant(products, activeTenant.tenantId, activeTenant.storeId, activeTenant.branchId);
+
+          if (visibility === "cashier") {
+            const safeProducts = cashierSafeInventory({
+              products: tenantProducts,
+              inventoryMovements: [],
+              salesLedger: []
+            }).products;
+
+            return {
+              products: safeProducts,
+              inventoryMovements: [],
+              salesLedger: [],
+              tenantInventory: cashierTenantInventory(activeTenant.tenantId, {
+                products: safeProducts,
+                inventoryMovements: [],
+                salesLedger: []
+              })
+            };
+          }
+
           return {
             products: tenantProducts,
             tenantInventory: {
@@ -642,8 +1053,38 @@ export const usePOSStore = create<POSState>()(
             }
           };
         }),
-      addProductToCart: (product, variant) =>
+      setActivityForActiveTenant: (activity) =>
         set((state) => {
+          // Activity is only loaded from the owner catalog endpoint, never a cashier terminal endpoint.
+          if (state.sessionRole === "client") {
+            return {};
+          }
+          const activeTenant = currentTenantInventory(state);
+          const syncedTransactionIds = new Set(
+            activity.salesLedger.map((entry) => entry.transactionId).filter((transactionId): transactionId is string => Boolean(transactionId))
+          );
+          // Retain local receipts until their server-side local_id appears in the next activity refresh.
+          const localUnsyncedSales = state.salesLedger.filter(
+            (entry) => !entry.transactionId || !syncedTransactionIds.has(entry.transactionId)
+          );
+          const inventoryMovements = activity.inventoryMovements;
+          const salesLedger = [...activity.salesLedger, ...localUnsyncedSales];
+          return {
+            inventoryMovements,
+            salesLedger,
+            tenantInventory: {
+              ...activeTenant.tenantInventory,
+              [activeTenant.tenantId]: {
+                products: state.products,
+                inventoryMovements,
+                salesLedger
+              }
+            }
+          };
+        }),
+      addProductToCart: (product, requestedVariant) =>
+        set((state) => {
+          const variant = state.enabledModules.includes("variants") ? requestedVariant : undefined;
           const lineId = uniqueLineId(product, variant);
           const existing = state.cart.find((item) => item.lineId === lineId);
           const availableStock = variant?.stock ?? product.stock;
@@ -699,8 +1140,9 @@ export const usePOSStore = create<POSState>()(
         if (!candidates.length) {
           return undefined;
         }
+        const allowVariants = state.enabledModules.includes("variants");
         const product = state.products.find((item) => {
-          const variantMatch = item.variants?.some(
+          const variantMatch = allowVariants && item.variants?.some(
             (variant) => scannedCodeMatches(variant.barcode, candidates) || scannedCodeMatches(variant.sku, candidates)
           );
           return (
@@ -715,9 +1157,11 @@ export const usePOSStore = create<POSState>()(
           return undefined;
         }
 
-        const variant = product.variants?.find(
-          (item) => scannedCodeMatches(item.barcode, candidates) || scannedCodeMatches(item.sku, candidates)
-        );
+        const variant = allowVariants
+          ? product.variants?.find(
+              (item) => scannedCodeMatches(item.barcode, candidates) || scannedCodeMatches(item.sku, candidates)
+            )
+          : undefined;
         state.addProductToCart(product, variant);
         return product;
       },
@@ -743,34 +1187,75 @@ export const usePOSStore = create<POSState>()(
         })),
       removeLine: (lineId) => set((state) => ({ cart: state.cart.filter((item) => item.lineId !== lineId) })),
       setDiscount: (discount) => set({ discount }),
-      completeSale: (createdAt = new Date().toISOString()) => {
+      setTaxRate: (taxRate) => set({ taxRate: normalizedTaxRate(taxRate) }),
+      canCompleteSale: (saleCart) => canFulfillCart(get().products, saleCart ?? get().cart),
+      completeSale: (createdAt = new Date().toISOString(), saleCart, transactionId, saleDiscount = 0) => {
         const state = get();
+        const isCashierSession = state.sessionRole === "client";
         const activeTenant = currentTenantInventory(state);
+        const ownerInventory = activeTenant.tenantInventory[activeTenant.tenantId] ?? emptyTenantInventory();
+        const ownerProductsById = new Map(ownerInventory.products.map((product) => [product.id, product]));
+        const cartToComplete = saleCart ?? state.cart;
+
+        if (!cartToComplete.length || !canFulfillCart(state.products, cartToComplete)) {
+          return [];
+        }
+
+        const saleTransactionId = transactionId ?? crypto.randomUUID();
+        const cartSubtotal = cartToComplete.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+        const boundedDiscount = Math.max(0, Math.min(boundedNumber(saleDiscount), cartSubtotal));
+        let remainingDiscount = boundedDiscount;
+        let remainingLineRevenue = cartSubtotal;
+        const netRevenueByLineId = new Map<string, number>();
+
+        for (const [index, line] of cartToComplete.entries()) {
+          const lineRevenue = line.unitPrice * line.quantity;
+          const isLastLine = index === cartToComplete.length - 1;
+          const allocatedDiscount = isLastLine
+            ? remainingDiscount
+            : Math.min(
+                lineRevenue,
+                Math.round((remainingDiscount * lineRevenue * 100) / Math.max(remainingLineRevenue, 1)) / 100
+              );
+          netRevenueByLineId.set(line.lineId, Math.max(0, lineRevenue - allocatedDiscount));
+          remainingDiscount = Math.max(0, remainingDiscount - allocatedDiscount);
+          remainingLineRevenue = Math.max(0, remainingLineRevenue - lineRevenue);
+        }
+
         const saleEntries: SalesLedgerEntry[] = [];
         const saleMovements: InventoryMovement[] = [];
+        const updatedOwnerProducts = new Map<string, Product>();
 
         const products = state.products.map((product) => {
-          const productLines = state.cart.filter((line) => line.productId === product.id);
+          const productLines = cartToComplete.filter((line) => line.productId === product.id);
           if (!productLines.length) {
             return product;
           }
 
-          let nextStock = product.stock;
-          let variants = product.variants;
+          const ownerProduct = ownerProductsById.get(product.id) ?? product;
+          let nextVisibleStock = product.stock;
+          let nextOwnerStock = ownerProduct.stock;
+          let visibleVariants = product.variants;
+          let ownerVariants = ownerProduct.variants;
 
           for (const line of productLines) {
             const quantity = Math.max(0, line.quantity);
-            const revenue = line.unitPrice * quantity;
-            const cost = (line.unitCost ?? product.cost) * quantity;
-            const grossProfit = revenue - cost;
+            const revenue = netRevenueByLineId.get(line.lineId) ?? line.unitPrice * quantity;
+            // Cashier catalogs never retain cost data. Supabase derives the authoritative
+            // cost and profit during sync from the store-owned product record.
+            const unitCost = isCashierSession ? 0 : line.unitCost ?? ownerProduct.cost;
+            const cost = unitCost * quantity;
+            const grossProfit = isCashierSession ? 0 : revenue - cost;
             saleEntries.push({
               id: `sale-ledger-${crypto.randomUUID()}`,
+              transactionId: saleTransactionId,
               tenantId: activeTenant.tenantId,
               storeId: activeTenant.storeId,
+              branchId: activeTenant.branchId,
               productId: product.id,
-              productName: line.variantLabel ? `${product.name} (${line.variantLabel})` : product.name,
+              productName: line.variantLabel ? `${ownerProduct.name} (${line.variantLabel})` : ownerProduct.name,
               sku: line.sku,
-              counterId: product.counterId,
+              counterId: ownerProduct.counterId,
               quantity,
               revenue,
               cost,
@@ -778,69 +1263,107 @@ export const usePOSStore = create<POSState>()(
               createdAt
             });
 
-            nextStock = Math.max(0, nextStock - quantity);
-            if (line.variantId && variants) {
-              variants = variants.map((variant) =>
+            nextVisibleStock = Math.max(0, nextVisibleStock - quantity);
+            nextOwnerStock = Math.max(0, nextOwnerStock - quantity);
+            if (line.variantId && visibleVariants) {
+              visibleVariants = visibleVariants.map((variant) =>
+                variant.id === line.variantId ? { ...variant, stock: Math.max(0, variant.stock - quantity) } : variant
+              );
+            }
+            if (line.variantId && ownerVariants) {
+              ownerVariants = ownerVariants.map((variant) =>
                 variant.id === line.variantId ? { ...variant, stock: Math.max(0, variant.stock - quantity) } : variant
               );
             }
 
-            saleMovements.push({
-              id: `move-${crypto.randomUUID()}`,
-              tenantId: activeTenant.tenantId,
-              storeId: activeTenant.storeId,
-              productId: product.id,
-              variantId: line.variantId,
-              productName: product.name,
-              sku: line.sku,
-              counterId: product.counterId,
-              movementType: "sale",
-              quantityChange: -quantity,
-              quantityAfter: nextStock,
-              unitCost: line.unitCost ?? product.cost,
-              reason: "POS sale",
-              createdAt
-            });
+            if (!isCashierSession) {
+              saleMovements.push({
+                id: crypto.randomUUID(),
+                tenantId: activeTenant.tenantId,
+                storeId: activeTenant.storeId,
+                branchId: activeTenant.branchId,
+                productId: product.id,
+                variantId: line.variantId,
+                productName: ownerProduct.name,
+                sku: line.sku,
+                counterId: ownerProduct.counterId,
+                movementType: "sale",
+                quantityChange: -quantity,
+                quantityAfter: nextOwnerStock,
+                unitCost,
+                reason: "POS sale",
+                createdAt
+              });
+            }
           }
+
+          updatedOwnerProducts.set(product.id, {
+            ...ownerProduct,
+            stock: nextOwnerStock,
+            variants: ownerVariants
+          });
 
           return {
             ...product,
-            stock: nextStock,
-            variants
+            stock: nextVisibleStock,
+            variants: visibleVariants
           };
         });
 
-        const manualLines = state.cart.filter((line) => line.productId === "manual");
+        const ownerProducts = ownerInventory.products.map(
+          (product) => updatedOwnerProducts.get(product.id) ?? product
+        );
+        for (const product of updatedOwnerProducts.values()) {
+          if (!ownerInventory.products.some((item) => item.id === product.id)) {
+            ownerProducts.push(product);
+          }
+        }
+
+        const manualLines = cartToComplete.filter((line) => line.productId === "manual");
         for (const line of manualLines) {
-          const revenue = line.unitPrice * line.quantity;
+          const revenue = netRevenueByLineId.get(line.lineId) ?? line.unitPrice * line.quantity;
+          const cost = isCashierSession ? 0 : (line.unitCost ?? 0) * line.quantity;
           saleEntries.push({
             id: `sale-ledger-${crypto.randomUUID()}`,
+            transactionId: saleTransactionId,
             tenantId: activeTenant.tenantId,
             storeId: activeTenant.storeId,
+            branchId: activeTenant.branchId,
             productId: line.productId,
             productName: line.productName,
             sku: line.sku,
             counterId: line.counterId,
             quantity: line.quantity,
             revenue,
-            cost: (line.unitCost ?? 0) * line.quantity,
-            grossProfit: revenue - (line.unitCost ?? 0) * line.quantity,
+            cost,
+            grossProfit: isCashierSession ? 0 : revenue - cost,
             createdAt
           });
         }
 
-        set((current) => ({
+        const ownerInventoryMovements = [...saleMovements, ...ownerInventory.inventoryMovements];
+        const ownerSalesLedger = [...saleEntries, ...ownerInventory.salesLedger];
+        const visibleInventoryMovements = isCashierSession ? [] : ownerInventoryMovements;
+        const visibleSalesLedger = isCashierSession ? [] : ownerSalesLedger;
+
+        set(() => ({
           products,
-          inventoryMovements: [...saleMovements, ...current.inventoryMovements],
-          salesLedger: [...saleEntries, ...current.salesLedger],
-          tenantInventory: {
-            ...activeTenant.tenantInventory,
-            [activeTenant.tenantId]: {
-              products,
-              inventoryMovements: [...saleMovements, ...current.inventoryMovements],
-              salesLedger: [...saleEntries, ...current.salesLedger]
-            }
-          }
+          inventoryMovements: visibleInventoryMovements,
+          salesLedger: visibleSalesLedger,
+          tenantInventory: isCashierSession
+            ? cashierTenantInventory(activeTenant.tenantId, {
+                products,
+                inventoryMovements: [],
+                salesLedger: []
+              })
+            : {
+                ...activeTenant.tenantInventory,
+                [activeTenant.tenantId]: {
+                  products: ownerProducts,
+                  inventoryMovements: ownerInventoryMovements,
+                  salesLedger: ownerSalesLedger
+                }
+              }
         }));
 
         return saleEntries;
@@ -849,55 +1372,111 @@ export const usePOSStore = create<POSState>()(
     }),
     {
       name: "general-pos-store",
-      version: 3,
+      version: 9,
       migrate: (persistedState) => {
         const previous = persistedState as Partial<POSState>;
+        const previousActiveClient = (previous.clients ?? []).find(
+          (client) => client.id === previous.activeClientId
+        ) ?? previous.clients?.[0];
+        const activeClient = cashierSafeClient(previousActiveClient ?? defaultClients[0]);
+        const branch = localMainBranch(activeClient);
+        const safeInventory = cashierSafeInventory({
+          products: previousActiveClient ? previous.products ?? [] : seededTenantInventory(activeClient).products,
+          inventoryMovements: [],
+          salesLedger: []
+        });
 
         return {
-          selectedPresetId: defaultPreset.id,
-          storeName: "NexaMint POS",
+          ...previous,
+          selectedPresetId: previous.selectedPresetId ?? defaultPreset.id,
+          storeName: activeClient.businessName,
           cashierName: previous.cashierName ?? "Cashier 01",
-          activeClientId: "",
-          clients: [],
-          enabledModules: defaultPreset.modules,
-          counters: defaultPreset.counters,
-          products: demoProducts,
+          activeClientId: activeClient.id,
+          clients: [activeClient],
+          enabledModules: activeClient.modules,
+          counters: activeClient.counters,
+          branches: [branch],
+          activeBranchId: branch.id,
+          products: safeInventory.products,
           inventoryMovements: [],
           salesLedger: [],
-          tenantInventory: {},
+          tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
           cart: [],
           discount: 0,
-          taxRate: previous.taxRate ?? 0,
-          forceOffline: previous.forceOffline ?? false
+          taxRate: 0,
+          forceOffline: previous.forceOffline ?? false,
+          isUnlocked: false,
+          sessionRole: "client"
+        };
+      },
+      merge: (persistedState, currentState) => {
+        const merged = {
+          ...currentState,
+          ...(persistedState as Partial<POSState>)
+        } as POSState;
+        const previousActiveClient = merged.clients.find((client) => client.id === merged.activeClientId) ?? merged.clients[0];
+        const activeClient = cashierSafeClient(previousActiveClient ?? defaultClients[0]);
+        const branch = localMainBranch(activeClient);
+        const safeInventory = cashierSafeInventory({
+          products: previousActiveClient ? merged.products ?? [] : seededTenantInventory(activeClient).products,
+          inventoryMovements: [],
+          salesLedger: []
+        });
+
+        return {
+          ...merged,
+          storeName: activeClient.businessName,
+          activeClientId: activeClient.id,
+          clients: [activeClient],
+          enabledModules: activeClient.modules,
+          counters: activeClient.counters,
+          branches: [branch],
+          activeBranchId: branch.id,
+          products: safeInventory.products,
+          inventoryMovements: [],
+          salesLedger: [],
+          tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
+          activeCounterId: "all",
+          // A restored browser tab must always pass the lock screen again.
+          isUnlocked: false,
+          sessionRole: "client",
+          cart: [],
+          discount: 0,
+          taxRate: 0
         };
       },
       partialize: (state) => {
         const activeClient = state.clients.find((client) => client.id === state.activeClientId);
-        const clientScopedState = state.sessionRole === "client" && activeClient;
+        const clientScopedState = (state.sessionRole === "client" || state.sessionRole === "shop_owner") && activeClient;
         const tenantId = tenantKeyForClient(activeClient);
-        const activeTenantInventory = {
+        const branch = branchForState(state, activeClient);
+        const activeTenantInventory = cashierSafeInventory({
           products: state.products,
           inventoryMovements: state.inventoryMovements,
           salesLedger: state.salesLedger
-        };
+        });
 
         return {
           selectedPresetId: clientScopedState ? state.selectedPresetId : defaultPreset.id,
           storeName: clientScopedState ? state.storeName : "NexaMint POS",
           cashierName: state.cashierName,
           activeClientId: clientScopedState ? state.activeClientId : "",
-          clients: clientScopedState ? [activeClient] : [],
+          clients: clientScopedState
+            ? [cashierSafeClient(activeClient)]
+            : [],
           enabledModules: clientScopedState ? state.enabledModules : defaultPreset.modules,
           counters: clientScopedState ? state.counters : defaultPreset.counters,
-          products: clientScopedState ? state.products : demoProducts,
-          inventoryMovements: clientScopedState ? state.inventoryMovements : [],
-          salesLedger: clientScopedState ? state.salesLedger : [],
+          branches: clientScopedState && branch ? [branch] : [],
+          activeBranchId: clientScopedState ? branch?.id ?? "" : "",
+          products: clientScopedState ? activeTenantInventory.products : demoProducts,
+          inventoryMovements: clientScopedState ? activeTenantInventory.inventoryMovements : [],
+          salesLedger: clientScopedState ? activeTenantInventory.salesLedger : [],
           tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
           activeCounterId: "all",
-          cart: clientScopedState ? state.cart : [],
-          discount: clientScopedState ? state.discount : 0,
-          taxRate: state.taxRate,
+          cart: [],
+          discount: 0,
+          taxRate: 0,
           forceOffline: state.forceOffline
         };
       }

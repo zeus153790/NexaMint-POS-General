@@ -1,18 +1,71 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { POSTransaction } from "../types/pos";
+import type { Counter, InventoryMovement, POSTransaction, Product } from "../types/pos";
+
+export type CatalogOperation =
+  | {
+      localId: string;
+      storeId: string;
+      operation: "product_create";
+      payload: Product;
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
+      operation: "product_update";
+      payload: Product;
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
+      operation: "inventory_movement";
+      payload: InventoryMovement;
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
+      operation: "counter_upsert";
+      payload: Counter;
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
+      operation: "counter_retire";
+      payload: { counterId: string; fallbackCounterId: string };
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    };
 
 interface GeneralPOSDb extends DBSchema {
   transactions: {
     key: string;
     value: POSTransaction;
   };
+  catalogOperations: {
+    key: string;
+    value: CatalogOperation;
+  };
 }
 
 const DB_NAME = "general-pos-offline";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const TRANSACTION_STORE = "transactions";
+const CATALOG_OPERATION_STORE = "catalogOperations";
 
 let dbPromise: Promise<IDBPDatabase<GeneralPOSDb>> | null = null;
+let lastCatalogOperationTimestamp = 0;
 
 function getDb() {
   if (!dbPromise) {
@@ -20,6 +73,9 @@ function getDb() {
       upgrade(db) {
         if (!db.objectStoreNames.contains(TRANSACTION_STORE)) {
           db.createObjectStore(TRANSACTION_STORE, { keyPath: "localId" });
+        }
+        if (!db.objectStoreNames.contains(CATALOG_OPERATION_STORE)) {
+          db.createObjectStore(CATALOG_OPERATION_STORE, { keyPath: "localId" });
         }
       }
     });
@@ -33,9 +89,15 @@ export async function queueTransaction(transaction: POSTransaction) {
   await db.put(TRANSACTION_STORE, transaction);
 }
 
-export async function getQueuedTransactions() {
+export async function getQueuedTransactions(storeId?: string) {
   const db = await getDb();
-  return db.getAll(TRANSACTION_STORE);
+  const transactions = await db.getAll(TRANSACTION_STORE);
+  return transactions
+    .filter((transaction) => !storeId || transaction.storeId === storeId)
+    .sort(
+      (first, second) =>
+        first.createdAt.localeCompare(second.createdAt) || first.localId.localeCompare(second.localId)
+    );
 }
 
 export async function markTransactionSynced(localId: string, serverId: string) {
@@ -68,12 +130,69 @@ export async function updateTransactionSyncStatus(
   });
 }
 
-export async function clearSyncedTransactions() {
+export async function deleteTransaction(localId: string) {
+  const db = await getDb();
+  await db.delete(TRANSACTION_STORE, localId);
+}
+
+export async function clearSyncedTransactions(storeId?: string) {
   const db = await getDb();
   const transactions = await db.getAll(TRANSACTION_STORE);
   await Promise.all(
     transactions
-      .filter((transaction) => transaction.syncStatus === "synced")
+      .filter((transaction) => transaction.syncStatus === "synced" && (!storeId || transaction.storeId === storeId))
       .map((transaction) => db.delete(TRANSACTION_STORE, transaction.localId))
   );
+}
+
+export async function queueCatalogOperation(operation: CatalogOperation) {
+  const db = await getDb();
+  // IndexedDB returns records by key, not insertion order. Preserve a strictly
+  // increasing timestamp so a just-created product always syncs before a fast
+  // follow-up edit or inventory movement made while offline.
+  const requestedTimestamp = Date.parse(operation.createdAt);
+  const nextTimestamp = Math.max(
+    Number.isFinite(requestedTimestamp) ? requestedTimestamp : Date.now(),
+    lastCatalogOperationTimestamp + 1
+  );
+  lastCatalogOperationTimestamp = nextTimestamp;
+
+  await db.put(CATALOG_OPERATION_STORE, {
+    ...operation,
+    createdAt: new Date(nextTimestamp).toISOString()
+  });
+}
+
+export async function getQueuedCatalogOperations(storeId?: string) {
+  const db = await getDb();
+  const operations = await db.getAll(CATALOG_OPERATION_STORE);
+  return operations
+    .filter((operation) => !storeId || operation.storeId === storeId)
+    .sort(
+      (first, second) =>
+        first.createdAt.localeCompare(second.createdAt) || first.localId.localeCompare(second.localId)
+    );
+}
+
+export async function updateCatalogOperationStatus(
+  localId: string,
+  syncStatus: CatalogOperation["syncStatus"],
+  error?: string
+) {
+  const db = await getDb();
+  const existing = await db.get(CATALOG_OPERATION_STORE, localId);
+  if (!existing) {
+    return;
+  }
+
+  await db.put(CATALOG_OPERATION_STORE, {
+    ...existing,
+    syncStatus,
+    error
+  });
+}
+
+export async function deleteCatalogOperation(localId: string) {
+  const db = await getDb();
+  await db.delete(CATALOG_OPERATION_STORE, localId);
 }

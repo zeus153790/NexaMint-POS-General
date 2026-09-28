@@ -1,29 +1,51 @@
-import { Boxes, Layers3, Plus, ScanLine, Search } from "lucide-react";
+import { Boxes, Layers3, Pencil, Plus, ScanLine, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
-import { saveProductToSupabase } from "../services/catalogService";
-import { CounterManager } from "./CounterManager";
+import { isSupabaseUuid } from "../services/catalogService";
+import { queueCatalogOperation } from "../services/offlineQueue";
+import { isSupabaseConfigured } from "../services/supabase";
+import { syncQueuedCatalogOperations } from "../services/syncService";
 import { ScannerModal } from "./ScannerModal";
 import { usePOSStore } from "../stores/posStore";
-import type { TrackingMode } from "../types/pos";
+import type { Product } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { normalizeScannedCode, scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 import { playScanSound, primeScanSound } from "../utils/scanSound";
 
-const trackingOptions: TrackingMode[] = ["simple", "variant", "batch", "expiry", "serial", "warranty"];
+type ProductCodeType = "barcode" | "qr";
 
 function emptyProductForm(counterId: string) {
   return {
     name: "",
     sku: "",
     barcode: "",
+    codeType: "barcode" as ProductCodeType,
     category: "",
     counterId,
     price: "",
     cost: "",
     stock: "",
     lowStockThreshold: "5",
-    trackingModes: ["simple"] as TrackingMode[]
+    trackingModes: ["simple"] as const
+  };
+}
+
+function productToForm(product: Product) {
+  const isQrOnly = Boolean(product.qrCode && !product.barcode);
+  return {
+    ...emptyProductForm(product.counterId),
+    name: product.name,
+    sku: product.sku,
+    barcode: isQrOnly ? product.qrCode ?? "" : product.barcode ?? "",
+    codeType: isQrOnly ? "qr" as ProductCodeType : "barcode" as ProductCodeType,
+    category: product.category,
+    counterId: product.counterId,
+    price: String(product.price),
+    cost: String(product.cost),
+    stock: String(product.stock),
+    lowStockThreshold: String(product.lowStockThreshold),
+    // Saving an older catalog record moves it to the supported stock model.
+    trackingModes: ["simple"] as const
   };
 }
 
@@ -36,11 +58,15 @@ export function ProductManager() {
   const counters = usePOSStore((state) => state.counters);
   const activeCounterId = usePOSStore((state) => state.activeCounterId);
   const enabledModules = usePOSStore((state) => state.enabledModules);
+  const forceOffline = usePOSStore((state) => state.forceOffline);
   const setActiveCounter = usePOSStore((state) => state.setActiveCounter);
   const createProduct = usePOSStore((state) => state.createProduct);
+  const updateProduct = usePOSStore((state) => state.updateProduct);
   const defaultCounterId = activeCounterId === "all" ? counters[0]?.id ?? "general" : activeCounterId;
   const [form, setForm] = useState(() => emptyProductForm(defaultCounterId));
   const [formNote, setFormNote] = useState("");
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const editingProduct = products.find((product) => product.id === editingProductId);
 
   const rows = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -58,10 +84,10 @@ export function ProductManager() {
   }, [activeCounterId, products, query]);
 
   const lowStock = rows.filter((product) => product.stock <= product.lowStockThreshold).length;
-  const serialTracked = rows.filter((product) => product.trackingModes.includes("serial")).length;
-  const expiryTracked = rows.filter((product) => product.trackingModes.includes("expiry")).length;
+  const stockUnits = rows.reduce((sum, product) => sum + product.stock, 0);
   const inventoryValue = rows.reduce((sum, product) => sum + product.stock * product.cost, 0);
   const retailValue = rows.reduce((sum, product) => sum + product.stock * product.price, 0);
+  const stockMargin = retailValue > 0 ? Math.round(((retailValue - inventoryValue) / retailValue) * 100) : 0;
   const cameraScanEnabled = enabledModules.includes("camera_scan");
   const hardwareScanEnabled = enabledModules.includes("hardware_scan");
 
@@ -69,64 +95,148 @@ export function ProductManager() {
     barcodeInputRef.current?.focus();
   }, []);
 
-  const toggleTrackingMode = (mode: TrackingMode) => {
-    setForm((current) => {
-      const hasMode = current.trackingModes.includes(mode);
-      const nextModes = hasMode
-        ? current.trackingModes.filter((item) => item !== mode)
-        : [...current.trackingModes.filter((item) => item !== "simple"), mode];
+  const cancelProductEdit = () => {
+    setEditingProductId(null);
+    setForm(emptyProductForm(defaultCounterId));
+    setFormNote("");
+    window.requestAnimationFrame(() => barcodeInputRef.current?.focus());
+  };
 
-      return {
-        ...current,
-        trackingModes: nextModes.length ? nextModes : ["simple"]
-      };
-    });
+  const startProductEdit = (product: Product) => {
+    setEditingProductId(product.id);
+    setForm(productToForm(product));
+    setFormNote(`Editing ${product.name}. Change stock from the Stock workspace so the audit trail stays complete.`);
+    window.requestAnimationFrame(() => nameInputRef.current?.focus());
   };
 
   const submitProduct = async () => {
     const name = form.name.trim();
     const sku = form.sku.trim();
-    const barcode = normalizeScannedCode(form.barcode);
+    const code = normalizeScannedCode(form.barcode);
+    const barcode = form.codeType === "barcode" ? code : undefined;
+    const qrCode = form.codeType === "qr" ? code : undefined;
     const price = Number(form.price);
     const cost = Number(form.cost || 0);
     const stock = Number(form.stock || 0);
     const lowStockThreshold = Number(form.lowStockThreshold || 0);
-    if (!name || !sku || Number.isNaN(price) || price < 0 || Number.isNaN(cost) || cost < 0) {
-      setFormNote("Product name, SKU, price, and cost are required.");
+    if (
+      !name ||
+      !sku ||
+      !form.price.trim() ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !Number.isFinite(cost) ||
+      cost < 0 ||
+      !Number.isFinite(lowStockThreshold) ||
+      lowStockThreshold < 0 ||
+      (!editingProduct && (!Number.isFinite(stock) || stock < 0))
+    ) {
+      setFormNote("Enter a name, SKU, price, and valid non-negative values.");
       return;
     }
-    const normalizedSku = sku.toLowerCase();
-    const barcodeCandidates = scannedCodeCandidates(barcode);
-    const duplicate = products.find(
-      (product) =>
-        product.sku.toLowerCase() === normalizedSku ||
-        (barcodeCandidates.length > 0 && scannedCodeMatches(product.barcode, barcodeCandidates))
+    if (editingProductId && !editingProduct) {
+      cancelProductEdit();
+      setFormNote("That product is no longer available. Refresh the catalog and try again.");
+      return;
+    }
+    const incomingCodeCandidates = Array.from(
+      new Set([...scannedCodeCandidates(sku), ...scannedCodeCandidates(code)])
     );
+    const duplicate = products.find((product) => {
+      if (product.id === editingProduct?.id) {
+        return false;
+      }
+      const productCodeMatches = [product.sku, product.barcode, product.qrCode].some((existingCode) =>
+        scannedCodeMatches(existingCode, incomingCodeCandidates)
+      );
+      const variantCodeMatches = product.variants?.some(
+        (variant) =>
+          scannedCodeMatches(variant.sku, incomingCodeCandidates) ||
+          scannedCodeMatches(variant.barcode, incomingCodeCandidates)
+      );
+      return productCodeMatches || variantCodeMatches;
+    });
     if (duplicate) {
-      setFormNote(`This SKU or barcode already exists on ${duplicate.name}.`);
+      setFormNote(`This SKU, barcode, or QR code already exists on ${duplicate.name}.`);
       return;
     }
 
-    const product = createProduct({
-      name,
-      sku,
-      barcode,
-      counterId: form.counterId || defaultCounterId,
-      category: form.category || "General",
-      price,
-      cost,
-      stock: Number.isNaN(stock) ? 0 : stock,
-      lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
-      trackingModes: form.trackingModes
-    });
-    const syncResult = await saveProductToSupabase(product);
+    const product = editingProduct
+      ? updateProduct(editingProduct.id, {
+          name,
+          sku,
+          barcode,
+          qrCode,
+          counterId: form.counterId || defaultCounterId,
+          category: form.category || "General",
+          price,
+          cost,
+          lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
+          trackingModes: ["simple"],
+          color: editingProduct.color
+        })
+      : createProduct({
+          name,
+          sku,
+          barcode,
+          qrCode,
+          counterId: form.counterId || defaultCounterId,
+          category: form.category || "General",
+          price,
+          cost,
+          stock: Number.isNaN(stock) ? 0 : stock,
+          lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
+          trackingModes: ["simple"]
+        });
+
+    if (!product) {
+      setFormNote("Could not update this product. Refresh the catalog and try again.");
+      return;
+    }
+
+    const wasEditing = Boolean(editingProduct);
+    let syncNote = `${product.name} ${wasEditing ? "updated" : "created"} locally.`;
+    if (isSupabaseConfigured && product.storeId && isSupabaseUuid(product.storeId)) {
+      try {
+        await queueCatalogOperation(
+          wasEditing
+            ? {
+                localId: `product-update:${product.id}:${crypto.randomUUID()}`,
+                storeId: product.storeId,
+                operation: "product_update",
+                payload: product,
+                createdAt: new Date().toISOString(),
+                syncStatus: "queued"
+              }
+            : {
+                localId: `product:${product.id}`,
+                storeId: product.storeId,
+                operation: "product_create",
+                payload: product,
+                createdAt: new Date().toISOString(),
+                syncStatus: "queued"
+              }
+        );
+
+        if (!forceOffline && navigator.onLine) {
+          const result = await syncQueuedCatalogOperations(product.storeId);
+          syncNote = result.failed || result.skippedReason || result.synced === 0
+            ? `${product.name} is saved locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
+            : wasEditing
+              ? `${product.name} updated and synced.`
+              : `${product.name} created and synced with ${product.stock} stock.`;
+        } else {
+          syncNote = `${product.name} is saved locally and queued for Supabase.`;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Local queue unavailable.";
+        syncNote = `${product.name} is saved locally. Could not queue the Supabase sync: ${message}`;
+      }
+    }
+    setEditingProductId(null);
     setForm(emptyProductForm(product.counterId));
     window.requestAnimationFrame(() => barcodeInputRef.current?.focus());
-    setFormNote(
-      syncResult.error
-        ? `${product.name} created offline. Supabase sync failed: ${syncResult.error}`
-        : `${product.name} created${syncResult.skippedReason ? " offline" : " and synced"} with ${product.stock} stock.`
-    );
+    setFormNote(syncNote);
   };
 
   const handleProductBarcodeScan = useCallback((code: string) => {
@@ -136,12 +246,22 @@ export function ProductManager() {
     }
 
     const candidates = scannedCodeCandidates(scannedCode);
-    const existingProduct = products.find(
-      (product) =>
+    const existingProduct = products.find((product) => {
+      if (product.id === editingProductId) {
+        return false;
+      }
+
+      return (
         scannedCodeMatches(product.barcode, candidates) ||
         scannedCodeMatches(product.qrCode, candidates) ||
-        scannedCodeMatches(product.sku, candidates)
-    );
+        scannedCodeMatches(product.sku, candidates) ||
+        product.variants?.some(
+          (variant) =>
+            scannedCodeMatches(variant.sku, candidates) ||
+            scannedCodeMatches(variant.barcode, candidates)
+        )
+      );
+    });
 
     setForm((current) => ({
       ...current,
@@ -151,12 +271,14 @@ export function ProductManager() {
     setFormNote(
       existingProduct
         ? `Scanned code already exists on ${existingProduct.name}.`
-        : "Barcode scanned. Add product details."
+        : editingProduct
+          ? "Barcode scanned. Review the product details, then save changes."
+          : "Barcode scanned. Add product details."
     );
     void playScanSound(existingProduct ? "error" : "success");
     setScannerOpen(false);
     window.requestAnimationFrame(() => nameInputRef.current?.focus());
-  }, [products]);
+  }, [editingProduct, editingProductId, products]);
 
   useHardwareScanner({
     enabled: hardwareScanEnabled,
@@ -178,13 +300,13 @@ export function ProductManager() {
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Serial</span>
-          <strong>{serialTracked}</strong>
+          <span>Stock units</span>
+          <strong>{stockUnits}</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Expiry</span>
-          <strong>{expiryTracked}</strong>
+          <span>Stock margin</span>
+          <strong>{stockMargin}%</strong>
         </div>
         <div>
           <Layers3 size={20} />
@@ -200,8 +322,8 @@ export function ProductManager() {
 
       <article className="product-create-panel">
         <header>
-          <Plus size={20} />
-          <strong>Create product</strong>
+          {editingProduct ? <Pencil size={20} /> : <Plus size={20} />}
+          <strong>{editingProduct ? `Edit ${editingProduct.name}` : "Create product"}</strong>
         </header>
         <div className="product-form-grid">
           <input
@@ -216,10 +338,26 @@ export function ProductManager() {
             placeholder="SKU / item code"
           />
           <label className="product-scan-field">
+            <select
+              value={form.codeType}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, codeType: event.target.value as ProductCodeType }))
+              }
+              aria-label="Product code type"
+            >
+              <option value="barcode">Barcode</option>
+              <option value="qr">QR code</option>
+            </select>
             <input
               ref={barcodeInputRef}
               value={form.barcode}
               onChange={(event) => setForm((current) => ({ ...current, barcode: event.target.value }))}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  handleProductBarcodeScan(form.barcode);
+                }
+              }}
               placeholder="Barcode / QR code"
             />
             {cameraScanEnabled && (
@@ -252,49 +390,53 @@ export function ProductManager() {
           </select>
           <input
             inputMode="numeric"
+            type="number"
+            min="0"
             value={form.cost}
             onChange={(event) => setForm((current) => ({ ...current, cost: event.target.value }))}
             placeholder="Unit cost"
           />
           <input
             inputMode="numeric"
+            type="number"
+            min="0"
             value={form.price}
             onChange={(event) => setForm((current) => ({ ...current, price: event.target.value }))}
             placeholder="Selling price"
           />
           <input
             inputMode="numeric"
+            type="number"
+            min="0"
             value={form.stock}
+            disabled={Boolean(editingProduct)}
             onChange={(event) => setForm((current) => ({ ...current, stock: event.target.value }))}
-            placeholder="Opening stock"
+            placeholder={editingProduct ? "Use Stock workspace" : "Opening stock"}
+            title={editingProduct ? "Change quantity from the Stock workspace so the audit trail remains complete." : undefined}
           />
           <input
             inputMode="numeric"
+            type="number"
+            min="0"
             value={form.lowStockThreshold}
             onChange={(event) => setForm((current) => ({ ...current, lowStockThreshold: event.target.value }))}
             placeholder="Low stock alert"
           />
         </div>
-        <div className="tracking-picker">
-          {trackingOptions.map((mode) => (
-            <button
-              key={mode}
-              className={form.trackingModes.includes(mode) ? "active" : ""}
-              type="button"
-              onClick={() => toggleTrackingMode(mode)}
-            >
-              {mode}
+        <div className="product-form-actions">
+          <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
+            {editingProduct ? <Pencil size={18} /> : <Plus size={18} />}
+            {editingProduct ? "Save product changes" : "Add product"}
+          </button>
+          {editingProduct && (
+            <button className="form-secondary-action" type="button" onClick={cancelProductEdit}>
+              <X size={18} />
+              Cancel edit
             </button>
-          ))}
+          )}
         </div>
-        <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
-          <Plus size={18} />
-          Add product
-        </button>
         {formNote && <p className="admin-provision-note">{formNote}</p>}
       </article>
-
-      {enabledModules.includes("counters") && <CounterManager />}
 
       <div className="terminal-toolbar">
         <label className="search-field">
@@ -330,12 +472,13 @@ export function ProductManager() {
             <tr>
               <th>Product</th>
               <th>SKU / code</th>
-              <th>Tracking</th>
+              <th>Stock model</th>
               <th>Stock</th>
               <th>Cost</th>
               <th>Price</th>
               <th>Margin</th>
               <th>Stock value</th>
+              <th aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
@@ -350,11 +493,9 @@ export function ProductManager() {
                   <span>{product.barcode ?? product.qrCode ?? "No code"}</span>
                 </td>
                 <td>
-                  <div className="tracking-row">
-                    {product.trackingModes.map((mode) => (
-                      <span key={mode}>{mode}</span>
-                    ))}
-                  </div>
+                  <span className="stock-model-badge">
+                    {product.trackingModes.every((mode) => mode === "simple") ? "Standard" : "Legacy"}
+                  </span>
                 </td>
                 <td className={product.stock <= product.lowStockThreshold ? "table-low" : ""}>
                   {product.stock}
@@ -366,6 +507,17 @@ export function ProductManager() {
                   <span>{product.price > 0 ? `${Math.round(((product.price - product.cost) / product.price) * 100)}%` : "0%"}</span>
                 </td>
                 <td>{formatMoney(product.stock * product.cost)}</td>
+                <td className="product-table-actions">
+                  <button
+                    className="table-action"
+                    type="button"
+                    onClick={() => startProductEdit(product)}
+                    aria-label={`Edit ${product.name}`}
+                  >
+                    <Pencil size={16} />
+                    Edit
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>

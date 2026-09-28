@@ -11,8 +11,6 @@ interface ProductGridProps {
 
 function ProductTile({ product }: { product: Product }) {
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
-  const enabledModules = usePOSStore((state) => state.enabledModules);
-  const showVariants = enabledModules.includes("variants") && product.variants?.length;
   const outOfStock = product.stock <= 0;
   const initials = product.name
     .split(/\s+/)
@@ -51,25 +49,6 @@ function ProductTile({ product }: { product: Product }) {
           Add
         </span>
       </button>
-      <div className="tracking-row">
-        {product.trackingModes.map((mode) => (
-          <span key={mode}>{mode}</span>
-        ))}
-      </div>
-      {showVariants && (
-        <div className="variant-row">
-          {product.variants?.slice(0, 3).map((variant) => (
-            <button
-              key={variant.id}
-              type="button"
-              onClick={() => addProductToCart(product, variant)}
-              disabled={variant.stock <= 0}
-            >
-              {variant.label}
-            </button>
-          ))}
-        </div>
-      )}
     </article>
   );
 }
@@ -96,7 +75,8 @@ export function ProductGrid({ onScan }: ProductGridProps) {
         !normalized ||
         product.name.toLowerCase().includes(normalized) ||
         product.sku.toLowerCase().includes(normalized) ||
-        product.barcode?.toLowerCase().includes(normalized);
+        product.barcode?.toLowerCase().includes(normalized) ||
+        product.qrCode?.toLowerCase().includes(normalized);
       return matchesCounter && matchesSearch;
     });
   }, [activeCounterId, products, search]);
@@ -129,7 +109,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, SKU, barcode"
+            placeholder="Search name, SKU, barcode, or QR"
           />
         </label>
 
@@ -140,7 +120,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
               value={code}
               onChange={(event) => setCode(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "Enter" && !event.defaultPrevented) {
                   submitCode();
                 }
               }}

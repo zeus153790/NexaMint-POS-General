@@ -1,11 +1,44 @@
 import type { POSTransaction, PrinterSettings } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
+export interface ReturnReceipt {
+  storeName: string;
+  managerName: string;
+  transactionNumber: string;
+  originalTransactionNumber: string;
+  createdAt: string;
+  refundMethod: string;
+  refundAmount: number;
+  merchandiseRefund?: number;
+  refundTax?: number;
+  reason: string;
+  items: Array<{
+    productName: string;
+    sku?: string;
+    quantity: number;
+    unitPrice: number;
+    restocked: boolean;
+  }>;
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    };
+    return entities[character];
+  });
+}
+
 function receiptRows(transaction: POSTransaction) {
   return transaction.items
     .map((item) => {
       const label = item.variantLabel ? `${item.productName} (${item.variantLabel})` : item.productName;
-      return `<tr><td>${label}</td><td>${item.quantity}</td><td>${formatMoney(item.unitPrice)}</td><td>${formatMoney(
+      return `<tr><td>${escapeHtml(label)}</td><td>${item.quantity}</td><td>${formatMoney(item.unitPrice)}</td><td>${formatMoney(
         item.unitPrice * item.quantity
       )}</td></tr>`;
     })
@@ -14,6 +47,10 @@ function receiptRows(transaction: POSTransaction) {
 
 export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterSettings) {
   const width = settings.paperWidth === "80mm" ? "302px" : "220px";
+  const payment = transaction.payments[0];
+  const paymentLabel = payment
+    ? `${payment.method === "bank_transfer" ? "Bank" : payment.method.toUpperCase()}${payment.reference ? ` · ${payment.reference}` : ""}`
+    : "";
 
   return `<!doctype html>
 <html>
@@ -36,10 +73,10 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
   </head>
   <body>
     <main class="receipt">
-      <h1>${transaction.storeName}</h1>
+      <h1>${escapeHtml(transaction.storeName)}</h1>
       <div class="meta">NexaMint POS</div>
-      <div class="meta">${transaction.transactionNumber}</div>
-      <div class="meta">${formatDateTime(transaction.createdAt)} · ${transaction.cashierName}</div>
+      <div class="meta">${escapeHtml(transaction.transactionNumber)}</div>
+      <div class="meta">${formatDateTime(transaction.createdAt)} · ${escapeHtml(transaction.cashierName)}</div>
       <table>
         <tbody>${receiptRows(transaction)}</tbody>
       </table>
@@ -48,15 +85,84 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
         <div><span>Discount</span><strong>${formatMoney(transaction.totals.discount)}</strong></div>
         <div><span>Tax</span><strong>${formatMoney(transaction.totals.tax)}</strong></div>
         <div class="grand"><span>Total</span><strong>${formatMoney(transaction.totals.total)}</strong></div>
+        ${paymentLabel ? `<div><span>Payment</span><strong>${escapeHtml(paymentLabel)}</strong></div>` : ""}
+        ${payment?.receivedAmount !== undefined ? `<div><span>Received</span><strong>${formatMoney(payment.receivedAmount)}</strong></div>` : ""}
+        ${payment?.changeAmount ? `<div><span>Change</span><strong>${formatMoney(payment.changeAmount)}</strong></div>` : ""}
       </section>
-      <p class="footer">${settings.receiptFooter}</p>
+      <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
     </main>
   </body>
 </html>`;
 }
 
-export function printBrowserReceipt(transaction: POSTransaction, settings: PrinterSettings) {
-  const printWindow = window.open("", "_blank", "width=420,height=680");
+function returnReceiptRows(receipt: ReturnReceipt) {
+  return receipt.items
+    .map(
+      (item) =>
+        `<tr><td>${escapeHtml(item.productName)}${item.sku ? `<br><small>${escapeHtml(item.sku)}</small>` : ""}</td><td>${item.quantity}</td><td>${formatMoney(
+          item.unitPrice * item.quantity
+        )}</td></tr>`
+    )
+    .join("");
+}
+
+export function buildReturnReceiptHtml(receipt: ReturnReceipt, settings: PrinterSettings) {
+  const width = settings.paperWidth === "80mm" ? "302px" : "220px";
+  const refundMethod = receipt.refundMethod === "bank_transfer" ? "Bank" : receipt.refundMethod.toUpperCase();
+
+  return `<!doctype html>
+<html>
+  <head>
+    <title>${escapeHtml(receipt.transactionNumber)}</title>
+    <style>
+      @page { size: ${settings.paperWidth} auto; margin: 0; }
+      body { margin: 0; background: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #111827; }
+      .receipt { width: ${width}; padding: 14px; }
+      h1 { font-size: 16px; margin: 0 0 6px; text-align: center; }
+      h2 { margin: 8px 0; color: #b91c1c; font-size: 14px; text-align: center; }
+      .meta, .footer { font-size: 11px; text-align: center; color: #374151; }
+      table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 12px; }
+      td { padding: 4px 0; border-bottom: 1px dashed #d1d5db; vertical-align: top; }
+      td:nth-child(2), td:nth-child(3) { text-align: right; }
+      small { color: #6b7280; }
+      .totals { margin-top: 12px; font-size: 12px; }
+      .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
+      .grand { font-size: 16px; font-weight: 800; border-top: 1px solid #111827; margin-top: 4px; padding-top: 6px; }
+      @media print { .receipt { padding: 10px; } }
+    </style>
+  </head>
+  <body>
+    <main class="receipt">
+      <h1>${escapeHtml(receipt.storeName)}</h1>
+      <div class="meta">NexaMint POS</div>
+      <h2>RETURN RECEIPT</h2>
+      <div class="meta">${escapeHtml(receipt.transactionNumber)}</div>
+      <div class="meta">Original: ${escapeHtml(receipt.originalTransactionNumber)}</div>
+      <div class="meta">${formatDateTime(receipt.createdAt)} · ${escapeHtml(receipt.managerName)}</div>
+      <table><tbody>${returnReceiptRows(receipt)}</tbody></table>
+      <section class="totals">
+        <div><span>Refund method</span><strong>${escapeHtml(refundMethod)}</strong></div>
+        ${receipt.merchandiseRefund !== undefined ? `<div><span>Merchandise</span><strong>${formatMoney(receipt.merchandiseRefund)}</strong></div>` : ""}
+        ${receipt.refundTax ? `<div><span>Tax refund</span><strong>${formatMoney(receipt.refundTax)}</strong></div>` : ""}
+        <div class="grand"><span>Refunded</span><strong>${formatMoney(receipt.refundAmount)}</strong></div>
+        <div><span>Reason</span><strong>${escapeHtml(receipt.reason)}</strong></div>
+      </section>
+      <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
+    </main>
+  </body>
+</html>`;
+}
+
+export function openBrowserReceiptWindow() {
+  return window.open("", "_blank", "width=420,height=680");
+}
+
+export function printBrowserReceipt(
+  transaction: POSTransaction,
+  settings: PrinterSettings,
+  preparedPrintWindow?: Window | null
+) {
+  const printWindow = preparedPrintWindow ?? openBrowserReceiptWindow();
   if (!printWindow) {
     throw new Error("The browser blocked the print window.");
   }
@@ -64,8 +170,43 @@ export function printBrowserReceipt(transaction: POSTransaction, settings: Print
   printWindow.document.open();
   printWindow.document.write(buildReceiptHtml(transaction, settings));
   printWindow.document.close();
-  printWindow.focus();
-  printWindow.print();
+  let printed = false;
+  const print = () => {
+    if (printed) {
+      return;
+    }
+    printed = true;
+    printWindow.focus();
+    printWindow.print();
+  };
+  printWindow.addEventListener("load", print, { once: true });
+  window.setTimeout(print, 300);
+}
+
+export function printBrowserReturnReceipt(
+  receipt: ReturnReceipt,
+  settings: PrinterSettings,
+  preparedPrintWindow?: Window | null
+) {
+  const printWindow = preparedPrintWindow ?? openBrowserReceiptWindow();
+  if (!printWindow) {
+    throw new Error("The browser blocked the print window.");
+  }
+
+  printWindow.document.open();
+  printWindow.document.write(buildReturnReceiptHtml(receipt, settings));
+  printWindow.document.close();
+  let printed = false;
+  const print = () => {
+    if (printed) {
+      return;
+    }
+    printed = true;
+    printWindow.focus();
+    printWindow.print();
+  };
+  printWindow.addEventListener("load", print, { once: true });
+  window.setTimeout(print, 300);
 }
 
 function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
@@ -96,12 +237,48 @@ function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
   return new TextEncoder().encode(lines.join("\n"));
 }
 
-export async function printEscPosSerialReceipt(transaction: POSTransaction, settings: PrinterSettings) {
+function encodeEscPosReturn(receipt: ReturnReceipt, settings: PrinterSettings) {
+  const lines = [
+    "\x1b@",
+    "\x1ba\x01",
+    receipt.storeName.toUpperCase(),
+    "NexaMint POS",
+    "RETURN RECEIPT",
+    receipt.transactionNumber,
+    `Original ${receipt.originalTransactionNumber}`,
+    formatDateTime(receipt.createdAt),
+    "\x1ba\x00",
+    "------------------------------",
+    ...receipt.items.map((item) => `${item.productName}\n${item.quantity} x ${item.unitPrice} = ${item.unitPrice * item.quantity}`),
+    "------------------------------",
+    ...(receipt.merchandiseRefund !== undefined ? [`Merchandise ${receipt.merchandiseRefund}`] : []),
+    ...(receipt.refundTax ? [`Tax refund ${receipt.refundTax}`] : []),
+    `Refund ${receipt.refundAmount}`,
+    `Method ${receipt.refundMethod}`,
+    `Reason ${receipt.reason}`,
+    "",
+    settings.receiptFooter,
+    "\n\n\n",
+    "\x1dV\x00"
+  ];
+
+  return new TextEncoder().encode(lines.join("\n"));
+}
+
+export async function requestEscPosSerialPort() {
   if (!navigator.serial) {
     throw new Error("WebSerial is not available in this browser.");
   }
 
-  const port = await navigator.serial.requestPort();
+  return navigator.serial.requestPort();
+}
+
+export async function printEscPosSerialReceipt(
+  transaction: POSTransaction,
+  settings: PrinterSettings,
+  preparedPort?: SerialPort
+) {
+  const port = preparedPort ?? await requestEscPosSerialPort();
   await port.open({ baudRate: 9600 });
 
   const writer = port.writable?.getWriter();
@@ -112,6 +289,28 @@ export async function printEscPosSerialReceipt(transaction: POSTransaction, sett
 
   try {
     await writer.write(encodeEscPos(transaction, settings));
+  } finally {
+    writer.releaseLock();
+    await port.close();
+  }
+}
+
+export async function printEscPosSerialReturnReceipt(
+  receipt: ReturnReceipt,
+  settings: PrinterSettings,
+  preparedPort?: SerialPort
+) {
+  const port = preparedPort ?? await requestEscPosSerialPort();
+  await port.open({ baudRate: 9600 });
+
+  const writer = port.writable?.getWriter();
+  if (!writer) {
+    await port.close();
+    throw new Error("Printer connection is not writable.");
+  }
+
+  try {
+    await writer.write(encodeEscPosReturn(receipt, settings));
   } finally {
     writer.releaseLock();
     await port.close();

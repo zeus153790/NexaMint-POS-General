@@ -1,5 +1,21 @@
-import { getQueuedTransactions, markTransactionSynced, updateTransactionSyncStatus } from "./offlineQueue";
+import {
+  deleteCatalogOperation,
+  getQueuedCatalogOperations,
+  getQueuedTransactions,
+  markTransactionSynced,
+  updateCatalogOperationStatus,
+  updateTransactionSyncStatus,
+  type CatalogOperation
+} from "./offlineQueue";
+import {
+  retireCounterInSupabase,
+  saveCounterToSupabase,
+  saveInventoryMovementToSupabase,
+  saveProductToSupabase,
+  updateProductInSupabase
+} from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
+import { getCashierTerminalSession } from "./terminalSession";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -7,12 +23,85 @@ export interface SyncResult {
   attempted: number;
   synced: number;
   failed: number;
+  deferred: number;
+  catalogAttempted: number;
+  catalogSynced: number;
+  catalogFailed: number;
   skippedReason?: string;
   lastError?: string;
 }
 
-export async function syncQueuedTransactions(): Promise<SyncResult> {
-  const queued = (await getQueuedTransactions()).filter((transaction) => transaction.syncStatus !== "synced");
+interface CatalogSyncResult {
+  attempted: number;
+  synced: number;
+  failed: number;
+  skippedReason?: string;
+  lastError?: string;
+}
+
+function errorFromCatalogResult(result: { error?: string; skippedReason?: string }) {
+  return result.error ?? result.skippedReason;
+}
+
+function messageFromUnknown(error: unknown, fallback = "Unexpected sync error.") {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+async function safelyUpdateCatalogOperationStatus(
+  localId: string,
+  syncStatus: CatalogOperation["syncStatus"],
+  error?: string
+) {
+  try {
+    await updateCatalogOperationStatus(localId, syncStatus, error);
+  } catch {
+    // The queue is local resilience infrastructure. Do not let one unavailable
+    // IndexedDB write stop later operations from being attempted.
+  }
+}
+
+async function safelyUpdateTransactionStatus(
+  localId: string,
+  syncStatus: "queued" | "syncing" | "synced" | "failed"
+) {
+  try {
+    await updateTransactionSyncStatus(localId, syncStatus);
+  } catch {
+    // See the catalog equivalent above.
+  }
+}
+
+async function syncCatalogOperation(operation: CatalogOperation) {
+  switch (operation.operation) {
+    case "product_create":
+      return saveProductToSupabase(operation.payload);
+    case "product_update":
+      return updateProductInSupabase(operation.payload);
+    case "inventory_movement":
+      return saveInventoryMovementToSupabase(operation.payload);
+    case "counter_upsert":
+      return saveCounterToSupabase(operation.payload, operation.storeId);
+    case "counter_retire":
+      return retireCounterInSupabase(
+        operation.storeId,
+        operation.payload.counterId,
+        operation.payload.fallbackCounterId
+      );
+  }
+}
+
+export async function syncQueuedCatalogOperations(storeId?: string): Promise<CatalogSyncResult> {
+  let queued: CatalogOperation[];
+  try {
+    queued = await getQueuedCatalogOperations(storeId);
+  } catch (error) {
+    return {
+      attempted: 0,
+      synced: 0,
+      failed: 0,
+      lastError: `Offline catalog queue is unavailable: ${messageFromUnknown(error)}`
+    };
+  }
 
   if (!isSupabaseConfigured || !supabase) {
     return {
@@ -23,17 +112,22 @@ export async function syncQueuedTransactions(): Promise<SyncResult> {
     };
   }
 
-  const {
-    data: { session },
-    error: sessionError
-  } = await supabase.auth.getSession();
+  let session: Awaited<ReturnType<typeof supabase.auth.getSession>>["data"]["session"] | null = null;
+  let sessionError: { message: string } | null = null;
+  try {
+    const result = await supabase.auth.getSession();
+    session = result.data.session;
+    sessionError = result.error;
+  } catch (error) {
+    sessionError = { message: messageFromUnknown(error) };
+  }
 
   if (sessionError || !session) {
     return {
       attempted: queued.length,
       synced: 0,
       failed: 0,
-      skippedReason: "Sign in with the client's owner account before syncing Supabase sales."
+      skippedReason: "Sign in with the client's owner account before syncing catalog changes."
     };
   }
 
@@ -41,35 +135,153 @@ export async function syncQueuedTransactions(): Promise<SyncResult> {
   let failed = 0;
   let lastError: string | undefined;
 
-  for (const transaction of queued) {
-    await updateTransactionSyncStatus(transaction.localId, "syncing");
+  for (const operation of queued) {
+    try {
+      await safelyUpdateCatalogOperationStatus(operation.localId, "syncing");
+      const result = await syncCatalogOperation(operation);
+      const error = errorFromCatalogResult(result);
 
-    if (!uuidPattern.test(transaction.storeId)) {
+      if (error) {
+        failed += 1;
+        lastError = error;
+        await safelyUpdateCatalogOperationStatus(operation.localId, "failed", error);
+        continue;
+      }
+
+      synced += 1;
+      await deleteCatalogOperation(operation.localId);
+    } catch (error) {
       failed += 1;
-      lastError = "This sale belongs to a local-only client. Provision the client in Supabase before syncing.";
-      await updateTransactionSyncStatus(transaction.localId, "failed");
-      continue;
+      lastError = messageFromUnknown(error);
+      await safelyUpdateCatalogOperationStatus(operation.localId, "failed", lastError);
     }
+  }
 
-    const { data, error } = await supabase.rpc("record_offline_transaction", {
-      transaction_payload: transaction
-    });
+  return { attempted: queued.length, synced, failed, lastError };
+}
 
-    if (error || !data) {
+export async function syncQueuedTransactions(storeId?: string): Promise<SyncResult> {
+  let initiallyQueuedCatalog: CatalogOperation[];
+  try {
+    initiallyQueuedCatalog = await getQueuedCatalogOperations(storeId);
+  } catch (error) {
+    return {
+      attempted: 0,
+      synced: 0,
+      failed: 0,
+      deferred: 0,
+      catalogAttempted: 0,
+      catalogSynced: 0,
+      catalogFailed: 0,
+      lastError: `Offline queue is unavailable: ${messageFromUnknown(error)}`
+    };
+  }
+  const catalogResult: CatalogSyncResult = initiallyQueuedCatalog.length
+    ? await syncQueuedCatalogOperations(storeId)
+    : { attempted: 0, synced: 0, failed: 0 };
+  let remainingCatalogOperations: CatalogOperation[];
+  let queued: Awaited<ReturnType<typeof getQueuedTransactions>>;
+  try {
+    [remainingCatalogOperations, queued] = await Promise.all([
+      getQueuedCatalogOperations(storeId),
+      getQueuedTransactions(storeId)
+    ]);
+  } catch (error) {
+    return {
+      attempted: 0,
+      synced: 0,
+      failed: 0,
+      deferred: 0,
+      catalogAttempted: catalogResult.attempted,
+      catalogSynced: catalogResult.synced,
+      catalogFailed: catalogResult.failed,
+      lastError: `Offline queue is unavailable: ${messageFromUnknown(error)}`
+    };
+  }
+  const pendingProductIds = new Set(
+    remainingCatalogOperations
+      .filter((operation) => operation.operation === "product_create")
+      .map((operation) => operation.payload.id)
+  );
+  queued = queued.filter((transaction) => transaction.syncStatus !== "synced");
+  const terminalSession = getCashierTerminalSession(storeId);
+  const deferredTransactions = queued.filter((transaction) =>
+    transaction.items.some((item) => pendingProductIds.has(item.productId)) ||
+    Boolean(transaction.branchId && terminalSession?.branchId && transaction.branchId !== terminalSession.branchId)
+  );
+  const syncableTransactions = queued.filter((transaction) => !deferredTransactions.includes(transaction));
+
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      attempted: queued.length,
+      synced: 0,
+      failed: 0,
+      deferred: deferredTransactions.length,
+      catalogAttempted: catalogResult.attempted,
+      catalogSynced: catalogResult.synced,
+      catalogFailed: catalogResult.failed,
+      skippedReason: "Supabase env is not configured yet"
+    };
+  }
+
+  if (!terminalSession) {
+    return {
+      attempted: queued.length,
+      synced: 0,
+      failed: 0,
+      deferred: deferredTransactions.length,
+      catalogAttempted: catalogResult.attempted,
+      catalogSynced: catalogResult.synced,
+      catalogFailed: catalogResult.failed,
+      skippedReason: "Sales sync requires the registered terminal's cashier or manager PIN session."
+    };
+  }
+
+  let synced = 0;
+  let failed = 0;
+  let lastError: string | undefined;
+
+  for (const transaction of syncableTransactions) {
+    try {
+      await safelyUpdateTransactionStatus(transaction.localId, "syncing");
+
+      if (!uuidPattern.test(transaction.storeId)) {
+        failed += 1;
+        lastError = "This sale belongs to a local-only client. Provision the client in Supabase before syncing.";
+        await safelyUpdateTransactionStatus(transaction.localId, "failed");
+        continue;
+      }
+
+      const { data, error } = await supabase.rpc("record_offline_transaction", {
+        transaction_payload: transaction,
+        terminal_token: terminalSession?.token ?? null
+      });
+
+      if (error || !data) {
+        failed += 1;
+        lastError = error?.message ?? "Supabase did not return a transaction id.";
+        await safelyUpdateTransactionStatus(transaction.localId, "failed");
+        continue;
+      }
+
+      synced += 1;
+      await markTransactionSynced(transaction.localId, String(data));
+    } catch (error) {
       failed += 1;
-      lastError = error?.message ?? "Supabase did not return a transaction id.";
-      await updateTransactionSyncStatus(transaction.localId, "failed");
-      continue;
+      lastError = messageFromUnknown(error);
+      await safelyUpdateTransactionStatus(transaction.localId, "failed");
     }
-
-    synced += 1;
-    await markTransactionSynced(transaction.localId, String(data));
   }
 
   return {
     attempted: queued.length,
     synced,
     failed,
-    lastError
+    deferred: deferredTransactions.length,
+    catalogAttempted: catalogResult.attempted,
+    catalogSynced: catalogResult.synced,
+    catalogFailed: catalogResult.failed,
+    skippedReason: catalogResult.attempted ? catalogResult.skippedReason : undefined,
+    lastError: lastError ?? catalogResult.lastError
   };
 }

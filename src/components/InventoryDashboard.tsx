@@ -1,6 +1,9 @@
 import { BarChart3, Boxes, PackagePlus, TrendingUp } from "lucide-react";
 import { useMemo, useState } from "react";
-import { saveInventoryMovementToSupabase } from "../services/catalogService";
+import { isSupabaseUuid } from "../services/catalogService";
+import { queueCatalogOperation } from "../services/offlineQueue";
+import { isSupabaseConfigured } from "../services/supabase";
+import { syncQueuedCatalogOperations } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
 import { formatMoney } from "../utils/currency";
 
@@ -9,6 +12,7 @@ export function InventoryDashboard() {
   const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
   const salesLedger = usePOSStore((state) => state.salesLedger);
   const adjustStock = usePOSStore((state) => state.adjustStock);
+  const forceOffline = usePOSStore((state) => state.forceOffline);
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id ?? "");
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
@@ -56,7 +60,7 @@ export function InventoryDashboard() {
 
   const submitMovement = async (direction: 1 | -1) => {
     const amount = Math.abs(Number(quantity));
-    if (!selectedProduct || !amount || Number.isNaN(amount)) {
+    if (!selectedProduct || !Number.isFinite(amount) || amount <= 0) {
       setNote("Choose a product and enter a stock quantity.");
       return;
     }
@@ -72,12 +76,32 @@ export function InventoryDashboard() {
       return;
     }
 
-    const syncResult = await saveInventoryMovementToSupabase(movement);
-    setNote(
-      syncResult.error
-        ? `${selectedProduct.name} stock updated offline. Supabase sync failed: ${syncResult.error}`
-        : `${selectedProduct.name} stock updated${syncResult.skippedReason ? " offline" : " and synced"}.`
-    );
+    let syncNote = `${selectedProduct.name} stock updated locally.`;
+    if (isSupabaseConfigured && movement.storeId && isSupabaseUuid(movement.storeId)) {
+      try {
+        await queueCatalogOperation({
+          localId: `movement:${movement.id}`,
+          storeId: movement.storeId,
+          operation: "inventory_movement",
+          payload: movement,
+          createdAt: movement.createdAt,
+          syncStatus: "queued"
+        });
+
+        if (!forceOffline && navigator.onLine) {
+          const result = await syncQueuedCatalogOperations(movement.storeId);
+          syncNote = result.failed || result.skippedReason || result.synced === 0
+            ? `${selectedProduct.name} stock updated locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
+            : `${selectedProduct.name} stock updated and synced.`;
+        } else {
+          syncNote = `${selectedProduct.name} stock updated locally and queued for Supabase.`;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Local queue unavailable.";
+        syncNote = `${selectedProduct.name} stock updated locally. Could not queue the Supabase sync: ${message}`;
+      }
+    }
+    setNote(syncNote);
     setQuantity("");
     setReason("");
   };
@@ -132,6 +156,8 @@ export function InventoryDashboard() {
           </select>
           <input
             inputMode="numeric"
+            type="number"
+            min="0"
             value={quantity}
             onChange={(event) => setQuantity(event.target.value)}
             placeholder="Quantity"

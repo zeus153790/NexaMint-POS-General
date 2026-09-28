@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeDollarSign,
   BarChart3,
@@ -7,63 +7,66 @@ import {
   Camera,
   CheckCircle2,
   CloudOff,
-  MonitorSmartphone,
   PackageSearch,
   ReceiptText,
-  Settings,
+  RotateCcw,
   LockKeyhole,
   ShieldCheck,
+  SlidersHorizontal,
   ShoppingCart,
   Wifi,
-  WifiOff
+  WifiOff,
+  UsersRound
 } from "lucide-react";
+import { CashShiftPanel } from "./components/CashShiftPanel";
 import { CartPanel } from "./components/CartPanel";
-import { InventoryDashboard } from "./components/InventoryDashboard";
 import { LockScreen } from "./components/LockScreen";
-import { OfflineSyncPanel } from "./components/OfflineSyncPanel";
-import { OwnerAdminPanel } from "./components/OwnerAdminPanel";
-import { PaymentModal } from "./components/PaymentModal";
 import { ProductGrid } from "./components/ProductGrid";
-import { ProductManager } from "./components/ProductManager";
-import { ReportsDashboard } from "./components/ReportsDashboard";
-import { ScannerModal } from "./components/ScannerModal";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { isSellableModule } from "./data/capabilities";
+import { moduleNames } from "./data/moduleLabels";
 import { shopPresets } from "./data/presets";
 import { useHardwareScanner } from "./hooks/useHardwareScanner";
+import { isSupabaseUuid, listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "./services/catalogService";
 import { signOutPlatformSession } from "./services/platformClientService";
+import { isSupabaseConfigured } from "./services/supabase";
+import { syncQueuedTransactions } from "./services/syncService";
+import { clearCashierTerminalSession, getCashierTerminalSession } from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 
-type View = "admin" | "pos" | "products" | "inventory" | "reports" | "settings" | "sync";
+const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components/OwnerAdminPanel")).OwnerAdminPanel }));
+const ProductManager = lazy(async () => ({ default: (await import("./components/ProductManager")).ProductManager }));
+const InventoryDashboard = lazy(async () => ({ default: (await import("./components/InventoryDashboard")).InventoryDashboard }));
+const ReportsDashboard = lazy(async () => ({ default: (await import("./components/ReportsDashboard")).ReportsDashboard }));
+const ReturnsPanel = lazy(async () => ({ default: (await import("./components/ReturnsPanel")).ReturnsPanel }));
+const StaffManager = lazy(async () => ({ default: (await import("./components/StaffManager")).StaffManager }));
+const BranchManager = lazy(async () => ({ default: (await import("./components/BranchManager")).BranchManager }));
+const ShopSettingsPanel = lazy(async () => ({ default: (await import("./components/ShopSettingsPanel")).ShopSettingsPanel }));
+const OfflineSyncPanel = lazy(async () => ({ default: (await import("./components/OfflineSyncPanel")).OfflineSyncPanel }));
+const ScannerModal = lazy(async () => ({ default: (await import("./components/ScannerModal")).ScannerModal }));
+const PaymentModal = lazy(async () => ({ default: (await import("./components/PaymentModal")).PaymentModal }));
+
+type View = "admin" | "pos" | "products" | "inventory" | "reports" | "returns" | "settings" | "sync" | "team" | "branches";
 type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
 
-const moduleLabels: Record<PosModule, string> = {
-  manual_sales: "Manual",
-  camera_scan: "Camera",
-  hardware_scan: "Scanner",
-  companion_scanner: "Phone Link",
-  variants: "Variants",
-  batch_expiry: "Batch/Expiry",
-  serial_warranty: "Serial/Warranty",
-  counters: "Counters",
-  loyalty: "Loyalty",
-  suppliers: "Suppliers",
-  promotions: "Promos",
-  reports: "Reports",
-  multi_branch: "Branches",
-  browser_print: "Browser Print",
-  escpos_print: "ESC/POS"
-};
-
-const clientNavItems: NavItem[] = [
-  { id: "pos", label: "Sell", icon: ShoppingCart },
+const shopOwnerNavItems: NavItem[] = [
   { id: "products", label: "Products", icon: PackageSearch },
   { id: "inventory", label: "Stock", icon: Boxes },
   { id: "reports", label: "Reports", icon: BarChart3, module: "reports" },
+  { id: "team", label: "Team", icon: UsersRound },
+  { id: "branches", label: "Branches", icon: Building2, module: "multi_branch" },
+  { id: "settings", label: "Settings", icon: SlidersHorizontal },
   { id: "sync", label: "Offline", icon: CloudOff }
 ];
+
+const cashierNavItems: NavItem[] = [
+  { id: "pos", label: "Sell", icon: ShoppingCart },
+  { id: "sync", label: "Offline", icon: CloudOff }
+];
+
+const managerReturnNavItem: NavItem = { id: "returns", label: "Returns", icon: RotateCcw };
 
 const adminNavItem: NavItem = {
   id: "admin",
@@ -72,9 +75,7 @@ const adminNavItem: NavItem = {
 };
 
 const superAdminNavItems: NavItem[] = [
-  adminNavItem,
-  ...clientNavItems,
-  { id: "settings", label: "Modules", icon: Settings }
+  adminNavItem
 ];
 
 const viewMeta: Record<View, { eyebrow: string; title: string; description: string }> = {
@@ -103,15 +104,30 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
     title: "Reports",
     description: "Track real revenue, cost of goods, margins, top products, and inventory health."
   },
+  returns: {
+    eyebrow: "Manager control",
+    title: "Returns",
+    description: "Find a completed receipt, return only approved quantities, and reconcile the refund in this cash shift."
+  },
   sync: {
     eyebrow: "Offline queue",
     title: "Offline Queue",
     description: "Keep transactions ready for Supabase when internet returns."
   },
+  team: {
+    eyebrow: "Access control",
+    title: "Cashier Team",
+    description: "Create PIN-backed cashier identities and keep access accountable per shop."
+  },
+  branches: {
+    eyebrow: "Multi-branch control",
+    title: "Branches",
+    description: "Register branches, assign stock, and keep each terminal and staff PIN accountable to its location."
+  },
   settings: {
-    eyebrow: "Configuration",
-    title: "Module Setup",
-    description: "Turn workflows on or off for the active shop without changing code."
+    eyebrow: "Shop setup",
+    title: "Checkout and counters",
+    description: "Set the store tax rate and organize products into counters or departments."
   }
 };
 
@@ -150,12 +166,12 @@ function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
 
 function ModuleStrip() {
   const enabledModules = usePOSStore((state) => state.enabledModules);
-  const modules = enabledModules.slice(0, 8);
+  const modules = enabledModules.filter(isSellableModule).slice(0, 8);
 
   return (
     <div className="module-strip" aria-label="Enabled modules">
       {modules.map((module) => (
-        <span key={module}>{moduleLabels[module]}</span>
+        <span key={module}>{moduleNames[module]}</span>
       ))}
     </div>
   );
@@ -168,33 +184,65 @@ function DashboardView({ onScan }: { onScan: (code: string) => void }) {
   const totals = useMemo(() => calculateCartTotals(cart, discount, taxRate), [cart, discount, taxRate]);
 
   return (
-    <div className="pos-layout">
-      <section className="workbench">
-        <ProductGrid onScan={onScan} />
-      </section>
-      <aside className="cart-rail">
-        <CartPanel totals={totals} />
-      </aside>
-    </div>
+    <>
+      <CashShiftPanel />
+      <div className="pos-layout">
+        <section className="workbench">
+          <ProductGrid onScan={onScan} />
+        </section>
+        <aside className="cart-rail">
+          <CartPanel totals={totals} />
+        </aside>
+      </div>
+    </>
   );
 }
 
-function CompanionScannerCard() {
-  const enabledModules = usePOSStore((state) => state.enabledModules);
-  const isEnabled = enabledModules.includes("companion_scanner");
+type CheckoutActionsProps = {
+  className: string;
+  canScan: boolean;
+  cartCount: number;
+  total: number;
+  onOpenScanner: () => void;
+  onOpenPayment: () => void;
+};
 
-  if (!isEnabled) {
-    return null;
-  }
-
+function CheckoutActions({
+  className,
+  canScan,
+  cartCount,
+  total,
+  onOpenScanner,
+  onOpenPayment
+}: CheckoutActionsProps) {
   return (
-    <section className="companion-card">
-      <MonitorSmartphone size={20} />
-      <div>
-        <strong>Companion scanner</strong>
-        <span>Session code: POS-7421</span>
-      </div>
-    </section>
+    <div className={`checkout-actions ${className}`} aria-label="Primary actions">
+      {canScan && (
+        <button
+          className="scan-action"
+          type="button"
+          onClick={onOpenScanner}
+          title="Open camera scanner"
+        >
+          <Camera size={20} />
+          Scan
+        </button>
+      )}
+      <button
+        className="pay-action"
+        type="button"
+        onClick={onOpenPayment}
+        disabled={cartCount === 0}
+        title="Take payment and print receipt"
+        aria-label={`Pay ${formatMoney(total)}`}
+      >
+        <BadgeDollarSign size={20} />
+        <span className="primary-action-copy">
+          <span>Pay</span>
+          <strong>{formatMoney(total)}</strong>
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -205,7 +253,6 @@ function App() {
   const [toast, setToast] = useState("");
   const isUnlocked = usePOSStore((state) => state.isUnlocked);
   const selectedPresetId = usePOSStore((state) => state.selectedPresetId);
-  const setPreset = usePOSStore((state) => state.setPreset);
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const addByScannedCode = usePOSStore((state) => state.addByScannedCode);
   const cart = usePOSStore((state) => state.cart);
@@ -216,12 +263,46 @@ function App() {
   const storeName = usePOSStore((state) => state.storeName);
   const cashierName = usePOSStore((state) => state.cashierName);
   const sessionRole = usePOSStore((state) => state.sessionRole);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const clients = usePOSStore((state) => state.clients);
+  const branches = usePOSStore((state) => state.branches);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
+  const setActiveBranch = usePOSStore((state) => state.setActiveBranch);
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
+  const setProductsForActiveTenant = usePOSStore((state) => state.setProductsForActiveTenant);
+  const setActivityForActiveTenant = usePOSStore((state) => state.setActivityForActiveTenant);
+  const wasUnlockedRef = useRef(false);
   const totals = calculateCartTotals(cart, discount, taxRate);
-  const visibleView = sessionRole === "client" && (activeView === "admin" || activeView === "settings") ? "pos" : activeView;
+  const activeStoreId = useMemo(
+    () => clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId,
+    [activeClientId, clients]
+  );
+  const activeBranch = useMemo(
+    () => branches.find((branch) => branch.id === activeBranchId && branch.isActive) ?? branches.find((branch) => branch.isActive),
+    [activeBranchId, branches]
+  );
+  const terminalSession = getCashierTerminalSession(activeStoreId);
+  const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
+  const visibleView: View =
+    sessionRole === "client"
+      ? activeView === "pos" || activeView === "sync" || (activeView === "returns" && canProcessReturns)
+        ? activeView
+        : "pos"
+      : sessionRole === "shop_owner"
+        ? activeView === "products" ||
+          activeView === "inventory" ||
+          activeView === "reports" ||
+          activeView === "team" ||
+          activeView === "branches" ||
+          activeView === "settings" ||
+          activeView === "sync"
+          ? activeView
+          : "reports"
+        : "admin";
 
-  const scanEnabled = visibleView === "pos" && enabledModules.includes("hardware_scan");
+  const scanEnabled =
+    visibleView === "pos" && enabledModules.includes("hardware_scan") && !paymentOpen && !scannerOpen;
 
   useEffect(() => {
     const primeAudio = () => primeScanSound();
@@ -253,37 +334,227 @@ function App() {
     onScan: handleScan
   });
 
+  const refreshOwnerBranchData = useCallback(async () => {
+    if (
+      sessionRole !== "shop_owner" ||
+      !isSupabaseConfigured ||
+      !isSupabaseUuid(activeStoreId) ||
+      !activeBranch?.id ||
+      !isSupabaseUuid(activeBranch.id)
+    ) {
+      return;
+    }
+
+    const branchId = activeBranch.id;
+    const [catalogResult, activityResult] = await Promise.all([
+      listStoreProducts(activeStoreId, branchId),
+      listStoreActivity(activeStoreId, branchId)
+    ]);
+
+    // A slow request must not repopulate a branch the owner has already left.
+    if (usePOSStore.getState().activeBranchId !== branchId) {
+      return;
+    }
+
+    if (catalogResult.products) {
+      setProductsForActiveTenant(catalogResult.products, "owner");
+    }
+    if (activityResult.activity) {
+      setActivityForActiveTenant(activityResult.activity);
+    }
+  }, [activeBranch?.id, activeStoreId, sessionRole, setActivityForActiveTenant, setProductsForActiveTenant]);
+
+  useEffect(() => {
+    void refreshOwnerBranchData();
+  }, [refreshOwnerBranchData]);
+
+  useEffect(() => {
+    if (!isUnlocked || sessionRole !== "client" || !isSupabaseConfigured) {
+      return;
+    }
+
+    const expiresAt = terminalSession?.expiresAt ? new Date(terminalSession.expiresAt).getTime() : 0;
+    const delay = expiresAt - Date.now();
+    if (!Number.isFinite(expiresAt) || delay <= 0) {
+      clearCashierTerminalSession();
+      lockTerminal();
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      clearCashierTerminalSession();
+      lockTerminal();
+    }, delay + 100);
+    return () => window.clearTimeout(timer);
+  }, [isUnlocked, lockTerminal, sessionRole, terminalSession?.expiresAt]);
+
+  useEffect(() => {
+    let disposed = false;
+    let syncing = false;
+
+    const syncWhenPossible = async () => {
+      if (disposed || syncing || !navigator.onLine || !isUnlocked || forceOffline || !isSupabaseUuid(activeStoreId)) {
+        return;
+      }
+
+      syncing = true;
+      try {
+        const result = await syncQueuedTransactions(activeStoreId);
+        const branchId = activeBranch?.id;
+        if (
+          !disposed &&
+          sessionRole === "shop_owner" &&
+          isSupabaseUuid(branchId) &&
+          (result.synced > 0 || result.catalogSynced > 0)
+        ) {
+          const [catalogResult, activityResult] = await Promise.all([
+            listStoreProducts(activeStoreId, branchId),
+            listStoreActivity(activeStoreId, branchId)
+          ]);
+
+          const stateAfterRefresh = usePOSStore.getState();
+          if (
+            !disposed &&
+            stateAfterRefresh.activeClientId === activeClientId &&
+            stateAfterRefresh.activeBranchId === branchId
+          ) {
+            if (catalogResult.products) {
+              setProductsForActiveTenant(catalogResult.products, "owner");
+            }
+            if (activityResult.activity) {
+              setActivityForActiveTenant(activityResult.activity);
+            }
+          }
+        }
+        if (!disposed && (result.synced > 0 || result.catalogSynced > 0)) {
+          setToast(
+            `${result.synced ? `${result.synced} sale${result.synced === 1 ? "" : "s"}` : ""}${
+              result.synced && result.catalogSynced ? " and " : ""
+            }${result.catalogSynced ? `${result.catalogSynced} catalog change${result.catalogSynced === 1 ? "" : "s"}` : ""} synced.`
+          );
+          window.setTimeout(() => setToast(""), 2200);
+        }
+      } catch {
+        // The queue preserves the operation; the Offline Queue view exposes any retry error.
+      } finally {
+        syncing = false;
+      }
+    };
+
+    const handleOnline = () => {
+      void syncWhenPossible();
+    };
+
+    if (isSupabaseConfigured) {
+      void syncWhenPossible();
+      window.addEventListener("online", handleOnline);
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [
+    activeBranch?.id,
+    activeClientId,
+    activeStoreId,
+    forceOffline,
+    isUnlocked,
+    sessionRole,
+    setActivityForActiveTenant,
+    setProductsForActiveTenant
+  ]);
+
   useEffect(() => {
     if (!isUnlocked && activeView !== "pos") {
       setActiveView("pos");
+      wasUnlockedRef.current = false;
       return;
     }
 
-    if (isUnlocked && sessionRole === "super_admin" && activeView !== "admin") {
-      setActiveView("admin");
+    if (!isUnlocked) {
+      wasUnlockedRef.current = false;
       return;
     }
 
-    if (isUnlocked && sessionRole === "client" && (activeView === "admin" || activeView === "settings")) {
+    const startedNewSession = !wasUnlockedRef.current;
+    wasUnlockedRef.current = true;
+
+    if (startedNewSession) {
+      setActiveView(sessionRole === "super_admin" ? "admin" : sessionRole === "shop_owner" ? "reports" : "pos");
+      return;
+    }
+
+    if (
+      sessionRole === "client" &&
+      activeView !== "pos" &&
+      activeView !== "sync" &&
+      !(activeView === "returns" && canProcessReturns)
+    ) {
       setActiveView("pos");
+      return;
     }
-  }, [activeView, isUnlocked, sessionRole]);
+
+    if (
+      sessionRole === "shop_owner" &&
+      activeView !== "products" &&
+      activeView !== "inventory" &&
+      activeView !== "reports" &&
+      activeView !== "team" &&
+      activeView !== "branches" &&
+      activeView !== "settings" &&
+      activeView !== "sync"
+    ) {
+      setActiveView("reports");
+      return;
+    }
+
+    if (sessionRole === "super_admin" && activeView !== "admin") {
+      setActiveView("admin");
+    }
+  }, [activeView, canProcessReturns, isUnlocked, sessionRole]);
 
   if (!isUnlocked) {
     return <LockScreen />;
   }
 
-  const navItems = (sessionRole === "super_admin" ? superAdminNavItems : clientNavItems).filter(
+  const navItems = (
+    sessionRole === "super_admin"
+      ? superAdminNavItems
+      : sessionRole === "shop_owner"
+        ? shopOwnerNavItems
+        : canProcessReturns
+          ? [...cashierNavItems, managerReturnNavItem]
+          : cashierNavItems
+  ).filter(
     (item) => item.id === "admin" || !item.module || enabledModules.includes(item.module)
   );
   const selectedPreset = shopPresets.find((preset) => preset.id === selectedPresetId);
   const currentMeta = viewMeta[visibleView];
-  const lockAndSignOut = async () => {
-    if (sessionRole === "super_admin") {
-      await signOutPlatformSession();
+  const changeOwnerBranch = (branchId: string) => {
+    if (branchId === activeBranchId) {
+      return;
     }
+    if (cart.length && !window.confirm("Switching branches clears the current cart. Continue?")) {
+      return;
+    }
+    setActiveBranch(branchId);
+  };
+  const lockAndSignOut = async () => {
+    clearCashierTerminalSession();
+    await signOutPlatformSession();
     lockTerminal();
     setActiveView("pos");
+  };
+
+  const refreshManagerTerminalCatalog = async () => {
+    if (!canProcessReturns || !terminalSession?.token || !isSupabaseUuid(activeStoreId)) {
+      return;
+    }
+    const result = await listTerminalStoreProducts(activeStoreId, terminalSession.token);
+    if (result.products) {
+      setProductsForActiveTenant(result.products, "cashier");
+    }
   };
 
   return (
@@ -301,12 +572,17 @@ function App() {
 
         <div className="topbar-actions">
           {sessionRole === "super_admin" ? (
-            <label className="preset-select">
+            <span className="preset-select" aria-label="Platform administration">
+              <ShieldCheck size={16} />
+              <span>Platform admin</span>
+            </span>
+          ) : sessionRole === "shop_owner" ? (
+            <label className="preset-select branch-select">
               <Building2 size={16} />
-              <select value={selectedPresetId} onChange={(event) => setPreset(event.target.value)}>
-                {shopPresets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
+              <select value={activeBranch?.id ?? ""} onChange={(event) => changeOwnerBranch(event.target.value)}>
+                {branches.filter((branch) => branch.isActive).map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}{branch.code ? ` (${branch.code})` : ""}
                   </option>
                 ))}
               </select>
@@ -314,7 +590,7 @@ function App() {
           ) : (
             <span className="preset-select" aria-label="Shop preset">
               <Building2 size={16} />
-              <span>{selectedPreset?.name ?? "Shop preset"}</span>
+              <span>{terminalSession?.branchName ?? selectedPreset?.name ?? "Assigned branch"}</span>
             </span>
           )}
 
@@ -339,7 +615,11 @@ function App() {
           <div className="side-card">
             <span>Active shop</span>
             <strong>{storeName}</strong>
-            <small>{selectedPreset?.name ?? "Custom shop"} · {sessionRole === "super_admin" ? "Owner admin" : "Client"}</small>
+            <small>
+              {sessionRole === "super_admin"
+                ? "Platform admin"
+                : `${activeBranch?.name ?? "Main branch"} · ${sessionRole === "shop_owner" ? "Shop owner" : terminalSession?.cashierRole === "manager" ? "Manager terminal" : "Cashier terminal"}`}
+            </small>
           </div>
 
           <nav className="nav-tabs" aria-label="Main navigation">
@@ -384,66 +664,68 @@ function App() {
                 <strong>{formatMoney(totals.total)}</strong>
               </div>
               <div>
-                <span>{sessionRole === "super_admin" ? "Modules" : "Products"}</span>
-                <strong>{sessionRole === "super_admin" ? enabledModules.length : productCount}</strong>
+                <span>{sessionRole === "super_admin" ? "Clients" : "Products"}</span>
+                <strong>{sessionRole === "super_admin" ? clients.length : productCount}</strong>
               </div>
             </div>
+            {visibleView === "pos" && (
+              <CheckoutActions
+                className="desktop-checkout-actions"
+                canScan={enabledModules.includes("camera_scan")}
+                cartCount={cart.length}
+                total={totals.total}
+                onOpenScanner={() => {
+                  primeScanSound();
+                  setScannerOpen(true);
+                }}
+                onOpenPayment={() => setPaymentOpen(true)}
+              />
+            )}
           </section>
 
-          <CompanionScannerCard />
-
           {visibleView === "pos" && (
-            <div className="floating-actions" aria-label="Primary actions">
-              {enabledModules.includes("camera_scan") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    primeScanSound();
-                    setScannerOpen(true);
-                  }}
-                  title="Open camera scanner"
-                >
-                  <Camera size={20} />
-                  Scan
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setPaymentOpen(true)}
-                disabled={cart.length === 0}
-                title="Take payment and print receipt"
-                aria-label={`Pay ${formatMoney(totals.total)}`}
-              >
-                <BadgeDollarSign size={20} />
-                <span className="primary-action-copy">
-                  <span>Pay</span>
-                  <strong>{formatMoney(totals.total)}</strong>
-                </span>
-              </button>
-            </div>
+            <CheckoutActions
+              className="floating-actions mobile-checkout-actions"
+              canScan={enabledModules.includes("camera_scan")}
+              cartCount={cart.length}
+              total={totals.total}
+              onOpenScanner={() => {
+                primeScanSound();
+                setScannerOpen(true);
+              }}
+              onOpenPayment={() => setPaymentOpen(true)}
+            />
           )}
 
           <div className="workspace-content">
-            {sessionRole === "super_admin" && visibleView === "admin" && (
-              <OwnerAdminPanel onOpenClient={() => setActiveView("pos")} />
-            )}
-            {visibleView === "pos" && <DashboardView onScan={handleScan} />}
-            {visibleView === "products" && <ProductManager />}
-            {visibleView === "inventory" && <InventoryDashboard />}
-            {visibleView === "reports" && <ReportsDashboard />}
-            {visibleView === "sync" && <OfflineSyncPanel />}
-            {visibleView === "settings" && <SettingsPanel />}
+            <Suspense fallback={<div className="view-loading">Loading workspace…</div>}>
+              {sessionRole === "super_admin" && visibleView === "admin" && (
+                <OwnerAdminPanel />
+              )}
+              {visibleView === "pos" && <DashboardView onScan={handleScan} />}
+              {visibleView === "products" && <ProductManager />}
+              {visibleView === "inventory" && <InventoryDashboard />}
+              {visibleView === "reports" && <ReportsDashboard />}
+              {visibleView === "returns" && <ReturnsPanel onCompleted={() => void refreshManagerTerminalCatalog()} />}
+              {visibleView === "team" && <StaffManager />}
+              {visibleView === "branches" && <BranchManager onChanged={() => void refreshOwnerBranchData()} />}
+              {visibleView === "settings" && <ShopSettingsPanel />}
+              {visibleView === "sync" && <OfflineSyncPanel />}
+            </Suspense>
           </div>
         </section>
       </div>
 
-      <ScannerModal
-        open={visibleView === "pos" && scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onScan={handleScan}
-        continuous
-      />
-      <PaymentModal open={paymentOpen} onClose={() => setPaymentOpen(false)} />
+      {visibleView === "pos" && scannerOpen && (
+        <Suspense fallback={null}>
+          <ScannerModal open onClose={() => setScannerOpen(false)} onScan={handleScan} continuous />
+        </Suspense>
+      )}
+      {paymentOpen && (
+        <Suspense fallback={null}>
+          <PaymentModal open onClose={() => setPaymentOpen(false)} />
+        </Suspense>
+      )}
 
       {toast && (
         <div className="toast" role="status">

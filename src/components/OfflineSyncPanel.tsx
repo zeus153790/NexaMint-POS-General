@@ -1,29 +1,46 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
-import { clearSyncedTransactions, getQueuedTransactions } from "../services/offlineQueue";
+import {
+  clearSyncedTransactions,
+  getQueuedCatalogOperations,
+  getQueuedTransactions,
+  type CatalogOperation
+} from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions, type SyncResult } from "../services/syncService";
+import { usePOSStore } from "../stores/posStore";
 import type { POSTransaction } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
 export function OfflineSyncPanel() {
   const [transactions, setTransactions] = useState<POSTransaction[]>([]);
+  const [catalogOperations, setCatalogOperations] = useState<CatalogOperation[]>([]);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const clients = usePOSStore((state) => state.clients);
+  const activeStoreId = useMemo(
+    () => clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId,
+    [activeClientId, clients]
+  );
 
-  const loadTransactions = async () => {
-    const queued = await getQueuedTransactions();
+  const loadTransactions = useCallback(async () => {
+    const [queued, catalogQueue] = await Promise.all([
+      getQueuedTransactions(activeStoreId),
+      getQueuedCatalogOperations(activeStoreId)
+    ]);
     setTransactions(queued.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-  };
+    setCatalogOperations(catalogQueue);
+  }, [activeStoreId]);
 
   useEffect(() => {
-    loadTransactions();
-  }, []);
+    void loadTransactions();
+  }, [loadTransactions]);
 
   const sync = async () => {
     setLoading(true);
     try {
-      setSyncResult(await syncQueuedTransactions());
+      setSyncResult(await syncQueuedTransactions(activeStoreId));
       await loadTransactions();
     } finally {
       setLoading(false);
@@ -31,7 +48,7 @@ export function OfflineSyncPanel() {
   };
 
   const clearSynced = async () => {
-    await clearSyncedTransactions();
+    await clearSyncedTransactions(activeStoreId);
     await loadTransactions();
   };
 
@@ -47,6 +64,11 @@ export function OfflineSyncPanel() {
           <CheckCircle2 size={20} />
           <span>Synced</span>
           <strong>{transactions.filter((transaction) => transaction.syncStatus === "synced").length}</strong>
+        </div>
+        <div>
+          <RotateCw size={20} />
+          <span>Catalog changes</span>
+          <strong>{catalogOperations.length}</strong>
         </div>
         <div>
           <Cloud size={20} />
@@ -68,7 +90,9 @@ export function OfflineSyncPanel() {
 
       {syncResult && (
         <p className="sync-note">
-          Attempted {syncResult.attempted}, synced {syncResult.synced}, failed {syncResult.failed}
+          Sales: attempted {syncResult.attempted}, synced {syncResult.synced}, failed {syncResult.failed}
+          {syncResult.deferred ? `, deferred ${syncResult.deferred}` : ""}
+          {` · Catalog: attempted ${syncResult.catalogAttempted}, synced ${syncResult.catalogSynced}, failed ${syncResult.catalogFailed}`}
           {syncResult.skippedReason ? ` · ${syncResult.skippedReason}` : ""}
           {syncResult.lastError ? ` · ${syncResult.lastError}` : ""}
         </p>
@@ -90,6 +114,23 @@ export function OfflineSyncPanel() {
           </article>
         ))}
       </div>
+
+      {catalogOperations.length > 0 && (
+        <div className="sync-list" aria-label="Queued catalog changes">
+          {catalogOperations.map((operation) => (
+            <article key={operation.localId} className="sync-row">
+              <div>
+                <strong>{operation.operation.replace(/_/g, " ")}</strong>
+                <span>{formatDateTime(operation.createdAt)}</span>
+              </div>
+              <div>
+                <span>{operation.error ?? "Waiting to sync"}</span>
+              </div>
+              <span className={`sync-status ${operation.syncStatus}`}>{operation.syncStatus}</span>
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

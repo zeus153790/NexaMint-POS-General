@@ -39,6 +39,22 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS"
 };
 
+const sellableModules = new Set<PosModule>([
+  "manual_sales",
+  "camera_scan",
+  "hardware_scan",
+  "counters",
+  "reports",
+  "multi_branch",
+  "browser_print",
+  "escpos_print"
+]);
+
+function supportedModules(modules: PosModule[]) {
+  const supported = Array.from(new Set(modules.filter((module) => sellableModules.has(module))));
+  return supported.length ? supported : ["manual_sales", "browser_print"];
+}
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -51,8 +67,42 @@ function jsonResponse(body: unknown, status = 200) {
 
 function trialEndFromDays(days: number) {
   const date = new Date();
-  date.setDate(date.getDate() + Math.max(0, days));
+  date.setDate(date.getDate() + Math.max(0, Math.floor(days)));
   return date.toISOString();
+}
+
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function isNonNegativeMoney(value: unknown) {
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000_000
+    ? Math.round(amount * 100) / 100
+    : null;
+}
+
+function isValidTrialDays(value: unknown) {
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 0 && days <= 3650 ? days : null;
+}
+
+function readInjectedApiKey(modernName: string, legacyName: string) {
+  const modernValue = Deno.env.get(modernName);
+  if (modernValue) {
+    try {
+      const keys = JSON.parse(modernValue) as Record<string, unknown>;
+      const defaultKey = keys.default;
+      if (typeof defaultKey === "string" && defaultKey) {
+        return defaultKey;
+      }
+    } catch {
+      // Hosted Supabase provides the modern values as JSON. Fall back to legacy keys
+      // so existing projects remain deployable during the API-key migration.
+    }
+  }
+
+  return Deno.env.get(legacyName) ?? null;
 }
 
 Deno.serve(async (req) => {
@@ -65,8 +115,8 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const anonKey = readInjectedApiKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+  const serviceRoleKey = readInjectedApiKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
 
   if (!supabaseUrl || !anonKey || !serviceRoleKey) {
     return jsonResponse({ error: "Supabase function env is not configured" }, 500);
@@ -91,23 +141,102 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: "Super admin access required" }, 403);
   }
 
-  const input = (await req.json()) as CreateClientInput;
-  if (!input.businessName || !input.ownerEmail || !input.ownerPassword) {
-    return jsonResponse({ error: "businessName, ownerEmail and ownerPassword are required" }, 400);
+  let rawInput: unknown;
+  try {
+    rawInput = await req.json();
+  } catch {
+    return jsonResponse({ error: "Request body must be valid JSON" }, 400);
   }
 
-  const trialEndsAt = trialEndFromDays(Number(input.trialDays || 30));
-  const modules = input.modules?.length ? input.modules : ["manual_sales", "browser_print"];
+  if (!rawInput || typeof rawInput !== "object") {
+    return jsonResponse({ error: "Request body must be an object" }, 400);
+  }
+
+  const input = rawInput as Partial<CreateClientInput>;
+  if (
+    typeof input.businessName !== "string" ||
+    typeof input.ownerEmail !== "string" ||
+    typeof input.ownerPassword !== "string" ||
+    typeof input.cashierPin !== "string" ||
+    typeof input.presetId !== "string"
+  ) {
+    return jsonResponse({ error: "businessName, ownerEmail, ownerPassword, cashierPin, and presetId are required" }, 400);
+  }
+
+  const businessName = input.businessName.trim();
+  const ownerName = typeof input.ownerName === "string" && input.ownerName.trim()
+    ? input.ownerName.trim()
+    : businessName;
+  const ownerEmail = input.ownerEmail.trim().toLowerCase();
+  const ownerPassword = input.ownerPassword;
+  const cashierPin = input.cashierPin.trim();
+  const plan = input.plan;
+  const monthlyPrice = isNonNegativeMoney(input.monthlyPrice);
+  const setupFee = isNonNegativeMoney(input.setupFee);
+  const trialDays = isValidTrialDays(input.trialDays);
+  const notes = typeof input.notes === "string" ? input.notes.trim().slice(0, 2000) : null;
+  const requestedModules = Array.isArray(input.modules)
+    ? input.modules.filter((module): module is PosModule => typeof module === "string")
+    : [];
+
+  if (!businessName || !ownerEmail || !ownerPassword || !cashierPin) {
+    return jsonResponse({ error: "businessName, ownerEmail, ownerPassword, and cashierPin are required" }, 400);
+  }
+
+  if (businessName.length > 120 || ownerName.length > 120) {
+    return jsonResponse({ error: "Business and owner names can be up to 120 characters" }, 400);
+  }
+
+  if (!isValidEmail(ownerEmail)) {
+    return jsonResponse({ error: "Owner email is not valid" }, 400);
+  }
+
+  if (ownerPassword.length < 8) {
+    return jsonResponse({ error: "Owner password must have at least eight characters" }, 400);
+  }
+
+  if (!/^\d{4,12}$/.test(cashierPin)) {
+    return jsonResponse({ error: "Cashier PIN must be 4 to 12 digits" }, 400);
+  }
+
+  if (!["starter", "growth", "pro", "enterprise"].includes(plan ?? "")) {
+    return jsonResponse({ error: "Plan must be starter, growth, pro, or enterprise" }, 400);
+  }
+
+  const selectedPlan = plan as CreateClientInput["plan"];
+
+  if (monthlyPrice === null || setupFee === null || trialDays === null) {
+    return jsonResponse({ error: "Price, setup fee, and trial days must be valid non-negative values" }, 400);
+  }
+
+  const { data: preset, error: presetError } = await adminClient
+    .from("shop_presets")
+    .select("id, default_counters, default_modules")
+    .eq("id", input.presetId)
+    .maybeSingle();
+
+  if (presetError) {
+    return jsonResponse({ error: "Could not validate the selected shop preset" }, 500);
+  }
+  if (!preset) {
+    return jsonResponse({ error: "Selected shop preset was not found" }, 400);
+  }
+
+  const trialEndsAt = trialEndFromDays(trialDays);
+  const presetModules = Array.isArray(preset.default_modules)
+    ? preset.default_modules.filter((module): module is PosModule => typeof module === "string")
+    : [];
+  const modules = supportedModules(requestedModules.length ? requestedModules : presetModules);
 
   const { data: authUser, error: createUserError } = await adminClient.auth.admin.createUser({
-    email: input.ownerEmail,
-    password: input.ownerPassword,
+    email: ownerEmail,
+    password: ownerPassword,
     email_confirm: true,
     app_metadata: {
       role: "owner"
     },
     user_metadata: {
-      name: input.ownerName || input.businessName
+      name: ownerName
     }
   });
 
@@ -119,10 +248,9 @@ Deno.serve(async (req) => {
     .from("stores")
     .insert({
       owner_user_id: authUser.user.id,
-      name: input.businessName,
+      name: businessName,
       settings: {
-        preset_id: input.presetId,
-        cashier_pin: input.cashierPin
+        preset_id: input.presetId
       }
     })
     .select("id")
@@ -133,18 +261,24 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: storeError?.message ?? "Failed to create store" }, 400);
   }
 
-  const { data: preset } = await adminClient
-    .from("shop_presets")
-    .select("default_counters")
-    .eq("id", input.presetId)
-    .maybeSingle();
-
-  const counters = Array.isArray(preset?.default_counters) ? preset.default_counters : [];
+  const counters = Array.isArray(preset.default_counters)
+    ? preset.default_counters.flatMap((counter) => {
+        if (!counter || typeof counter !== "object") {
+          return [];
+        }
+        const value = counter as { name?: unknown; accent?: unknown };
+        const name = typeof value.name === "string" ? value.name.trim().slice(0, 80) : "";
+        const accent = typeof value.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(value.accent)
+          ? value.accent.toLowerCase()
+          : "#0f766e";
+        return name ? [{ name, accent }] : [];
+      })
+    : [];
 
   const { error: memberError } = await adminClient.from("store_members").insert({
     store_id: store.id,
     user_id: authUser.user.id,
-    name: input.ownerName || input.businessName,
+    name: ownerName,
     role: "owner",
     is_active: true
   });
@@ -153,19 +287,19 @@ Deno.serve(async (req) => {
     .from("platform_clients")
     .insert({
       auth_user_id: authUser.user.id,
-      cashier_pin: input.cashierPin || "1234",
+      cashier_pin: cashierPin,
       store_id: store.id,
-      business_name: input.businessName,
-      owner_name: input.ownerName || "",
-      owner_email: input.ownerEmail,
-      plan: input.plan || "starter",
+      business_name: businessName,
+      owner_name: ownerName,
+      owner_email: ownerEmail,
+      plan: selectedPlan,
       preset_id: input.presetId,
       modules,
-      monthly_price: Number(input.monthlyPrice || 0),
-      setup_fee: Number(input.setupFee || 0),
+      monthly_price: monthlyPrice,
+      setup_fee: setupFee,
       trial_ends_at: trialEndsAt,
       is_active: true,
-      notes: input.notes || null
+      notes
     })
     .select("id, created_at, updated_at")
     .single();
@@ -174,7 +308,7 @@ Deno.serve(async (req) => {
     store_id: store.id,
     preset_id: input.presetId,
     settings: {
-      plan: input.plan || "starter",
+      plan: selectedPlan,
       provisioned_by: user.id
     }
   });
@@ -225,20 +359,21 @@ Deno.serve(async (req) => {
       id: platformClient.id,
       storeId: store.id,
       authUserId: authUser.user.id,
-      businessName: input.businessName,
-      ownerName: input.ownerName || input.businessName,
-      ownerEmail: input.ownerEmail,
-      plan: input.plan || "starter",
+      businessName,
+      ownerName,
+      ownerEmail,
+      plan: selectedPlan,
       presetId: input.presetId,
       modules,
       counters: provisionedCounters,
-      monthlyPrice: Number(input.monthlyPrice || 0),
-      setupFee: Number(input.setupFee || 0),
+      monthlyPrice,
+      setupFee,
       trialEndsAt,
       isActive: true,
-      cashierPin: input.cashierPin || "1234",
+      // Cashier PINs are hashed by the database trigger and never returned to a browser.
+      cashierPin: "",
       provisionStatus: "provisioned",
-      notes: input.notes || "",
+      notes: notes ?? "",
       createdAt: platformClient.created_at,
       updatedAt: platformClient.updated_at
     }

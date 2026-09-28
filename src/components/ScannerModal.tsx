@@ -103,7 +103,8 @@ export function ScannerModal({
   const animationFrameRef = useRef<number | null>(null);
   const scannerRef = useRef<Html5Scanner | null>(null);
   const didScanRef = useRef(false);
-  const lastScanRef = useRef({ code: "", at: 0 });
+  const visibleCodeRef = useRef({ code: "", lastSeenAt: 0 });
+  const lastDeliveredRef = useRef({ code: "", at: 0 });
   const onScanRef = useRef(onScan);
   const onCloseRef = useRef(onClose);
   const [manualCode, setManualCode] = useState("");
@@ -125,7 +126,8 @@ export function ScannerModal({
 
     let cancelled = false;
     didScanRef.current = false;
-    lastScanRef.current = { code: "", at: 0 };
+    visibleCodeRef.current = { code: "", lastSeenAt: 0 };
+    lastDeliveredRef.current = { code: "", at: 0 };
     setError("");
     setCameraMode("idle");
 
@@ -145,6 +147,13 @@ export function ScannerModal({
       nativeStreamRef.current = null;
     };
 
+    const clearVisibleCodeWhenAbsent = () => {
+      const now = performance.now();
+      if (now - visibleCodeRef.current.lastSeenAt > 320) {
+        visibleCodeRef.current = { code: "", lastSeenAt: 0 };
+      }
+    };
+
     const handleDecodedText = (decodedText: string) => {
       const code = normalizeScannedCode(decodedText);
       if (!code || (!continuous && didScanRef.current)) {
@@ -152,12 +161,22 @@ export function ScannerModal({
       }
 
       const now = performance.now();
-      const sameRecentCode = lastScanRef.current.code === code && now - lastScanRef.current.at < 1400;
-      if (sameRecentCode) {
+      const sameCodeStillVisible =
+        visibleCodeRef.current.code === code && now - visibleCodeRef.current.lastSeenAt < 320;
+      visibleCodeRef.current = { code, lastSeenAt: now };
+
+      // Camera decoders report the same code on many successive frames. A code can
+      // be scanned again as soon as it leaves the viewfinder and returns, including
+      // when two units with the same barcode are sold back-to-back.
+      if (continuous && sameCodeStillVisible) {
         return;
       }
 
-      lastScanRef.current = { code, at: now };
+      if (lastDeliveredRef.current.code === code && now - lastDeliveredRef.current.at < 160) {
+        return;
+      }
+
+      lastDeliveredRef.current = { code, at: now };
       onScanRef.current(code);
 
       if (!continuous) {
@@ -253,6 +272,8 @@ export function ScannerModal({
               const rawValue = codes.find((code) => normalizeScannedCode(code.rawValue ?? ""))?.rawValue;
               if (rawValue) {
                 handleDecodedText(rawValue);
+              } else {
+                clearVisibleCodeWhenAbsent();
               }
             })
             .catch(() => undefined)
@@ -315,7 +336,7 @@ export function ScannerModal({
         }
 
         try {
-          await scanner.start(source, cameraScanConfig, handleDecodedText, undefined);
+          await scanner.start(source, cameraScanConfig, handleDecodedText, clearVisibleCodeWhenAbsent);
           return;
         } catch (caught) {
           lastError = caught;
@@ -329,7 +350,7 @@ export function ScannerModal({
         }
 
         try {
-          await scanner.start(camera.id, cameraScanConfig, handleDecodedText, undefined);
+          await scanner.start(camera.id, cameraScanConfig, handleDecodedText, clearVisibleCodeWhenAbsent);
           return;
         } catch (caught) {
           lastError = caught;

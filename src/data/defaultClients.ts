@@ -45,7 +45,7 @@ export const defaultClients: ClientAccount[] = [
     isActive: true,
     cashierPin: "2468",
     provisionStatus: "local",
-    notes: "Mini mart demo with batch and expiry modules.",
+    notes: "Mini mart demo with standard stock controls.",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   },
@@ -64,7 +64,7 @@ export const defaultClients: ClientAccount[] = [
     isActive: true,
     cashierPin: "1357",
     provisionStatus: "local",
-    notes: "Car accessories demo with serial and warranty tracking.",
+    notes: "Car accessories demo with standard stock controls.",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   }
