@@ -1,6 +1,6 @@
 import { isSupabaseUuid } from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
-import type { CashShift } from "../types/pos";
+import type { CashShift, OperatingExpenseCategory } from "../types/pos";
 
 interface CashShiftRow {
   id: string;
@@ -18,8 +18,72 @@ interface CashShiftRow {
   closed_at?: string | null;
 }
 
+interface CashDrawerExpenseMutationRow {
+  expense_id: string;
+  expected_cash: number | string;
+}
+
+interface CashDrawerExpenseListRow {
+  id: string;
+  expense_date: string;
+  category: string;
+  description: string;
+  amount: number | string;
+  reference: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+const drawerExpenseCategories: OperatingExpenseCategory[] = [
+  "rent",
+  "staff",
+  "utilities",
+  "transport",
+  "supplies",
+  "marketing",
+  "repairs",
+  "tax_fees",
+  "other"
+];
+
+export interface CashDrawerExpense {
+  id: string;
+  expenseDate: string;
+  category: OperatingExpenseCategory;
+  description: string;
+  amount: number;
+  reference?: string;
+  note?: string;
+  createdAt: string;
+}
+
+export interface RecordCashDrawerExpenseInput {
+  category: OperatingExpenseCategory;
+  description: string;
+  amount: number;
+  reference?: string;
+  note?: string;
+}
+
 function numberOrUndefined(value: number | string | null | undefined) {
   return value === null || value === undefined ? undefined : Number(value);
+}
+
+function mapCashDrawerExpense(row: CashDrawerExpenseListRow): CashDrawerExpense | undefined {
+  if (!drawerExpenseCategories.includes(row.category as OperatingExpenseCategory)) {
+    return undefined;
+  }
+
+  return {
+    id: row.id,
+    expenseDate: row.expense_date,
+    category: row.category as OperatingExpenseCategory,
+    description: row.description,
+    amount: Number(row.amount ?? 0),
+    reference: row.reference ?? undefined,
+    note: row.note ?? undefined,
+    createdAt: row.created_at
+  };
 }
 
 function mapCashShift(row: CashShiftRow): CashShift {
@@ -99,4 +163,86 @@ export async function closeCashShift(
   }
   const row = Array.isArray(data) ? data[0] : data;
   return { shift: row ? mapCashShift(row as CashShiftRow) : undefined };
+}
+
+export async function recordCashDrawerExpense(
+  storeId: string,
+  terminalToken: string,
+  input: RecordCashDrawerExpenseInput
+) {
+  if (unsupported(storeId, terminalToken) || !terminalToken.trim()) {
+    return { skippedReason: "A connected manager terminal and open cash shift are required for a drawer payout." };
+  }
+  if (!input.description.trim() || !Number.isFinite(input.amount) || input.amount <= 0) {
+    return { error: "Enter a payout description and amount greater than zero." };
+  }
+
+  const { data, error } = await supabase!.rpc("record_terminal_cash_drawer_expense", {
+    target_store_id: storeId,
+    terminal_token: terminalToken,
+    expense_category: input.category,
+    expense_description: input.description.trim(),
+    expense_amount: input.amount,
+    expense_reference: input.reference?.trim() || null,
+    expense_note: input.note?.trim() || null
+  });
+  if (error) {
+    return { error: error.message };
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as CashDrawerExpenseMutationRow | null;
+  return {
+    expenseId: row?.expense_id,
+    expectedCash: row ? Number(row.expected_cash) : undefined
+  };
+}
+
+export async function listCashDrawerExpenses(storeId: string, terminalToken: string) {
+  if (unsupported(storeId, terminalToken)) {
+    return { skippedReason: "A connected manager terminal and open cash shift are required for drawer payouts." };
+  }
+
+  const { data, error } = await supabase!.rpc("list_terminal_cash_drawer_expenses", {
+    target_store_id: storeId,
+    terminal_token: terminalToken
+  });
+  if (error) {
+    return { error: error.message };
+  }
+
+  return {
+    payouts: ((data ?? []) as CashDrawerExpenseListRow[])
+      .map(mapCashDrawerExpense)
+      .filter((expense): expense is CashDrawerExpense => Boolean(expense))
+  };
+}
+
+export async function reverseCashDrawerExpense(
+  storeId: string,
+  terminalToken: string,
+  expenseId: string,
+  reason: string
+) {
+  if (unsupported(storeId, terminalToken) || !isSupabaseUuid(expenseId)) {
+    return { skippedReason: "A connected manager terminal, open cash shift, and valid payout are required to return drawer cash." };
+  }
+  if (!reason.trim()) {
+    return { error: "Enter why the cash was returned before reversing this payout." };
+  }
+
+  const { data, error } = await supabase!.rpc("reverse_terminal_cash_drawer_expense", {
+    target_store_id: storeId,
+    terminal_token: terminalToken,
+    target_expense_id: expenseId,
+    void_reason_value: reason.trim()
+  });
+  if (error) {
+    return { error: error.message };
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as CashDrawerExpenseMutationRow | null;
+  return {
+    expenseId: row?.expense_id,
+    expectedCash: row ? Number(row.expected_cash) : undefined
+  };
 }

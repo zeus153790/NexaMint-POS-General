@@ -1,15 +1,17 @@
 import {
   deleteCatalogOperation,
   getQueuedCatalogOperations,
+  getQueuedOpenOrders,
   getQueuedTransactions,
   markTransactionSynced,
+  queueOpenOrder,
   updateCatalogOperationStatus,
   updateTransactionSyncStatus,
   type CatalogOperation
 } from "./offlineQueue";
 import {
   retireCounterInSupabase,
-  receiveStockWithCostToSupabase,
+  receiveStockWithSupplierToSupabase,
   saveCounterToSupabase,
   saveInventoryMovementToSupabase,
   saveProductToSupabase,
@@ -17,6 +19,7 @@ import {
 } from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { getCashierTerminalSession } from "./terminalSession";
+import { syncQueuedOpenOrders } from "./openOrderService";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,6 +31,9 @@ export interface SyncResult {
   catalogAttempted: number;
   catalogSynced: number;
   catalogFailed: number;
+  openOrdersAttempted?: number;
+  openOrdersSynced?: number;
+  openOrdersFailed?: number;
   skippedReason?: string;
   lastError?: string;
 }
@@ -87,7 +93,7 @@ async function syncCatalogOperation(operation: CatalogOperation) {
     case "inventory_movement":
       return saveInventoryMovementToSupabase(operation.payload);
     case "stock_receive":
-      return receiveStockWithCostToSupabase(operation.payload);
+      return receiveStockWithSupplierToSupabase(operation.payload);
     case "counter_upsert":
       return saveCounterToSupabase(operation.payload, operation.storeId);
     case "counter_retire":
@@ -192,6 +198,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
   const catalogResult: CatalogSyncResult = initiallyQueuedCatalog.length
     ? await syncQueuedCatalogOperations(storeId)
     : { attempted: 0, synced: 0, failed: 0 };
+  const openOrderResult = await syncQueuedOpenOrders(storeId);
   let remainingCatalogOperations: CatalogOperation[];
   let queued: Awaited<ReturnType<typeof getQueuedTransactions>>;
   try {
@@ -208,6 +215,9 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       catalogAttempted: catalogResult.attempted,
       catalogSynced: catalogResult.synced,
       catalogFailed: catalogResult.failed,
+      openOrdersAttempted: openOrderResult.attempted,
+      openOrdersSynced: openOrderResult.synced,
+      openOrdersFailed: openOrderResult.failed,
       lastError: `Offline queue is unavailable: ${messageFromUnknown(error)}`
     };
   }
@@ -216,11 +226,35 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       .filter((operation) => operation.operation === "product_create")
       .map((operation) => operation.payload.id)
   );
+  let queuedOpenOrders: Awaited<ReturnType<typeof getQueuedOpenOrders>> = [];
+  try {
+    queuedOpenOrders = await getQueuedOpenOrders(storeId);
+  } catch (error) {
+    return {
+      attempted: queued.length,
+      synced: 0,
+      failed: 0,
+      deferred: queued.length,
+      catalogAttempted: catalogResult.attempted,
+      catalogSynced: catalogResult.synced,
+      catalogFailed: catalogResult.failed,
+      openOrdersAttempted: openOrderResult.attempted,
+      openOrdersSynced: openOrderResult.synced,
+      openOrdersFailed: openOrderResult.failed,
+      lastError: `Open-order queue is unavailable: ${messageFromUnknown(error)}`
+    };
+  }
+  const orderByAnyId = new Map<string, (typeof queuedOpenOrders)[number]>();
+  for (const order of queuedOpenOrders) {
+    orderByAnyId.set(order.id, order);
+    orderByAnyId.set(order.localId, order);
+  }
   queued = queued.filter((transaction) => transaction.syncStatus !== "synced");
   const terminalSession = getCashierTerminalSession(storeId);
   const deferredTransactions = queued.filter((transaction) =>
     transaction.items.some((item) => pendingProductIds.has(item.productId)) ||
-    Boolean(transaction.branchId && terminalSession?.branchId && transaction.branchId !== terminalSession.branchId)
+    Boolean(transaction.branchId && terminalSession?.branchId && transaction.branchId !== terminalSession.branchId) ||
+    Boolean(transaction.openOrderId && orderByAnyId.get(transaction.openOrderId)?.syncStatus !== "synced")
   );
   const syncableTransactions = queued.filter((transaction) => !deferredTransactions.includes(transaction));
 
@@ -266,7 +300,12 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       }
 
       const { data, error } = await supabase.rpc("record_offline_transaction", {
-        transaction_payload: transaction,
+        transaction_payload: {
+          ...transaction,
+          openOrderId: transaction.openOrderId
+            ? orderByAnyId.get(transaction.openOrderId)?.id ?? transaction.openOrderId
+            : undefined
+        },
         terminal_token: terminalSession?.token ?? null
       });
 
@@ -279,6 +318,13 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
 
       synced += 1;
       await markTransactionSynced(transaction.localId, String(data));
+      if (transaction.openOrderId) {
+        const relatedOrder = orderByAnyId.get(transaction.openOrderId);
+        if (relatedOrder) {
+          const completedOrder = { ...relatedOrder, status: "completed" as const, updatedAt: new Date().toISOString() };
+          await queueOpenOrder(completedOrder);
+        }
+      }
     } catch (error) {
       failed += 1;
       lastError = messageFromUnknown(error);
@@ -294,8 +340,11 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     catalogAttempted: catalogResult.attempted,
     catalogSynced: catalogResult.synced,
     catalogFailed: catalogResult.failed,
+    openOrdersAttempted: openOrderResult.attempted,
+    openOrdersSynced: openOrderResult.synced,
+    openOrdersFailed: openOrderResult.failed,
     skippedReason: catalogResult.attempted ? catalogResult.skippedReason : undefined,
-    lastError: lastError ?? catalogResult.lastError
+    lastError: lastError ?? catalogResult.lastError ?? openOrderResult.lastError
   };
 
   if (result.synced > 0 || result.catalogSynced > 0) {

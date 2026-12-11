@@ -1,7 +1,7 @@
-export function formatMoney(value: number) {
+export function formatMoney(value: number, currency = "MMK") {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "MMK",
+    currency,
     maximumFractionDigits: 0
   }).format(value);
 }

@@ -14,6 +14,7 @@ import type {
   CreateProductInput,
   InventoryMovement,
   PosModule,
+  OpenOrder,
   Product,
   ProductVariant,
   SalesLedgerEntry,
@@ -51,6 +52,8 @@ interface POSState {
   activeCounterId: string;
   search: string;
   cart: CartItem[];
+  activeOrderId: string;
+  activeOrderRound: number;
   discount: number;
   taxRate: number;
   forceOffline: boolean;
@@ -94,7 +97,9 @@ interface POSState {
     quantity: number,
     unitCost: number,
     reason?: string,
-    reference?: string
+    reference?: string,
+    supplierId?: string,
+    supplierName?: string
   ) => InventoryMovement | undefined;
   countStock: (productId: string, countedQuantity: number, reason?: string) => InventoryMovement | undefined;
   setProductsForActiveTenant: (products: Product[], visibility?: CatalogVisibility) => void;
@@ -114,10 +119,12 @@ interface POSState {
     saleDiscount?: number
   ) => SalesLedgerEntry[];
   clearCart: () => void;
+  setCartFromOpenOrder: (order: OpenOrder, items?: CartItem[]) => void;
 }
 
-function uniqueLineId(product: Product, variant?: ProductVariant) {
-  return [product.id, variant?.id ?? "base"].join(":");
+function uniqueLineId(product: Product, variant?: ProductVariant, roundNumber = 1) {
+  const lineId = [product.id, variant?.id ?? "base"].join(":");
+  return roundNumber > 1 ? `${lineId}:round:${roundNumber}` : lineId;
 }
 
 export function calculateCartTotals(cart: CartItem[], discount: number, taxRate: number): CartTotals {
@@ -291,6 +298,8 @@ function applyClient(
     inventoryMovements: tenantData.inventoryMovements,
     salesLedger: tenantData.salesLedger,
     cart: [],
+    activeOrderId: "",
+    activeOrderRound: 1,
     discount: 0
   };
 }
@@ -325,7 +334,7 @@ function movementFor(
   tenantId?: string,
   storeId?: string,
   branchId?: string,
-  details: Partial<Pick<InventoryMovement, "movementType" | "unitCost" | "reference">> = {}
+  details: Partial<Pick<InventoryMovement, "movementType" | "unitCost" | "reference" | "supplierId" | "supplierName">> = {}
 ): InventoryMovement {
   return {
     id: crypto.randomUUID(),
@@ -342,6 +351,8 @@ function movementFor(
     unitCost: details.unitCost ?? product.cost,
     reason,
     reference: details.reference?.trim() || undefined,
+    supplierId: details.supplierId,
+    supplierName: details.supplierName?.trim() || undefined,
     createdAt: new Date().toISOString()
   };
 }
@@ -421,6 +432,8 @@ export const usePOSStore = create<POSState>()(
       activeCounterId: "all",
       search: "",
       cart: [],
+      activeOrderId: "",
+      activeOrderRound: 1,
       discount: 0,
       taxRate: 0,
       forceOffline: false,
@@ -561,6 +574,8 @@ export const usePOSStore = create<POSState>()(
             isUnlocked: false,
             sessionRole: "client",
             cart: [],
+            activeOrderId: "",
+            activeOrderRound: 1,
             discount: 0,
             taxRate: 0
           };
@@ -601,7 +616,7 @@ export const usePOSStore = create<POSState>()(
             availableBranches[0];
 
           if (!nextBranch) {
-            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [] };
+            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [], activeOrderId: "", activeOrderRound: 1 };
           }
 
           if (nextBranch.id === state.activeBranchId) {
@@ -616,6 +631,8 @@ export const usePOSStore = create<POSState>()(
             inventoryMovements: [],
             salesLedger: [],
             cart: [],
+            activeOrderId: "",
+            activeOrderRound: 1,
             discount: 0,
             activeCounterId: "all",
             search: "",
@@ -637,6 +654,8 @@ export const usePOSStore = create<POSState>()(
             inventoryMovements: [],
             salesLedger: [],
             cart: [],
+            activeOrderId: "",
+            activeOrderRound: 1,
             discount: 0,
             activeCounterId: "all",
             search: "",
@@ -753,6 +772,8 @@ export const usePOSStore = create<POSState>()(
                   inventoryMovements: [],
                   salesLedger: [],
                   cart: [],
+                  activeOrderId: "",
+                  activeOrderRound: 1,
                   discount: 0,
                   taxRate: 0
                 })
@@ -904,6 +925,7 @@ export const usePOSStore = create<POSState>()(
           storeId: activeTenant.storeId,
           branchId: activeTenant.branchId,
           name,
+          nameMm: input.nameMm?.trim() || undefined,
           sku,
           barcode: input.barcode?.trim() || undefined,
           qrCode: input.qrCode?.trim() || undefined,
@@ -914,6 +936,8 @@ export const usePOSStore = create<POSState>()(
           stock,
           lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
           trackingModes: normalizedTrackingModes(input.trackingModes),
+          unitLabel: input.unitLabel?.trim() || "pcs",
+          shelfCode: input.shelfCode?.trim() || undefined,
           color: input.color || productColor(`${name}-${sku}`)
         };
 
@@ -955,6 +979,7 @@ export const usePOSStore = create<POSState>()(
             updatedProduct = {
               ...product,
               name: input.name.trim(),
+              nameMm: input.nameMm?.trim() || undefined,
               sku: input.sku.trim(),
               barcode: input.barcode?.trim() || undefined,
               qrCode: input.qrCode?.trim() || undefined,
@@ -964,6 +989,8 @@ export const usePOSStore = create<POSState>()(
               cost: Math.max(0, boundedNumber(input.cost)),
               lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
               trackingModes: normalizedTrackingModes(input.trackingModes),
+              unitLabel: input.unitLabel?.trim() || "pcs",
+              shelfCode: input.shelfCode?.trim() || undefined,
               color: input.color || product.color
             };
             return updatedProduct;
@@ -1035,7 +1062,7 @@ export const usePOSStore = create<POSState>()(
         });
         return movement;
       },
-      receiveStock: (productId, quantity, unitCost, reason, reference) => {
+      receiveStock: (productId, quantity, unitCost, reason, reference, supplierId, supplierName) => {
         const receivedQuantity = boundedNumber(quantity);
         const receivedUnitCost = boundedNumber(unitCost, -1);
         const currentProduct = get().products.find((product) => product.id === productId);
@@ -1067,7 +1094,9 @@ export const usePOSStore = create<POSState>()(
               {
                 movementType: "receive",
                 unitCost: receivedUnitCost,
-                reference
+                reference,
+                supplierId,
+                supplierName
               }
             );
             return updatedProduct;
@@ -1164,10 +1193,13 @@ export const usePOSStore = create<POSState>()(
       addProductToCart: (product, requestedVariant) =>
         set((state) => {
           const variant = state.enabledModules.includes("variants") ? requestedVariant : undefined;
-          const lineId = uniqueLineId(product, variant);
+          const roundNumber = state.activeOrderId ? state.activeOrderRound : 1;
+          const lineId = uniqueLineId(product, variant, roundNumber);
           const existing = state.cart.find((item) => item.lineId === lineId);
           const availableStock = variant?.stock ?? product.stock;
-          const existingQuantity = existing?.quantity ?? 0;
+          const existingQuantity = state.cart
+            .filter((item) => item.productId === product.id && item.variantId === variant?.id)
+            .reduce((sum, item) => sum + item.quantity, 0);
           if (availableStock <= existingQuantity) {
             return {};
           }
@@ -1190,6 +1222,7 @@ export const usePOSStore = create<POSState>()(
             unitPrice: product.price + (variant?.priceDelta ?? 0),
             unitCost: product.cost,
             quantity: 1,
+            roundNumber,
             variantLabel: variant?.label,
             batchNumber: firstLot?.batchNumber,
             serialNumber: product.trackingModes.includes("serial") ? firstLot?.serialNumber : undefined,
@@ -1209,7 +1242,8 @@ export const usePOSStore = create<POSState>()(
               sku: "MANUAL",
               counterId,
               unitPrice: price,
-              quantity: 1
+              quantity: 1,
+              roundNumber: state.activeOrderId ? state.activeOrderRound : 1
             }
           ]
         })),
@@ -1447,7 +1481,12 @@ export const usePOSStore = create<POSState>()(
 
         return saleEntries;
       },
-      clearCart: () => set({ cart: [], discount: 0 })
+      clearCart: () => set({ cart: [], discount: 0, activeOrderId: "", activeOrderRound: 1 }),
+      setCartFromOpenOrder: (order, items = order.items) => {
+        const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
+        const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);
+        set({ cart, discount: order.discount, activeOrderId: order.id, activeOrderRound: latestRound + 1 });
+      }
     }),
     {
       name: "general-pos-store",
@@ -1482,6 +1521,8 @@ export const usePOSStore = create<POSState>()(
           tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
           cart: [],
+          activeOrderId: "",
+          activeOrderRound: 1,
           discount: 0,
           taxRate: 0,
           forceOffline: previous.forceOffline ?? false,
@@ -1521,6 +1562,8 @@ export const usePOSStore = create<POSState>()(
           isUnlocked: false,
           sessionRole: "client",
           cart: [],
+          activeOrderId: "",
+          activeOrderRound: 1,
           discount: 0,
           taxRate: 0
         };
@@ -1554,6 +1597,8 @@ export const usePOSStore = create<POSState>()(
           tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
           activeCounterId: "all",
           cart: [],
+          activeOrderId: "",
+          activeOrderRound: 1,
           discount: 0,
           taxRate: 0,
           forceOffline: state.forceOffline

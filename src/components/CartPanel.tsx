@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Minus, Plus, ReceiptText, ShieldCheck, Trash2 } from "lucide-react";
+import { Minus, Plus, ReceiptText, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { getCashierTerminalSession } from "../services/terminalSession";
@@ -9,18 +9,21 @@ import { formatMoney } from "../utils/currency";
 
 interface CartPanelProps {
   totals: CartTotals;
+  onHoldOrder?: () => void;
 }
 
-export function CartPanel({ totals }: CartPanelProps) {
+export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
   const cart = usePOSStore((state) => state.cart);
   const updateQuantity = usePOSStore((state) => state.updateQuantity);
   const removeLine = usePOSStore((state) => state.removeLine);
   const clearCart = usePOSStore((state) => state.clearCart);
   const discount = usePOSStore((state) => state.discount);
+  const activeOrderId = usePOSStore((state) => state.activeOrderId);
   const setDiscount = usePOSStore((state) => state.setDiscount);
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const sessionRole = usePOSStore((state) => state.sessionRole);
+  const enabledModules = usePOSStore((state) => state.enabledModules);
   const activeClient = useMemo(
     () => clients.find((client) => client.id === activeClientId),
     [activeClientId, clients]
@@ -46,11 +49,16 @@ export function CartPanel({ totals }: CartPanelProps) {
       <header>
         <div>
           <ReceiptText size={20} />
-          <strong>Current Sale</strong>
+          <strong>{activeOrderId ? "Open order" : "Current Sale"}</strong>
         </div>
         <button type="button" onClick={clearCart} disabled={cart.length === 0} title="Clear cart">
           <Trash2 size={17} />
         </button>
+        {onHoldOrder && enabledModules.includes("open_orders") && (
+          <button type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Hold this sale for later">
+            <Save size={17} />
+          </button>
+        )}
       </header>
 
       <div className="cart-lines">
@@ -63,6 +71,7 @@ export function CartPanel({ totals }: CartPanelProps) {
                 {item.variantLabel ?? item.sku}
                 {item.batchNumber ? ` · ${item.batchNumber}` : ""}
                 {item.serialNumber ? ` · ${item.serialNumber}` : ""}
+                {activeOrderId && item.roundNumber ? ` · Round ${item.roundNumber}` : ""}
               </span>
             </div>
             <div className="qty-stepper">

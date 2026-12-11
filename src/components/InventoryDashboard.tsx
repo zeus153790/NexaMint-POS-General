@@ -1,11 +1,12 @@
-import { BarChart3, Boxes, ClipboardCheck, PackageMinus, PackagePlus, TrendingUp } from "lucide-react";
+import { Boxes, ClipboardCheck, PackageMinus, PackagePlus, TrendingUp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
+import { listStoreSuppliers } from "../services/myanmarRetailService";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
-import type { InventoryMovement } from "../types/pos";
+import type { InventoryMovement, Supplier } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 
 type InventoryOperation = "receive" | "count" | "write_off";
@@ -28,6 +29,13 @@ export function InventoryDashboard() {
   const receiveStock = usePOSStore((state) => state.receiveStock);
   const countStock = usePOSStore((state) => state.countStock);
   const forceOffline = usePOSStore((state) => state.forceOffline);
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const activeClient = useMemo(() => clients.find((client) => client.id === activeClientId), [activeClientId, clients]);
+  const storeId = activeClient?.storeId ?? "";
+  const remoteStore = isSupabaseConfigured && isSupabaseUuid(storeId);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [supplierId, setSupplierId] = useState("");
   const [operation, setOperation] = useState<InventoryOperation>("receive");
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id ?? "");
   const [quantity, setQuantity] = useState("");
@@ -38,6 +46,27 @@ export function InventoryDashboard() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionInFlightRef = useRef(false);
   const selectedProduct = products.find((product) => product.id === selectedProductId) ?? products[0];
+  const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!remoteStore) {
+      setSuppliers([]);
+      setSupplierId("");
+      return;
+    }
+    void listStoreSuppliers(storeId).then((result) => {
+      if (cancelled) {
+        return;
+      }
+      if (result.suppliers) {
+        setSuppliers(result.suppliers.filter((supplier) => supplier.isActive));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteStore, storeId]);
 
   useEffect(() => {
     if (!products.length) {
@@ -50,21 +79,24 @@ export function InventoryDashboard() {
   }, [products, selectedProductId]);
 
   const totals = useMemo(() => {
-    const revenue = salesLedger.reduce((sum, entry) => sum + entry.revenue, 0);
-    const cost = salesLedger.reduce((sum, entry) => sum + entry.cost, 0);
-    const grossProfit = revenue - cost;
+    // Product.stock is the branch's available base-unit quantity; variant stock
+    // is already represented by that aggregate in the catalog service.
+    const totalStock = products.reduce((sum, product) => sum + Math.max(0, product.stock), 0);
     const inventoryCost = products.reduce((sum, product) => sum + product.stock * product.cost, 0);
     const inventoryRetail = products.reduce((sum, product) => sum + product.stock * product.price, 0);
-    const lowStock = products.filter((product) => product.stock <= product.lowStockThreshold);
+    const potentialGrossProfit = inventoryRetail - inventoryCost;
+    const lowStock = products.filter((product) => product.stock > 0 && product.stock <= product.lowStockThreshold);
+    const outOfStock = products.filter((product) => product.stock <= 0);
     return {
-      revenue,
-      grossProfit,
-      grossMargin: revenue > 0 ? Math.round((grossProfit / revenue) * 100) : 0,
+      totalStock,
       inventoryCost,
       inventoryRetail,
-      lowStock
+      potentialGrossProfit,
+      stockMargin: inventoryRetail > 0 ? Math.round((potentialGrossProfit / inventoryRetail) * 100) : 0,
+      lowStock,
+      outOfStock
     };
-  }, [products, salesLedger]);
+  }, [products]);
 
   const profitByProduct = useMemo(() => {
     const map = new Map<string, { name: string; quantity: number; revenue: number; profit: number }>();
@@ -183,7 +215,9 @@ export function InventoryDashboard() {
               inputQuantity,
               inputUnitCost,
               reason.trim() || "Supplier delivery",
-              reference.trim()
+              reference.trim(),
+              supplierId || undefined,
+              selectedSupplier?.name
             )
           : operation === "count"
             ? countStock(selectedProduct.id, inputQuantity, reason.trim())
@@ -199,6 +233,7 @@ export function InventoryDashboard() {
       setUnitCost("");
       setReference("");
       setReason("");
+      setSupplierId("");
     } finally {
       submissionInFlightRef.current = false;
       setIsSubmitting(false);
@@ -207,38 +242,52 @@ export function InventoryDashboard() {
 
   return (
     <section className="inventory-shell">
-      <div className="manager-summary">
+      <section className="inventory-valuation" aria-labelledby="inventory-valuation-title">
+        <header className="inventory-section-heading">
+          <div>
+            <span>Inventory health</span>
+            <h2 id="inventory-valuation-title">Current stock valuation</h2>
+          </div>
+          <p>Potential values use current cost and selling price. They are not completed-sale profit.</p>
+        </header>
+      <div className="inventory-valuation-grid">
         <div>
-          <BarChart3 size={20} />
-          <span>Revenue</span>
-          <strong>{formatMoney(totals.revenue)}</strong>
-        </div>
-        <div>
-          <TrendingUp size={20} />
-          <span>Gross profit</span>
-          <strong>{formatMoney(totals.grossProfit)}</strong>
-        </div>
-        <div>
-          <TrendingUp size={20} />
-          <span>Margin</span>
-          <strong>{totals.grossMargin}%</strong>
+          <Boxes size={20} />
+          <span>Total stock quantity</span>
+          <strong>{totals.totalStock.toLocaleString()}</strong>
         </div>
         <div>
           <Boxes size={20} />
-          <span>Inventory cost</span>
-          <strong>{formatMoney(totals.inventoryCost)}</strong>
+          <span>Inventory cost value</span>
+          <strong title="Current available quantity multiplied by current unit cost">{formatMoney(totals.inventoryCost)}</strong>
         </div>
         <div>
           <Boxes size={20} />
-          <span>Retail value</span>
-          <strong>{formatMoney(totals.inventoryRetail)}</strong>
+          <span>Inventory retail value</span>
+          <strong title="Current available quantity multiplied by current selling price">{formatMoney(totals.inventoryRetail)}</strong>
+        </div>
+        <div>
+          <TrendingUp size={20} />
+          <span>Potential gross profit</span>
+          <strong title="Inventory retail value minus inventory cost value">{formatMoney(totals.potentialGrossProfit)}</strong>
+        </div>
+        <div>
+          <TrendingUp size={20} />
+          <span>Stock margin</span>
+          <strong title="Potential gross profit divided by inventory retail value">{totals.stockMargin}%</strong>
         </div>
         <div>
           <Boxes size={20} />
           <span>Low stock</span>
           <strong>{totals.lowStock.length}</strong>
         </div>
+        <div>
+          <PackageMinus size={20} />
+          <span>Out of stock</span>
+          <strong>{totals.outOfStock.length}</strong>
+        </div>
       </div>
+      </section>
 
       <div className="inventory-grid inventory-operations-grid">
         <article className="inventory-panel inventory-operation-panel">
@@ -323,6 +372,17 @@ export function InventoryDashboard() {
               <label>
                 <span>Invoice / delivery ref</span>
                 <input value={reference} maxLength={120} onChange={(event) => setReference(event.target.value)} placeholder="Optional reference" disabled={isSubmitting} />
+              </label>
+            )}
+            {operation === "receive" && (
+              <label>
+                <span>Supplier</span>
+                <select value={supplierId} onChange={(event) => setSupplierId(event.target.value)} disabled={isSubmitting || !suppliers.length}>
+                  <option value="">No supplier selected</option>
+                  {suppliers.map((supplier) => (
+                    <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
+                  ))}
+                </select>
               </label>
             )}
             <label className={operation === "receive" ? "inventory-note-field" : ""}>
@@ -425,21 +485,27 @@ export function InventoryDashboard() {
             </tr>
           </thead>
           <tbody>
-            {inventoryMovements.slice(0, 25).map((movement) => (
-              <tr key={movement.id}>
-                <td>{new Date(movement.createdAt).toLocaleString()}</td>
-                <td>
-                  <strong>{movement.productName}</strong>
-                  <span>{movement.sku}</span>
-                </td>
-                <td>{movement.movementType}</td>
-                <td className={movement.quantityChange < 0 ? "table-low" : ""}>{movement.quantityChange > 0 ? "+" : ""}{movement.quantityChange}</td>
-                <td>{movement.movementType === "receive" ? formatMoney(movement.unitCost) : "--"}</td>
-                <td>{movement.quantityAfter}</td>
-                <td>{movement.reason ?? ""}</td>
-                <td>{movement.reference ?? ""}</td>
-              </tr>
-            ))}
+            {inventoryMovements.slice(0, 25).map((movement) => {
+              const supplierName = movement.supplierName ?? suppliers.find((supplier) => supplier.id === movement.supplierId)?.name;
+              return (
+                <tr key={movement.id}>
+                  <td>{new Date(movement.createdAt).toLocaleString()}</td>
+                  <td>
+                    <strong>{movement.productName}</strong>
+                    <span>{movement.sku}</span>
+                  </td>
+                  <td>{movement.movementType}</td>
+                  <td className={movement.quantityChange < 0 ? "table-low" : ""}>{movement.quantityChange > 0 ? "+" : ""}{movement.quantityChange}</td>
+                  <td>{movement.movementType === "receive" ? formatMoney(movement.unitCost) : "--"}</td>
+                  <td>{movement.quantityAfter}</td>
+                  <td>
+                    <strong>{movement.reason ?? ""}</strong>
+                    {supplierName && <span>{supplierName}</span>}
+                  </td>
+                  <td>{movement.reference ?? ""}</td>
+                </tr>
+              );
+            })}
             {!inventoryMovements.length && (
               <tr>
                 <td colSpan={8} className="empty-note">Stock activity will appear here after receiving, counting, or selling an item.</td>

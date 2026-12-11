@@ -13,8 +13,12 @@ import {
   TrendingUp
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { isSupabaseUuid } from "../services/catalogService";
+import { listStoreOperatingExpenses } from "../services/myanmarRetailService";
 import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
+import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
+import type { OperatingExpense } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
 type ReportRange = "daily" | "monthly" | "yearly" | "custom";
@@ -26,41 +30,39 @@ function percent(value: number) {
   return `${Math.round(value)}%`;
 }
 
-function dateInputValue(date: Date) {
-  // Date inputs represent a shop's local business day, not a UTC day. Using
-  // toISOString() moves early-morning Myanmar sales into the prior date.
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function yangonBusinessDate(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Yangon",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const valueFor = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${valueFor("year")}-${valueFor("month")}-${valueFor("day")}`;
 }
 
-function reportBounds(range: ReportRange, customFrom: string, customTo: string) {
-  const now = new Date();
-  const start = new Date(now);
-  const end = new Date(now);
+function lastDayOfMonth(year: number, month: number) {
+  return String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0");
+}
 
+function reportDateRange(range: ReportRange, customFrom: string, customTo: string) {
+  const today = yangonBusinessDate(new Date());
   if (range === "daily") {
-    start.setHours(0, 0, 0, 0);
-    end.setHours(24, 0, 0, 0);
-  } else if (range === "monthly") {
-    start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-    end.setMonth(start.getMonth() + 1, 1);
-    end.setHours(0, 0, 0, 0);
-  } else if (range === "yearly") {
-    start.setMonth(0, 1);
-    start.setHours(0, 0, 0, 0);
-    end.setFullYear(start.getFullYear() + 1, 0, 1);
-    end.setHours(0, 0, 0, 0);
-  } else {
-    const customStart = customFrom ? new Date(`${customFrom}T00:00:00`) : new Date(0);
-    const customEnd = customTo ? new Date(`${customTo}T00:00:00`) : now;
-    customEnd.setDate(customEnd.getDate() + 1);
-    return { start: customStart, end: customEnd };
+    return { startDate: today, endDate: today };
   }
 
-  return { start, end };
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  if (range === "monthly") {
+    return { startDate: `${today.slice(0, 8)}01`, endDate: `${today.slice(0, 8)}${lastDayOfMonth(year, month)}` };
+  }
+  if (range === "yearly") {
+    return { startDate: `${year}-01-01`, endDate: `${year}-12-31` };
+  }
+
+  const startDate = customFrom || "1970-01-01";
+  const endDate = customTo || today;
+  return startDate <= endDate ? { startDate, endDate } : { startDate: endDate, endDate: startDate };
 }
 
 function csvCell(value: string | number) {
@@ -73,6 +75,24 @@ function csvCell(value: string | number) {
   return text;
 }
 
+function expenseCategoryLabel(value: OperatingExpense["category"]) {
+  return value === "tax_fees" ? "Tax and fees" : value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function expensePaymentLabel(value: OperatingExpense["paymentMethod"]) {
+  const labels: Record<OperatingExpense["paymentMethod"], string> = {
+    cash: "Cash",
+    mmqr: "MMQR",
+    kbzpay: "KBZPay",
+    wavepay: "WavePay",
+    aya_pay: "AYA Pay",
+    cb_pay: "CB Pay",
+    bank_transfer: "Bank transfer",
+    external: "External funds"
+  };
+  return labels[value];
+}
+
 export function ReportsDashboard() {
   const products = usePOSStore((state) => state.products);
   const counters = usePOSStore((state) => state.counters);
@@ -80,15 +100,27 @@ export function ReportsDashboard() {
   const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
+  const branches = usePOSStore((state) => state.branches);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
   const [range, setRange] = useState<ReportRange>("daily");
-  const [customFrom, setCustomFrom] = useState(dateInputValue(new Date()));
-  const [customTo, setCustomTo] = useState(dateInputValue(new Date()));
+  const [customFrom, setCustomFrom] = useState(yangonBusinessDate(new Date()));
+  const [customTo, setCustomTo] = useState(yangonBusinessDate(new Date()));
   const [counterFilter, setCounterFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [transactionQuery, setTransactionQuery] = useState("");
   const [selectedTransactionKey, setSelectedTransactionKey] = useState("");
   const [offlineAttention, setOfflineAttention] = useState({ sales: 0, catalog: 0, failed: 0 });
+  const [operatingExpenses, setOperatingExpenses] = useState<OperatingExpense[]>([]);
+  const [expenseLedgerState, setExpenseLedgerState] = useState<"idle" | "loading" | "ready" | "error" | "local">("idle");
+  const [expenseLedgerMessage, setExpenseLedgerMessage] = useState("");
   const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
+  const activeReportDateRange = useMemo(
+    () => reportDateRange(range, customFrom, customTo),
+    [customFrom, customTo, range]
+  );
+  const hasRemoteExpenseLedger =
+    isSupabaseConfigured && isSupabaseUuid(activeStoreId) && isSupabaseUuid(activeBranchId);
+  const activeBranchName = branches.find((branch) => branch.id === activeBranchId)?.name ?? "Current branch";
 
   const refreshOfflineAttention = useCallback(async () => {
     try {
@@ -116,6 +148,42 @@ export function ReportsDashboard() {
     };
   }, [refreshOfflineAttention]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasRemoteExpenseLedger) {
+      setOperatingExpenses([]);
+      setExpenseLedgerState("local");
+      setExpenseLedgerMessage("");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setExpenseLedgerState("loading");
+    setExpenseLedgerMessage("");
+    void listStoreOperatingExpenses(activeStoreId, {
+      branchId: activeBranchId,
+      startDate: activeReportDateRange.startDate,
+      endDate: activeReportDateRange.endDate
+    }).then((result) => {
+      if (cancelled) {
+        return;
+      }
+      if (result.expenses) {
+        setOperatingExpenses(result.expenses);
+        setExpenseLedgerState("ready");
+        return;
+      }
+      setOperatingExpenses([]);
+      setExpenseLedgerState("error");
+      setExpenseLedgerMessage(result.error ?? result.skippedReason ?? "Could not load operating expenses.");
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger]);
+
   const productMeta = useMemo(
     () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
     [products]
@@ -127,11 +195,11 @@ export function ReportsDashboard() {
   );
 
   const entriesForRange = (selectedRange: ReportRange) => {
-    const { start, end } = reportBounds(selectedRange, customFrom, customTo);
+    const { startDate, endDate } = reportDateRange(selectedRange, customFrom, customTo);
     return salesLedger.filter((entry) => {
-      const createdAt = new Date(entry.createdAt);
+      const createdAt = yangonBusinessDate(new Date(entry.createdAt));
       const category = productMeta.get(entry.productId)?.category ?? "Manual";
-      const matchesDate = createdAt >= start && createdAt < end;
+      const matchesDate = createdAt >= startDate && createdAt <= endDate;
       const matchesCounter = counterFilter === "all" || entry.counterId === counterFilter;
       const matchesCategory = categoryFilter === "all" || category === categoryFilter;
       return matchesDate && matchesCounter && matchesCategory;
@@ -153,8 +221,19 @@ export function ReportsDashboard() {
     ).size;
     const inventoryCost = products.reduce((sum, product) => sum + product.stock * product.cost, 0);
     const inventoryRetail = products.reduce((sum, product) => sum + product.stock * product.price, 0);
-    const lowStock = products.filter((product) => product.stock <= product.lowStockThreshold);
+    const totalStock = products.reduce((sum, product) => sum + Math.max(0, product.stock), 0);
+    const potentialGrossProfit = inventoryRetail - inventoryCost;
+    const stockMargin = inventoryRetail > 0 ? (potentialGrossProfit / inventoryRetail) * 100 : 0;
+    const lowStock = products.filter((product) => product.stock > 0 && product.stock <= product.lowStockThreshold);
+    const outOfStock = products.filter((product) => product.stock <= 0);
     const margin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
+    const isFullProfitScope = counterFilter === "all" && categoryFilter === "all";
+    const canCalculateNetProfit = isFullProfitScope && expenseLedgerState === "ready";
+    const operatingExpenseTotal = canCalculateNetProfit
+      ? operatingExpenses.reduce((sum, expense) => sum + (expense.status === "active" ? expense.amount : 0), 0)
+      : 0;
+    const netProfit = grossProfit - operatingExpenseTotal;
+    const netMargin = revenue > 0 ? (netProfit / revenue) * 100 : 0;
 
     const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
     const byProduct = new Map<string, {
@@ -199,16 +278,25 @@ export function ReportsDashboard() {
       revenue,
       cost,
       grossProfit,
+      operatingExpenseTotal,
+      netProfit,
+      netMargin,
+      canCalculateNetProfit,
+      isFullProfitScope,
       quantitySold,
       saleCount,
       inventoryCost,
       inventoryRetail,
+      totalStock,
+      potentialGrossProfit,
+      stockMargin,
       lowStock,
+      outOfStock,
       margin,
       topProducts: Array.from(byProduct.values()).sort((a, b) => b.profit - a.profit).slice(0, 6),
       counterBreakdown: Array.from(byCounter.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 5)
     };
-  }, [counters, filteredLedger, productMeta, products]);
+  }, [categoryFilter, counterFilter, counters, expenseLedgerState, filteredLedger, operatingExpenses, productMeta, products]);
 
   const transactions = useMemo(() => {
     const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
@@ -285,7 +373,9 @@ export function ReportsDashboard() {
 
   const costRatio = report.revenue > 0 ? (report.cost / report.revenue) * 100 : 0;
   const profitRatio = report.revenue > 0 ? (report.grossProfit / report.revenue) * 100 : 0;
-  const averageSale = report.saleCount > 0 ? report.revenue / report.saleCount : 0;
+  const operatingExpenseRatio = report.revenue > 0 ? (report.operatingExpenseTotal / report.revenue) * 100 : 0;
+  const netProfitRatio = report.revenue > 0 ? (report.netProfit / report.revenue) * 100 : 0;
+  const filteredProfitScope = !report.isFullProfitScope;
   const rangeLabels: Record<ReportRange, string> = {
     daily: "Daily",
     monthly: "Monthly",
@@ -293,18 +383,47 @@ export function ReportsDashboard() {
     custom: "Custom"
   };
 
-  const downloadCsv = (downloadRange: ReportRange = range) => {
+  const downloadCsv = async (downloadRange: ReportRange = range) => {
     const entries = entriesForRange(downloadRange);
     const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
     const cost = entries.reduce((sum, entry) => sum + entry.cost, 0);
     const counterLabel = counters.find((counter) => counter.id === counterFilter)?.name ?? "All counters";
+    const dateRange = reportDateRange(downloadRange, customFrom, customTo);
+    let exportExpenses: OperatingExpense[] = [];
+    let expenseExportMessage = "";
+
+    if (hasRemoteExpenseLedger) {
+      const expenseResult = await listStoreOperatingExpenses(activeStoreId, {
+        branchId: activeBranchId,
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate
+      });
+      if (expenseResult.expenses) {
+        exportExpenses = expenseResult.expenses;
+      } else {
+        expenseExportMessage = expenseResult.error ?? expenseResult.skippedReason ?? "Operating expense data could not be loaded.";
+      }
+    } else {
+      expenseExportMessage = "Operating expense data is available after this shop connects to Supabase.";
+    }
+
+    const canCalculateExportNet = counterFilter === "all" && categoryFilter === "all" && !expenseExportMessage;
+    const operatingExpenseTotal = canCalculateExportNet
+      ? exportExpenses.reduce((sum, expense) => sum + (expense.status === "active" ? expense.amount : 0), 0)
+      : 0;
+    const netProfit = revenue - cost - operatingExpenseTotal;
     const summaryRows = [
       ["NexaMint POS Report", rangeLabels[downloadRange]],
+      ["Branch", activeBranchName],
+      ["Business date range", `${dateRange.startDate} to ${dateRange.endDate}`],
       ["Counter", counterLabel],
       ["Category", categoryFilter === "all" ? "All categories" : categoryFilter],
       ["Revenue", revenue],
       ["Cost", cost],
       ["Gross Profit", revenue - cost],
+      ["Operating Expenses", canCalculateExportNet ? operatingExpenseTotal : "Not allocated for this report scope"],
+      ["Net Profit", canCalculateExportNet ? netProfit : "Not calculated for this report scope"],
+      ...(expenseExportMessage ? [["Expense ledger note", expenseExportMessage]] : []),
       []
     ];
     const detailRows = entries.map((entry) => {
@@ -322,10 +441,27 @@ export function ReportsDashboard() {
         entry.grossProfit
       ];
     });
+    const expenseRows = exportExpenses.map((expense) => [
+      expense.expenseDate,
+      expense.branchName ?? activeBranchName,
+      expenseCategoryLabel(expense.category),
+      expense.description,
+      expense.cashShiftId ? "Manager cash drawer payout" : "Owner ledger entry",
+      expensePaymentLabel(expense.paymentMethod),
+      expense.paymentAccountLabel ?? "",
+      expense.reference ?? "",
+      expense.status,
+      expense.amount,
+      expense.voidReason ?? ""
+    ]);
     const csv = [
       ...summaryRows,
       ["Time", "Product", "SKU", "Counter", "Category", "Qty", "Revenue", "Cost", "Gross Profit"],
-      ...detailRows
+      ...detailRows,
+      [],
+      ["Operating Expenses"],
+      ["Date", "Branch", "Category", "Description", "Source", "Payment source", "Merchant account", "Reference", "Status", "Amount", "Void reason"],
+      ...expenseRows
     ]
       .map((row) => row.map((cell) => csvCell(cell)).join(","))
       .join("\n");
@@ -333,7 +469,7 @@ export function ReportsDashboard() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `nexamint-pos-${downloadRange}-report-${dateInputValue(new Date())}.csv`;
+    link.download = `nexamint-pos-${downloadRange}-report-${yangonBusinessDate(new Date())}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -381,16 +517,16 @@ export function ReportsDashboard() {
           </>
         )}
 
-        <button className="report-download" type="button" onClick={() => downloadCsv(range)}>
+        <button className="report-download" type="button" onClick={() => void downloadCsv(range)}>
           <Download size={17} />
           Download CSV
         </button>
 
         <div className="quick-downloads">
-          <button type="button" onClick={() => downloadCsv("daily")}>Daily</button>
-          <button type="button" onClick={() => downloadCsv("monthly")}>Monthly</button>
-          <button type="button" onClick={() => downloadCsv("yearly")}>Yearly</button>
-          <button type="button" onClick={() => downloadCsv("custom")}>Custom</button>
+          <button type="button" onClick={() => void downloadCsv("daily")}>Daily</button>
+          <button type="button" onClick={() => void downloadCsv("monthly")}>Monthly</button>
+          <button type="button" onClick={() => void downloadCsv("yearly")}>Yearly</button>
+          <button type="button" onClick={() => void downloadCsv("custom")}>Custom</button>
         </div>
       </div>
 
@@ -413,11 +549,17 @@ export function ReportsDashboard() {
           <strong>{formatMoney(report.grossProfit)}</strong>
           <small>{percent(report.margin)} margin</small>
         </article>
-        <article className="report-card">
-          <ReceiptText size={20} />
-          <span>Average sale</span>
-          <strong>{formatMoney(averageSale)}</strong>
-          <small>{report.quantitySold} units sold</small>
+        <article className="report-card expense-card">
+          <CircleDollarSign size={20} />
+          <span>Operating expenses</span>
+          <strong>{report.canCalculateNetProfit ? formatMoney(report.operatingExpenseTotal) : "--"}</strong>
+          <small>{report.canCalculateNetProfit ? `${percent(operatingExpenseRatio)} of revenue` : "All counters and categories required"}</small>
+        </article>
+        <article className={`report-card ${report.canCalculateNetProfit && report.netProfit >= 0 ? "success" : "warning"}`}>
+          <TrendingUp size={20} />
+          <span>Net profit</span>
+          <strong>{report.canCalculateNetProfit ? formatMoney(report.netProfit) : "--"}</strong>
+          <small>{report.canCalculateNetProfit ? `${percent(report.netMargin)} net margin` : expenseLedgerState === "loading" ? "Loading expense ledger" : "Expense data required"}</small>
         </article>
       </div>
 
@@ -446,10 +588,28 @@ export function ReportsDashboard() {
               </span>
             </div>
           )}
-          {report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && (
+          {expenseLedgerState === "error" && (
+            <div className="owner-action warning">
+              <CircleDollarSign size={18} />
+              <span><strong>Operating expense ledger is unavailable.</strong> {expenseLedgerMessage}</span>
+            </div>
+          )}
+          {!hasRemoteExpenseLedger && (
+            <div className="owner-action info">
+              <CircleDollarSign size={18} />
+              <span><strong>Net profit needs a connected expense ledger.</strong> Connect this branch to Supabase before using owner net-profit reports.</span>
+            </div>
+          )}
+          {filteredProfitScope && (
+            <div className="owner-action info">
+              <Filter size={18} />
+              <span><strong>Filtered reports show gross profit.</strong> Net profit needs unallocated owner expenses, so it is shown only with all counters and categories selected.</span>
+            </div>
+          )}
+          {report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && report.canCalculateNetProfit && !filteredProfitScope && (
             <div className="owner-action success">
               <TrendingUp size={18} />
-              <span><strong>Today is clear.</strong> Stock alerts and local sync queues do not need action.</span>
+              <span><strong>Today is clear.</strong> Stock alerts, sync queues, and the selected profit view do not need action.</span>
             </div>
           )}
         </div>
@@ -477,6 +637,28 @@ export function ReportsDashboard() {
               <strong>{formatMoney(report.grossProfit)}</strong>
               <i style={{ "--bar-width": `${Math.min(100, profitRatio)}%` } as CSSProperties} />
             </div>
+            {report.canCalculateNetProfit ? (
+              <>
+                <div className="expense">
+                  <span>Operating expenses</span>
+                  <strong>-{formatMoney(report.operatingExpenseTotal)}</strong>
+                  <i style={{ "--bar-width": `${Math.min(100, operatingExpenseRatio)}%` } as CSSProperties} />
+                </div>
+                <div className="net">
+                  <span>Net profit</span>
+                  <strong>{formatMoney(report.netProfit)}</strong>
+                  <i style={{ "--bar-width": `${Math.min(100, Math.max(0, netProfitRatio))}%` } as CSSProperties} />
+                </div>
+              </>
+            ) : (
+              <p className="profit-scope-note">
+                {filteredProfitScope
+                  ? "Net profit is intentionally hidden for filtered product reports because owner expenses are not automatically allocated to one counter or category."
+                  : expenseLedgerState === "loading"
+                    ? "Loading the owner expense ledger before calculating net profit."
+                    : "Connect and load the owner expense ledger to calculate net profit."}
+              </p>
+            )}
           </div>
         </article>
 
@@ -498,7 +680,7 @@ export function ReportsDashboard() {
                     placeholder="Search receipt, product, SKU"
                   />
                 </label>
-                <button type="button" onClick={() => downloadCsv(range)}>
+                <button type="button" onClick={() => void downloadCsv(range)}>
                   <Download size={17} />
                   Export
                 </button>
@@ -606,18 +788,35 @@ export function ReportsDashboard() {
             <Boxes size={20} />
             <strong>Inventory health</strong>
           </header>
+          <p className="inventory-value-note">Current stock valuation only. Potential value is not realized sales profit.</p>
           <div className="inventory-health">
             <div>
-              <span>Cost value</span>
+              <span>Inventory cost value</span>
               <strong>{formatMoney(report.inventoryCost)}</strong>
             </div>
             <div>
-              <span>Retail value</span>
+              <span>Inventory retail value</span>
               <strong>{formatMoney(report.inventoryRetail)}</strong>
+            </div>
+            <div>
+              <span>Potential gross profit</span>
+              <strong>{formatMoney(report.potentialGrossProfit)}</strong>
+            </div>
+            <div>
+              <span>Stock margin</span>
+              <strong>{percent(report.stockMargin)}</strong>
+            </div>
+            <div>
+              <span>Total stock quantity</span>
+              <strong>{report.totalStock.toLocaleString()}</strong>
             </div>
             <div>
               <span>Low stock</span>
               <strong>{report.lowStock.length}</strong>
+            </div>
+            <div>
+              <span>Out of stock</span>
+              <strong>{report.outOfStock.length}</strong>
             </div>
           </div>
           <div className="report-list compact">
@@ -649,6 +848,31 @@ export function ReportsDashboard() {
             ) : (
               <p className="empty-note">Counter sales will appear after checkout.</p>
             )}
+          </div>
+        </article>
+
+        <article className="report-panel">
+          <header>
+            <CircleDollarSign size={20} />
+            <strong>Operating expenses</strong>
+          </header>
+          <div className="report-list">
+            {expenseLedgerState === "ready" && operatingExpenses.filter((expense) => expense.status === "active").slice(0, 5).map((expense) => (
+              <div key={expense.id}>
+                <span>{expense.description}</span>
+                <strong>-{formatMoney(expense.amount)}</strong>
+                <small>
+                  {expenseCategoryLabel(expense.category)} · {expense.expenseDate} · {expensePaymentLabel(expense.paymentMethod)}
+                  {expense.cashShiftId ? " · Manager drawer payout" : ""}
+                </small>
+              </div>
+            ))}
+            {expenseLedgerState === "ready" && !operatingExpenses.some((expense) => expense.status === "active") && (
+              <p className="empty-note">No active operating expenses in this range.</p>
+            )}
+            {expenseLedgerState === "loading" && <p className="empty-note">Loading owner expense ledger...</p>}
+            {expenseLedgerState === "error" && <p className="empty-note">{expenseLedgerMessage || "The expense ledger could not be loaded."}</p>}
+            {expenseLedgerState === "local" && <p className="empty-note">Connect this branch to Supabase to record and report operating expenses.</p>}
           </div>
         </article>
 

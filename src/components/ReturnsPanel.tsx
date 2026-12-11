@@ -18,8 +18,11 @@ import { formatDateTime, formatMoney } from "../utils/currency";
 
 const refundMethods: Array<{ id: Exclude<PaymentMethod, "split">; label: string }> = [
   { id: "cash", label: "Cash" },
+  { id: "mmqr", label: "MMQR" },
   { id: "kbzpay", label: "KBZPay" },
   { id: "wavepay", label: "WavePay" },
+  { id: "aya_pay", label: "AYA Pay" },
+  { id: "cb_pay", label: "CB Pay" },
   { id: "bank_transfer", label: "Bank" }
 ];
 

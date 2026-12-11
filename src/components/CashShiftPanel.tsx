@@ -1,6 +1,14 @@
 import { Banknote, CircleCheck, CircleDollarSign, LockKeyhole, Printer, RefreshCw, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { closeCashShift, getActiveCashShift, openCashShift } from "../services/cashShiftService";
+import {
+  closeCashShift,
+  getActiveCashShift,
+  listCashDrawerExpenses,
+  openCashShift,
+  recordCashDrawerExpense,
+  reverseCashDrawerExpense,
+  type CashDrawerExpense
+} from "../services/cashShiftService";
 import { isSupabaseUuid } from "../services/catalogService";
 import { getQueuedTransactions } from "../services/offlineQueue";
 import { printBrowserCashShiftSummary } from "../services/receiptPrinter";
@@ -8,14 +16,30 @@ import { getReceiptSettings } from "../services/receiptSettings";
 import { getCashierTerminalSession, saveCashierTerminalSession } from "../services/terminalSession";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
-import type { CashShift } from "../types/pos";
+import type { CashShift, OperatingExpenseCategory } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
 const denominations = [20000, 10000, 5000, 1000, 500, 200, 100, 50];
 
+const payoutCategoryOptions: Array<{ id: OperatingExpenseCategory; label: string }> = [
+  { id: "rent", label: "Rent" },
+  { id: "staff", label: "Staff and payroll" },
+  { id: "utilities", label: "Utilities" },
+  { id: "transport", label: "Transport and delivery" },
+  { id: "supplies", label: "Shop supplies" },
+  { id: "marketing", label: "Marketing" },
+  { id: "repairs", label: "Repairs" },
+  { id: "tax_fees", label: "Tax and fees" },
+  { id: "other", label: "Other" }
+];
+
 function amountFrom(value: string) {
   const amount = Number(value);
   return Number.isFinite(amount) ? amount : Number.NaN;
+}
+
+function payoutCategoryLabel(category: OperatingExpenseCategory) {
+  return payoutCategoryOptions.find((option) => option.id === category)?.label ?? category;
 }
 
 export function CashShiftPanel() {
@@ -29,6 +53,18 @@ export function CashShiftPanel() {
   const [openingFloat, setOpeningFloat] = useState("");
   const [countedCash, setCountedCash] = useState("");
   const [cashCounts, setCashCounts] = useState<Record<number, string>>({});
+  const [payoutForm, setPayoutForm] = useState({
+    category: "other" as OperatingExpenseCategory,
+    description: "",
+    amount: "",
+    reference: "",
+    note: "",
+    confirmed: false
+  });
+  const [drawerPayouts, setDrawerPayouts] = useState<CashDrawerExpense[]>([]);
+  const [payoutStatus, setPayoutStatus] = useState("");
+  const [reversingPayoutId, setReversingPayoutId] = useState("");
+  const [payoutReturnReason, setPayoutReturnReason] = useState("");
   const [note, setNote] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,12 +83,34 @@ export function CashShiftPanel() {
   const closingVariance = Number.isFinite(closingCash) ? closingCash - expectedCash : 0;
   const hasCountedCash = Boolean(countedCash.trim()) || denominations.some((denomination) => Boolean(cashCounts[denomination]?.trim()));
   const varianceNeedsNote = Math.abs(closingVariance) >= 1;
+  const isManagerTerminal = terminalSession?.cashierRole === "manager";
+  const managerCanRecordPayout = Boolean(shift && isManagerTerminal);
 
-  const loadShift = useCallback(async () => {
+  const loadPayouts = useCallback(async () => {
+    if (!supported || !terminalToken || !isManagerTerminal) {
+      setDrawerPayouts([]);
+      return;
+    }
+
+    const result = await listCashDrawerExpenses(storeId, terminalToken);
+    if (result.payouts) {
+      setDrawerPayouts(result.payouts);
+      return;
+    }
+
+    setDrawerPayouts([]);
+    if (result.error || result.skippedReason) {
+      setPayoutStatus(result.error ?? result.skippedReason ?? "Could not load manager drawer payouts.");
+    }
+  }, [isManagerTerminal, storeId, supported, terminalToken]);
+
+  const loadShift = useCallback(async (quiet = false) => {
     if (!supported || !terminalToken) {
       return;
     }
-    setLoading(true);
+    if (!quiet) {
+      setLoading(true);
+    }
     try {
       const result = await getActiveCashShift(storeId, terminalToken);
       const currentSession = getCashierTerminalSession(storeId);
@@ -80,7 +138,9 @@ export function CashShiftPanel() {
         setStatus("");
       }
     } finally {
-      setLoading(false);
+      if (!quiet) {
+        setLoading(false);
+      }
     }
   }, [storeId, supported, terminalToken]);
 
@@ -93,6 +153,16 @@ export function CashShiftPanel() {
     window.addEventListener("nexamint:cash-shift-refresh", refresh);
     return () => window.removeEventListener("nexamint:cash-shift-refresh", refresh);
   }, [loadShift]);
+
+  useEffect(() => {
+    if (!shift || !isManagerTerminal) {
+      setDrawerPayouts([]);
+      setReversingPayoutId("");
+      setPayoutReturnReason("");
+      return;
+    }
+    void loadPayouts();
+  }, [isManagerTerminal, loadPayouts, shift?.id]);
 
   if (!supported || !terminalSession) {
     return null;
@@ -169,9 +239,85 @@ export function CashShiftPanel() {
         setCountedCash("");
         setCashCounts({});
         setNote("");
+        setDrawerPayouts([]);
+        setReversingPayoutId("");
+        setPayoutReturnReason("");
       } else {
         setStatus(result.error ?? result.skippedReason ?? "Could not close the cash shift.");
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const recordPayout = async () => {
+    if (!shift || terminalSession.cashierRole !== "manager") {
+      setPayoutStatus("A manager PIN and open manager cash shift are required for a drawer payout.");
+      return;
+    }
+
+    const amount = amountFrom(payoutForm.amount);
+    if (!payoutForm.description.trim() || !Number.isFinite(amount) || amount <= 0) {
+      setPayoutStatus("Enter a payout description and an amount greater than zero.");
+      return;
+    }
+    if (!payoutForm.confirmed) {
+      setPayoutStatus("Confirm that the cash has physically left this drawer before recording the payout.");
+      return;
+    }
+    if (amount - expectedCash > 0.009) {
+      setPayoutStatus(`This payout is greater than the expected drawer cash of ${formatMoney(expectedCash)}.`);
+      return;
+    }
+
+    setLoading(true);
+    setPayoutStatus("");
+    try {
+      const result = await recordCashDrawerExpense(storeId, terminalSession.token, {
+        category: payoutForm.category,
+        description: payoutForm.description,
+        amount,
+        reference: payoutForm.reference,
+        note: payoutForm.note
+      });
+      if (result.error || result.skippedReason || !result.expenseId) {
+        setPayoutStatus(result.error ?? result.skippedReason ?? "Could not record the cash-drawer payout.");
+        return;
+      }
+
+      setPayoutForm({ category: "other", description: "", amount: "", reference: "", note: "", confirmed: false });
+      await Promise.all([loadShift(true), loadPayouts()]);
+      setPayoutStatus(
+        `Payout recorded. Expected drawer cash is now ${formatMoney(result.expectedCash ?? expectedCash - amount)}.`
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const reversePayout = async (payout: CashDrawerExpense) => {
+    if (!shift || terminalSession.cashierRole !== "manager") {
+      setPayoutStatus("A manager PIN and open manager cash shift are required to return drawer cash.");
+      return;
+    }
+    if (!payoutReturnReason.trim()) {
+      setPayoutStatus("Enter why the cash was returned before reversing this payout.");
+      return;
+    }
+
+    setLoading(true);
+    setPayoutStatus("");
+    try {
+      const result = await reverseCashDrawerExpense(storeId, terminalSession.token, payout.id, payoutReturnReason);
+      if (result.error || result.skippedReason || !result.expenseId) {
+        setPayoutStatus(result.error ?? result.skippedReason ?? "Could not reverse the cash-drawer payout.");
+        return;
+      }
+
+      await Promise.all([loadShift(true), loadPayouts()]);
+      setReversingPayoutId("");
+      setPayoutReturnReason("");
+      setPayoutStatus(`Cash return recorded. Expected drawer cash is now ${formatMoney(result.expectedCash ?? expectedCash + payout.amount)}.`);
     } finally {
       setLoading(false);
     }
@@ -262,6 +408,140 @@ export function CashShiftPanel() {
             </div>
             <strong className="cash-denomination-total">Denomination total {formatMoney(denominationTotal)}</strong>
           </div>
+
+          {managerCanRecordPayout && (
+            <section className="cash-payout-panel" aria-label="Manager cash drawer payout">
+              <div className="cash-payout-heading">
+                <CircleDollarSign size={18} />
+                <div>
+                  <strong>Manager cash payout</strong>
+                  <span>Use only when cash physically leaves this drawer. It lowers expected cash and is included in owner net-profit reporting.</span>
+                </div>
+              </div>
+              <div className="cash-payout-fields">
+                <label>
+                  Category
+                  <select
+                    value={payoutForm.category}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, category: event.target.value as OperatingExpenseCategory }))}
+                    disabled={loading}
+                  >
+                    {payoutCategoryOptions.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Amount (MMK)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={payoutForm.amount}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, amount: event.target.value }))}
+                    placeholder="0"
+                    disabled={loading}
+                  />
+                </label>
+                <label className="cash-payout-wide">
+                  Description
+                  <input
+                    maxLength={240}
+                    value={payoutForm.description}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, description: event.target.value }))}
+                    placeholder="e.g. emergency delivery charge"
+                    disabled={loading}
+                  />
+                </label>
+                <label>
+                  Reference
+                  <input
+                    maxLength={180}
+                    value={payoutForm.reference}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, reference: event.target.value }))}
+                    placeholder="Voucher no."
+                    disabled={loading}
+                  />
+                </label>
+                <label>
+                  Note
+                  <input
+                    maxLength={500}
+                    value={payoutForm.note}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, note: event.target.value }))}
+                    placeholder="Optional detail"
+                    disabled={loading}
+                  />
+                </label>
+              </div>
+              <div className="cash-payout-actions">
+                <label className="cash-payout-confirm">
+                  <input
+                    type="checkbox"
+                    checked={payoutForm.confirmed}
+                    onChange={(event) => setPayoutForm((current) => ({ ...current, confirmed: event.target.checked }))}
+                    disabled={loading}
+                  />
+                  <span>I confirm the cash has left this drawer.</span>
+                </label>
+                <button type="button" onClick={() => void recordPayout()} disabled={loading || !payoutForm.confirmed}>
+                  <CircleDollarSign size={17} />
+                  Record payout
+                </button>
+              </div>
+              {payoutStatus && <p className="cash-payout-status">{payoutStatus}</p>}
+              {drawerPayouts.length > 0 && (
+                <div className="cash-payout-history">
+                  <div className="cash-payout-history-heading">
+                    <strong>Open-shift payouts</strong>
+                    <span>Return cash here only after it is physically back in this drawer.</span>
+                  </div>
+                  <div className="cash-payout-list">
+                    {drawerPayouts.map((payout) => (
+                      <article key={payout.id} className="cash-payout-item">
+                        <div>
+                          <strong>{payout.description}</strong>
+                          <span>{payoutCategoryLabel(payout.category)} · {formatDateTime(payout.createdAt)}</span>
+                          {(payout.reference || payout.note) && <small>{[payout.reference, payout.note].filter(Boolean).join(" · ")}</small>}
+                        </div>
+                        <div className="cash-payout-item-actions">
+                          <strong>-{formatMoney(payout.amount)}</strong>
+                          {reversingPayoutId === payout.id ? (
+                            <div className="cash-payout-reversal">
+                              <input
+                                value={payoutReturnReason}
+                                onChange={(event) => setPayoutReturnReason(event.target.value)}
+                                placeholder="Why was cash returned?"
+                                maxLength={500}
+                                disabled={loading}
+                              />
+                              <button type="button" onClick={() => void reversePayout(payout)} disabled={loading}>Confirm return</button>
+                              <button
+                                className="cash-payout-cancel"
+                                type="button"
+                                onClick={() => { setReversingPayoutId(""); setPayoutReturnReason(""); }}
+                                disabled={loading}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              className="cash-payout-return"
+                              type="button"
+                              onClick={() => { setReversingPayoutId(payout.id); setPayoutReturnReason(""); setPayoutStatus(""); }}
+                              disabled={loading}
+                            >
+                              Return cash
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
         </div>
       ) : retainedShiftId ? (
         <div className="cash-shift-retained">

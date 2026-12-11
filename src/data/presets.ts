@@ -15,9 +15,15 @@ const coreModules = [
   "camera_scan",
   "hardware_scan",
   "counters",
+  "customers",
   "browser_print",
   "escpos_print",
-  "reports"
+  "reports",
+  "expense_management",
+  "profit_loss_reports",
+  "open_orders",
+  "business_calculator",
+  "business_targets"
 ] as const satisfies readonly PosModule[];
 
 export const shopPresets: ShopPreset[] = [

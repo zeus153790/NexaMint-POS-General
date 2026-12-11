@@ -8,12 +8,18 @@ export const POS_MODULES = [
   "serial_warranty",
   "counters",
   "loyalty",
+  "customers",
   "suppliers",
   "promotions",
   "reports",
   "multi_branch",
   "browser_print",
-  "escpos_print"
+  "escpos_print",
+  "expense_management",
+  "profit_loss_reports",
+  "open_orders",
+  "business_calculator",
+  "business_targets"
 ] as const;
 
 export type PosModule = (typeof POS_MODULES)[number];
@@ -26,7 +32,286 @@ export type TrackingMode =
   | "serial"
   | "warranty";
 
-export type PaymentMethod = "cash" | "kbzpay" | "wavepay" | "bank_transfer" | "split";
+export type PaymentMethod =
+  | "cash"
+  | "mmqr"
+  | "kbzpay"
+  | "wavepay"
+  | "aya_pay"
+  | "cb_pay"
+  | "bank_transfer"
+  | "split";
+
+export type DigitalPaymentMethod = Exclude<PaymentMethod, "cash" | "split">;
+
+export type OperatingExpensePaymentMethod = "cash" | DigitalPaymentMethod | "external";
+
+export type OperatingExpenseCategory =
+  | "rent"
+  | "staff"
+  | "utilities"
+  | "transport"
+  | "supplies"
+  | "marketing"
+  | "repairs"
+  | "tax_fees"
+  | "other";
+
+export interface Supplier {
+  id: string;
+  storeId: string;
+  name: string;
+  contactName?: string;
+  phone?: string;
+  address?: string;
+  note?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Customer {
+  id: string;
+  storeId: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  note?: string;
+  isActive: boolean;
+  transactionCount?: number;
+  totalSpent?: number;
+  lastPurchaseAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Safe customer fields a cashier terminal may use to label a receipt. */
+export interface TerminalCustomer {
+  id: string;
+  name: string;
+  phone?: string;
+}
+
+export interface CustomerPurchase {
+  id: string;
+  transactionNumber: string;
+  branchName?: string;
+  total: number;
+  status: string;
+  transactionType: "sale" | "return";
+  paymentMethod?: string;
+  createdAt: string;
+}
+
+export interface StorePaymentAccount {
+  id: string;
+  storeId: string;
+  branchId?: string;
+  branchName?: string;
+  method: DigitalPaymentMethod;
+  label: string;
+  accountReference?: string;
+  qrPayload?: string;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletReconciliation {
+  paymentAccountId: string;
+  label: string;
+  method: DigitalPaymentMethod;
+  expectedAmount: number;
+  actualAmount?: number;
+  variance?: number;
+  note?: string;
+  reconciledAt?: string;
+}
+
+export interface OperatingExpense {
+  id: string;
+  storeId: string;
+  branchId: string;
+  branchName?: string;
+  expenseDate: string;
+  category: OperatingExpenseCategory;
+  description: string;
+  amount: number;
+  paymentMethod: OperatingExpensePaymentMethod;
+  paymentAccountId?: string;
+  paymentAccountLabel?: string;
+  /** Present only when a manager recorded cash physically leaving an open drawer. */
+  cashShiftId?: string;
+  reference?: string;
+  note?: string;
+  status: "active" | "voided";
+  createdAt: string;
+  recordedBy?: string;
+  recordedByMemberId?: string;
+  voidedAt?: string;
+  voidedByMemberId?: string;
+  voidReason?: string;
+}
+
+export type FinancialCategoryType = "operating_expense" | "other_income" | "other_expense";
+export type FinancialExpenseStatus = "unpaid" | "partially_paid" | "paid" | "voided";
+export type RecurrenceFrequency = "weekly" | "monthly" | "quarterly" | "yearly";
+
+export interface FinancialExpenseCategory {
+  id: string;
+  storeId: string;
+  name: string;
+  description?: string;
+  categoryType: FinancialCategoryType;
+  isSystem: boolean;
+  isActive: boolean;
+}
+
+export interface FinancialExpensePayment {
+  id: string;
+  amount: number;
+  paymentMethod: OperatingExpensePaymentMethod;
+  paymentAccountId?: string;
+  paymentAccountLabel?: string;
+  paidAt: string;
+  referenceNumber?: string;
+  notes?: string;
+  status: "active" | "voided";
+}
+
+export interface FinancialExpense {
+  id: string;
+  storeId: string;
+  branchId?: string;
+  branchName?: string;
+  categoryId: string;
+  categoryName: string;
+  categoryType: FinancialCategoryType;
+  title: string;
+  description?: string;
+  amount: number;
+  currency: string;
+  incurredOn: string;
+  accountingPeriod: string;
+  dueDate?: string;
+  paymentStatus: FinancialExpenseStatus;
+  recipient?: string;
+  referenceNumber?: string;
+  notes?: string;
+  paidAmount: number;
+  outstandingAmount: number;
+  payments: FinancialExpensePayment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecurringExpenseTemplate {
+  id: string;
+  storeId: string;
+  branchId?: string;
+  branchName?: string;
+  categoryId: string;
+  categoryName: string;
+  title: string;
+  amount: number;
+  currency: string;
+  frequency: RecurrenceFrequency;
+  startDate: string;
+  endDate?: string;
+  nextGenerationDate: string;
+  isActive: boolean;
+}
+
+export interface FinancialProfitLoss {
+  currency: string;
+  startDate: string;
+  endDate: string;
+  branchId?: string;
+  netSalesRevenue: number;
+  costOfGoodsSold: number;
+  grossProfit: number;
+  grossMargin: number;
+  operatingExpenses: number;
+  operatingProfit: number;
+  otherIncome: number;
+  otherExpenses: number;
+  netProfitBeforeTax: number;
+  netProfitMargin: number;
+  outstandingExpenses: number;
+  actualCashPayments: number;
+  unallocatedBusinessWideExpenses: number;
+  legacyOperatingExpenses: number;
+  transactionCount: number;
+  generatedAt: string;
+}
+
+export type OpenOrderStatus = "open" | "held" | "preparing" | "ready" | "completed" | "cancelled";
+
+export interface OpenOrder {
+  id: string;
+  localId: string;
+  serverId?: string;
+  storeId: string;
+  branchId: string;
+  branchName?: string;
+  orderNumber: string;
+  customerName?: string;
+  tableReference?: string;
+  customerReference?: string;
+  assignedToMemberId?: string;
+  status: OpenOrderStatus;
+  version: number;
+  notes?: string;
+  items: CartItem[];
+  subtotal: number;
+  discount: number;
+  tax: number;
+  total: number;
+  createdAt: string;
+  updatedAt: string;
+  syncStatus: "local" | "synced" | "failed";
+  syncError?: string;
+  cancelledAt?: string;
+  cancelledByName?: string;
+  cancellationReason?: string;
+}
+
+export interface BusinessCalculation {
+  id: string;
+  storeId: string;
+  calculationType: string;
+  calculationName: string;
+  inputs: Record<string, number | string | boolean | null>;
+  results: Record<string, number | string | boolean | null>;
+  currency: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type BusinessTargetType =
+  | "daily_sales"
+  | "weekly_sales"
+  | "monthly_revenue"
+  | "monthly_gross_profit"
+  | "monthly_net_profit";
+
+export interface BusinessTarget {
+  id: string;
+  storeId: string;
+  branchId?: string;
+  branchName?: string;
+  targetType: BusinessTargetType;
+  targetAmount: number;
+  currency: string;
+  periodStart: string;
+  periodEnd: string;
+  achievedAmount?: number;
+  progressPercent?: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface Counter {
   id: string;
@@ -70,6 +355,10 @@ export interface Product {
   stock: number;
   lowStockThreshold: number;
   trackingModes: TrackingMode[];
+  /** Display unit. Quantity accounting remains in this product's base unit. */
+  unitLabel?: string;
+  /** Optional shelf/bin reference to speed up stock counts and replenishment. */
+  shelfCode?: string;
   variants?: ProductVariant[];
   lots?: StockLot[];
   color: string;
@@ -77,6 +366,7 @@ export interface Product {
 
 export interface CreateProductInput {
   name: string;
+  nameMm?: string;
   sku: string;
   barcode?: string;
   qrCode?: string;
@@ -87,6 +377,8 @@ export interface CreateProductInput {
   stock: number;
   lowStockThreshold: number;
   trackingModes: TrackingMode[];
+  unitLabel?: string;
+  shelfCode?: string;
   color?: string;
 }
 
@@ -112,6 +404,8 @@ export interface InventoryMovement {
   reason?: string;
   /** Supplier invoice, delivery note, or other human reference for a stock receipt. */
   reference?: string;
+  supplierId?: string;
+  supplierName?: string;
   createdAt: string;
 }
 
@@ -147,6 +441,7 @@ export interface CartItem {
   batchNumber?: string;
   serialNumber?: string;
   warrantyMonths?: number;
+  roundNumber?: number;
 }
 
 export interface CartTotals {
@@ -272,6 +567,8 @@ export interface PaymentRecord {
   method: PaymentMethod;
   amount: number;
   reference?: string;
+  paymentAccountId?: string;
+  paymentAccountLabel?: string;
   receivedAmount?: number;
   changeAmount?: number;
 }
@@ -282,6 +579,10 @@ export interface POSTransaction {
   storeName: string;
   transactionNumber: string;
   cashierName: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  openOrderId?: string;
   /** Bound to the terminal branch before the transaction enters the offline queue. */
   branchId?: string;
   branchName?: string;

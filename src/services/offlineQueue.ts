@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Counter, InventoryMovement, POSTransaction, Product } from "../types/pos";
+import type { Counter, InventoryMovement, OpenOrder, POSTransaction, Product } from "../types/pos";
 
 export type CatalogOperation =
   | {
@@ -66,12 +66,17 @@ interface GeneralPOSDb extends DBSchema {
     key: string;
     value: CatalogOperation;
   };
+  openOrders: {
+    key: string;
+    value: OpenOrder;
+  };
 }
 
 const DB_NAME = "general-pos-offline";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const TRANSACTION_STORE = "transactions";
 const CATALOG_OPERATION_STORE = "catalogOperations";
+const OPEN_ORDER_STORE = "openOrders";
 
 let dbPromise: Promise<IDBPDatabase<GeneralPOSDb>> | null = null;
 let lastCatalogOperationTimestamp = 0;
@@ -91,6 +96,9 @@ function getDb() {
         }
         if (!db.objectStoreNames.contains(CATALOG_OPERATION_STORE)) {
           db.createObjectStore(CATALOG_OPERATION_STORE, { keyPath: "localId" });
+        }
+        if (!db.objectStoreNames.contains(OPEN_ORDER_STORE)) {
+          db.createObjectStore(OPEN_ORDER_STORE, { keyPath: "localId" });
         }
       }
     });
@@ -151,6 +159,31 @@ export async function updateTransactionSyncStatus(
 export async function deleteTransaction(localId: string) {
   const db = await getDb();
   await db.delete(TRANSACTION_STORE, localId);
+  notifyQueueChange();
+}
+
+export async function queueOpenOrder(order: OpenOrder, notify = true) {
+  const db = await getDb();
+  await db.put(OPEN_ORDER_STORE, order);
+  if (notify) notifyQueueChange();
+}
+
+export async function getQueuedOpenOrders(storeId?: string) {
+  const db = await getDb();
+  const orders = await db.getAll(OPEN_ORDER_STORE);
+  return orders
+    .filter((order) => !storeId || order.storeId === storeId)
+    .sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
+}
+
+export async function getQueuedOpenOrder(localId: string) {
+  const db = await getDb();
+  return db.get(OPEN_ORDER_STORE, localId);
+}
+
+export async function deleteQueuedOpenOrder(localId: string) {
+  const db = await getDb();
+  await db.delete(OPEN_ORDER_STORE, localId);
   notifyQueueChange();
 }
 

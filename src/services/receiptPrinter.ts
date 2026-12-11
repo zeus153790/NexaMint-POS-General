@@ -45,11 +45,25 @@ function receiptRows(transaction: POSTransaction) {
     .join("");
 }
 
+function readablePaymentMethod(method: string) {
+  const labels: Record<string, string> = {
+    cash: "Cash",
+    mmqr: "MMQR",
+    kbzpay: "KBZPay",
+    wavepay: "WavePay",
+    aya_pay: "AYA Pay",
+    cb_pay: "CB Pay",
+    bank_transfer: "Bank transfer",
+    split: "Split payment"
+  };
+  return labels[method] ?? method;
+}
+
 export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterSettings) {
   const width = settings.paperWidth === "80mm" ? "302px" : "220px";
   const payment = transaction.payments[0];
   const paymentLabel = payment
-    ? `${payment.method === "bank_transfer" ? "Bank" : payment.method.toUpperCase()}${payment.reference ? ` · ${payment.reference}` : ""}`
+    ? `${payment.paymentAccountLabel || readablePaymentMethod(payment.method)}${payment.reference ? ` · ${payment.reference}` : ""}`
     : "";
 
   return `<!doctype html>
@@ -77,6 +91,7 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
       <div class="meta">NexaMint POS</div>
       <div class="meta">${escapeHtml(transaction.transactionNumber)}</div>
       <div class="meta">${formatDateTime(transaction.createdAt)} · ${escapeHtml(transaction.cashierName)}</div>
+      ${transaction.customerName ? `<div class="meta">Customer: ${escapeHtml(transaction.customerName)}${transaction.customerPhone ? ` · ${escapeHtml(transaction.customerPhone)}` : ""}</div>` : ""}
       <table>
         <tbody>${receiptRows(transaction)}</tbody>
       </table>
@@ -108,7 +123,7 @@ function returnReceiptRows(receipt: ReturnReceipt) {
 
 export function buildReturnReceiptHtml(receipt: ReturnReceipt, settings: PrinterSettings) {
   const width = settings.paperWidth === "80mm" ? "302px" : "220px";
-  const refundMethod = receipt.refundMethod === "bank_transfer" ? "Bank" : receipt.refundMethod.toUpperCase();
+  const refundMethod = readablePaymentMethod(receipt.refundMethod);
 
   return `<!doctype html>
 <html>
@@ -290,6 +305,9 @@ function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
     "NexaMint POS",
     transaction.transactionNumber,
     formatDateTime(transaction.createdAt),
+    ...(transaction.customerName
+      ? [`Customer: ${transaction.customerName.replace(/[\r\n]+/g, " ")}${transaction.customerPhone ? ` · ${transaction.customerPhone.replace(/[\r\n]+/g, " ")}` : ""}`]
+      : []),
     "\x1ba\x00",
     "------------------------------",
     ...transaction.items.map((item) => {

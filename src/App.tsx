@@ -6,6 +6,8 @@ import {
   Building2,
   Camera,
   CheckCircle2,
+  CircleDollarSign,
+  Calculator,
   CloudOff,
   PackageSearch,
   ReceiptText,
@@ -29,10 +31,12 @@ import { useHardwareScanner } from "./hooks/useHardwareScanner";
 import { isSupabaseUuid, listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "./services/catalogService";
 import { signOutPlatformSession } from "./services/platformClientService";
 import { isSupabaseConfigured } from "./services/supabase";
+import { getQueuedOpenOrders } from "./services/offlineQueue";
+import { saveOpenOrder } from "./services/openOrderService";
 import { syncQueuedTransactions } from "./services/syncService";
 import { clearCashierTerminalSession, getCashierTerminalSession } from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
-import type { CartItem, PosModule } from "./types/pos";
+import type { CartItem, OpenOrder, PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 
@@ -40,21 +44,27 @@ const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components
 const ProductManager = lazy(async () => ({ default: (await import("./components/ProductManager")).ProductManager }));
 const InventoryDashboard = lazy(async () => ({ default: (await import("./components/InventoryDashboard")).InventoryDashboard }));
 const ReportsDashboard = lazy(async () => ({ default: (await import("./components/ReportsDashboard")).ReportsDashboard }));
+const FinancialManagementPanelLazy = lazy(async () => ({ default: (await import("./components/FinancialManagementPanel")).FinancialManagementPanel }));
+const BusinessToolsPanelLazy = lazy(async () => ({ default: (await import("./components/BusinessToolsPanel")).BusinessToolsPanel }));
 const ReturnsPanel = lazy(async () => ({ default: (await import("./components/ReturnsPanel")).ReturnsPanel }));
 const StaffManager = lazy(async () => ({ default: (await import("./components/StaffManager")).StaffManager }));
 const BranchManager = lazy(async () => ({ default: (await import("./components/BranchManager")).BranchManager }));
 const ShopSettingsPanel = lazy(async () => ({ default: (await import("./components/ShopSettingsPanel")).ShopSettingsPanel }));
 const OfflineSyncPanel = lazy(async () => ({ default: (await import("./components/OfflineSyncPanel")).OfflineSyncPanel }));
+const OpenOrdersPanel = lazy(async () => ({ default: (await import("./components/OpenOrdersPanel")).OpenOrdersPanel }));
 const ScannerModal = lazy(async () => ({ default: (await import("./components/ScannerModal")).ScannerModal }));
 const PaymentModal = lazy(async () => ({ default: (await import("./components/PaymentModal")).PaymentModal }));
 
-type View = "admin" | "pos" | "products" | "inventory" | "reports" | "returns" | "settings" | "sync" | "team" | "branches";
+type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders";
 type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
   { id: "products", label: "Products", icon: PackageSearch },
   { id: "inventory", label: "Stock", icon: Boxes },
   { id: "reports", label: "Reports", icon: BarChart3, module: "reports" },
+  { id: "orders", label: "Held orders", icon: ReceiptText, module: "open_orders" },
+  { id: "financial", label: "Finances", icon: CircleDollarSign, module: "profit_loss_reports" },
+  { id: "tools", label: "Business tools", icon: Calculator, module: "business_calculator" },
   { id: "team", label: "Team", icon: UsersRound },
   { id: "branches", label: "Branches", icon: Building2, module: "multi_branch" },
   { id: "settings", label: "Settings", icon: SlidersHorizontal },
@@ -63,6 +73,7 @@ const shopOwnerNavItems: NavItem[] = [
 
 const cashierNavItems: NavItem[] = [
   { id: "pos", label: "Sell", icon: ShoppingCart },
+  { id: "orders", label: "Held orders", icon: ReceiptText, module: "open_orders" },
   { id: "sync", label: "Offline", icon: CloudOff }
 ];
 
@@ -108,6 +119,16 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
     title: "Reports",
     description: "Track real revenue, cost of goods, margins, top products, and inventory health."
   },
+  financial: {
+    eyebrow: "Owner finances",
+    title: "Financial management",
+    description: "Review accrual profit, manage expenses and payment balances, and export a branch-aware report."
+  },
+  tools: {
+    eyebrow: "Business planning",
+    title: "Business tools",
+    description: "Calculate product margins, estimate break-even sales, and track measurable shop targets."
+  },
   returns: {
     eyebrow: "Manager control",
     title: "Returns",
@@ -132,6 +153,11 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
     eyebrow: "Shop setup",
     title: "Checkout and counters",
     description: "Set the store tax rate and organize products into counters or departments."
+  },
+  orders: {
+    eyebrow: "Order queue",
+    title: "Held orders",
+    description: "Resume saved orders for the active branch without reserving stock."
   }
 };
 
@@ -181,7 +207,7 @@ function ModuleStrip() {
   );
 }
 
-function DashboardView({ onScan }: { onScan: (code: string) => void }) {
+function DashboardView({ onScan, onHoldOrder }: { onScan: (code: string) => void; onHoldOrder: () => void }) {
   const cart = usePOSStore((state) => state.cart);
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
@@ -195,7 +221,7 @@ function DashboardView({ onScan }: { onScan: (code: string) => void }) {
           <ProductGrid onScan={onScan} />
         </section>
         <aside className="cart-rail">
-          <CartPanel totals={totals} />
+          <CartPanel totals={totals} onHoldOrder={onHoldOrder} />
         </aside>
       </div>
     </>
@@ -260,6 +286,7 @@ function App() {
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const addByScannedCode = usePOSStore((state) => state.addByScannedCode);
   const cart = usePOSStore((state) => state.cart);
+  const clearCart = usePOSStore((state) => state.clearCart);
   const productCount = usePOSStore((state) => state.products.length);
   const forceOffline = usePOSStore((state) => state.forceOffline);
   const setForceOffline = usePOSStore((state) => state.setForceOffline);
@@ -290,13 +317,16 @@ function App() {
   const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
   const visibleView: View =
     sessionRole === "client"
-      ? activeView === "pos" || activeView === "sync" || (activeView === "returns" && canProcessReturns)
+      ? activeView === "pos" || activeView === "sync" || activeView === "orders" || (activeView === "returns" && canProcessReturns)
         ? activeView
         : "pos"
       : sessionRole === "shop_owner"
         ? activeView === "products" ||
           activeView === "inventory" ||
           activeView === "reports" ||
+          activeView === "financial" ||
+          activeView === "tools" ||
+          activeView === "orders" ||
           activeView === "team" ||
           activeView === "branches" ||
           activeView === "settings" ||
@@ -332,6 +362,51 @@ function App() {
     );
     window.setTimeout(() => setToast(""), 2200);
   }, [addByScannedCode]);
+
+  const holdCurrentOrder = useCallback(async () => {
+    const state = usePOSStore.getState();
+    if (!state.cart.length || !activeStoreId || !activeBranch?.id) return;
+    try {
+      const queuedOrders = await getQueuedOpenOrders(activeStoreId);
+      const existing = queuedOrders.find((order) => order.id === state.activeOrderId || order.localId === state.activeOrderId);
+      const localId = existing?.localId ?? crypto.randomUUID();
+      const totalsForOrder = calculateCartTotals(state.cart, state.discount, state.taxRate);
+      const now = new Date().toISOString();
+      const order: OpenOrder = {
+        id: existing?.id ?? localId,
+        localId,
+        serverId: existing?.serverId,
+        storeId: activeStoreId,
+        branchId: terminalSession?.branchId ?? activeBranch.id,
+        branchName: terminalSession?.branchName ?? activeBranch.name,
+        orderNumber: existing?.orderNumber ?? `LOCAL-${now.replace(/[-:.TZ]/g, "").slice(4, 14)}`,
+        customerName: existing?.customerName,
+        tableReference: existing?.tableReference,
+        customerReference: existing?.customerReference,
+        assignedToMemberId: existing?.assignedToMemberId ?? terminalSession?.cashierId,
+        status: "held",
+        version: existing?.version ?? 1,
+        notes: existing?.notes,
+        items: state.cart.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 })),
+        subtotal: totalsForOrder.subtotal,
+        discount: totalsForOrder.discount,
+        tax: totalsForOrder.tax,
+        total: totalsForOrder.total,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        syncStatus: existing?.syncStatus ?? "local"
+      };
+      const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
+      const saved = await saveOpenOrder(order, access);
+      clearCart();
+      setActiveView("orders");
+      setToast(saved.error ? "Order saved on this device. Sync needs attention." : "Order held for this branch.");
+      window.setTimeout(() => setToast(""), 2600);
+    } catch (error) {
+      setToast(error instanceof Error ? `Order was not held: ${error.message}` : "Order could not be held. Your cart is unchanged.");
+      window.setTimeout(() => setToast(""), 3200);
+    }
+  }, [activeBranch, activeStoreId, clearCart, sessionRole, terminalSession]);
 
   useHardwareScanner({
     enabled: scanEnabled,
@@ -553,6 +628,7 @@ function App() {
       sessionRole === "client" &&
       activeView !== "pos" &&
       activeView !== "sync" &&
+      activeView !== "orders" &&
       !(activeView === "returns" && canProcessReturns)
     ) {
       setActiveView("pos");
@@ -564,6 +640,9 @@ function App() {
       activeView !== "products" &&
       activeView !== "inventory" &&
       activeView !== "reports" &&
+      activeView !== "financial" &&
+      activeView !== "tools" &&
+      activeView !== "orders" &&
       activeView !== "team" &&
       activeView !== "branches" &&
       activeView !== "settings" &&
@@ -766,10 +845,13 @@ function App() {
               {sessionRole === "super_admin" && visibleView === "admin" && (
                 <OwnerAdminPanel />
               )}
-              {visibleView === "pos" && <DashboardView onScan={handleScan} />}
+              {visibleView === "pos" && <DashboardView onScan={handleScan} onHoldOrder={holdCurrentOrder} />}
+              {visibleView === "orders" && <OpenOrdersPanel onResume={() => setActiveView("pos")} />}
               {visibleView === "products" && <ProductManager />}
               {visibleView === "inventory" && <InventoryDashboard />}
               {visibleView === "reports" && <ReportsDashboard />}
+              {visibleView === "financial" && <FinancialManagementPanelLazy />}
+              {visibleView === "tools" && <BusinessToolsPanelLazy />}
               {visibleView === "returns" && <ReturnsPanel onCompleted={() => void refreshManagerTerminalCatalog()} />}
               {visibleView === "team" && <StaffManager />}
               {visibleView === "branches" && <BranchManager onChanged={() => void refreshOwnerBranchData()} />}

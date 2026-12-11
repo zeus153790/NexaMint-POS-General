@@ -11,12 +11,18 @@ type PosModule =
   | "serial_warranty"
   | "counters"
   | "loyalty"
+  | "customers"
   | "suppliers"
   | "promotions"
   | "reports"
   | "multi_branch"
   | "browser_print"
-  | "escpos_print";
+  | "escpos_print"
+  | "expense_management"
+  | "profit_loss_reports"
+  | "open_orders"
+  | "business_calculator"
+  | "business_targets";
 
 interface CreateClientInput {
   businessName: string;
@@ -44,10 +50,16 @@ const sellableModules = new Set<PosModule>([
   "camera_scan",
   "hardware_scan",
   "counters",
+  "customers",
   "reports",
   "multi_branch",
   "browser_print",
-  "escpos_print"
+  "escpos_print",
+  "expense_management",
+  "profit_loss_reports",
+  "open_orders",
+  "business_calculator",
+  "business_targets"
 ]);
 
 function supportedModules(modules: PosModule[]) {

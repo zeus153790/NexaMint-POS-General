@@ -39,10 +39,11 @@ function ProductTile({ product }: { product: Product }) {
           {initials || "NM"}
         </span>
         <span className="product-name">{product.name}</span>
+        {product.nameMm && <span className="product-native-name">{product.nameMm}</span>}
         <span className="product-meta">{product.sku}</span>
         <strong>{formatMoney(product.price)}</strong>
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
-          {outOfStock ? "Out of stock" : `Stock ${product.stock}`}
+          {outOfStock ? "Out of stock" : `Stock ${product.stock} ${product.unitLabel ?? "pcs"}`}
         </span>
         <span className="product-add-cta">
           <Plus size={15} />
@@ -74,6 +75,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
       const matchesSearch =
         !normalized ||
         product.name.toLowerCase().includes(normalized) ||
+        product.nameMm?.toLowerCase().includes(normalized) ||
         product.sku.toLowerCase().includes(normalized) ||
         product.barcode?.toLowerCase().includes(normalized) ||
         product.qrCode?.toLowerCase().includes(normalized);

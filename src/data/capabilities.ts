@@ -10,10 +10,16 @@ export const SELLABLE_POS_MODULES = [
   "camera_scan",
   "hardware_scan",
   "counters",
+  "customers",
   "reports",
   "multi_branch",
   "browser_print",
-  "escpos_print"
+  "escpos_print",
+  "expense_management",
+  "profit_loss_reports",
+  "open_orders",
+  "business_calculator",
+  "business_targets"
 ] as const satisfies readonly PosModule[];
 
 export const PLANNED_POS_MODULES = [

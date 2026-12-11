@@ -3,18 +3,20 @@ import { CheckCircle2, CircleAlert, Cloud, CloudOff, RotateCw, Trash2 } from "lu
 import {
   clearSyncedTransactions,
   getQueuedCatalogOperations,
+  getQueuedOpenOrders,
   getQueuedTransactions,
   type CatalogOperation
 } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions, type SyncResult } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
-import type { POSTransaction } from "../types/pos";
+import type { OpenOrder, POSTransaction } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 
 export function OfflineSyncPanel() {
   const [transactions, setTransactions] = useState<POSTransaction[]>([]);
   const [catalogOperations, setCatalogOperations] = useState<CatalogOperation[]>([]);
+  const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [loading, setLoading] = useState(false);
   const activeClientId = usePOSStore((state) => state.activeClientId);
@@ -25,12 +27,14 @@ export function OfflineSyncPanel() {
   );
 
   const loadTransactions = useCallback(async () => {
-    const [queued, catalogQueue] = await Promise.all([
+    const [queued, catalogQueue, orderQueue] = await Promise.all([
       getQueuedTransactions(activeStoreId),
-      getQueuedCatalogOperations(activeStoreId)
+      getQueuedCatalogOperations(activeStoreId),
+      getQueuedOpenOrders(activeStoreId)
     ]);
     setTransactions(queued.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
     setCatalogOperations(catalogQueue);
+    setOpenOrders(orderQueue);
   }, [activeStoreId]);
 
   useEffect(() => {
@@ -87,6 +91,11 @@ export function OfflineSyncPanel() {
           <strong>{catalogOperations.length}</strong>
         </div>
         <div>
+          <RotateCw size={20} />
+          <span>Held orders</span>
+          <strong>{openOrders.filter((order) => order.status !== "completed" && order.status !== "cancelled" && order.syncStatus !== "synced").length}</strong>
+        </div>
+        <div>
           <Cloud size={20} />
           <span>Backend</span>
           <strong>{isSupabaseConfigured ? "Ready" : "Local"}</strong>
@@ -104,7 +113,7 @@ export function OfflineSyncPanel() {
         </button>
       </div>
 
-      {(unsyncedSales.length > 0 || catalogOperations.length > 0) && (
+      {(unsyncedSales.length > 0 || catalogOperations.length > 0 || openOrders.some((order) => order.syncStatus !== "synced" && order.status !== "cancelled" && order.status !== "completed")) && (
         <div className={`offline-attention ${failedItems > 0 ? "danger" : "info"}`}>
           <CircleAlert size={19} />
           <div>
@@ -123,6 +132,7 @@ export function OfflineSyncPanel() {
           Sales: attempted {syncResult.attempted}, synced {syncResult.synced}, failed {syncResult.failed}
           {syncResult.deferred ? `, deferred ${syncResult.deferred}` : ""}
           {` · Catalog: attempted ${syncResult.catalogAttempted}, synced ${syncResult.catalogSynced}, failed ${syncResult.catalogFailed}`}
+          {syncResult.openOrdersAttempted ? ` · Held orders: synced ${syncResult.openOrdersSynced ?? 0}, failed ${syncResult.openOrdersFailed ?? 0}` : ""}
           {syncResult.skippedReason ? ` · ${syncResult.skippedReason}` : ""}
           {syncResult.lastError ? ` · ${syncResult.lastError}` : ""}
         </p>
@@ -157,6 +167,21 @@ export function OfflineSyncPanel() {
                 <span>{operation.error ?? "Waiting to sync"}</span>
               </div>
               <span className={`sync-status ${operation.syncStatus}`}>{operation.syncStatus}</span>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {openOrders.some((order) => order.syncStatus !== "synced" && order.status !== "cancelled" && order.status !== "completed") && (
+        <div className="sync-list" aria-label="Held orders waiting to sync">
+          {openOrders.filter((order) => order.syncStatus !== "synced" && order.status !== "cancelled" && order.status !== "completed").map((order) => (
+            <article key={order.localId} className="sync-row">
+              <div>
+                <strong>{order.orderNumber}</strong>
+                <span>{order.items.length} lines · {formatMoney(order.total)}</span>
+              </div>
+              <div><span>{order.syncError ?? "Waiting to sync"}</span></div>
+              <span className={`sync-status ${order.syncStatus === "failed" ? "failed" : "queued"}`}>{order.syncStatus}</span>
             </article>
           ))}
         </div>

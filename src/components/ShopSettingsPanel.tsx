@@ -5,6 +5,10 @@ import { updateStoreCheckoutSettings } from "../services/storeSettingsService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import { CounterManager } from "./CounterManager";
+import { CustomerManager } from "./CustomerManager";
+import { ExpenseManager } from "./ExpenseManager";
+import { PaymentOperationsPanel } from "./PaymentOperationsPanel";
+import { SupplierManager } from "./SupplierManager";
 
 function parsePercent(value: string) {
   const parsed = Number(value);
@@ -16,6 +20,7 @@ export function ShopSettingsPanel() {
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const taxRate = usePOSStore((state) => state.taxRate);
   const setTaxRate = usePOSStore((state) => state.setTaxRate);
+  const enabledModules = usePOSStore((state) => state.enabledModules);
   const [taxPercent, setTaxPercent] = useState(String(taxRate * 100));
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -112,6 +117,10 @@ export function ShopSettingsPanel() {
         </p>
       </article>
 
+      {enabledModules.includes("customers") && <CustomerManager />}
+      <SupplierManager />
+      <PaymentOperationsPanel />
+      {!enabledModules.includes("expense_management") && <ExpenseManager />}
       <CounterManager />
     </section>
   );

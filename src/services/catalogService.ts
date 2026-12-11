@@ -16,7 +16,7 @@ interface ProductRow {
   stock: number | string;
   low_stock_threshold: number | string;
   tracking_modes: string[] | null;
-  custom_fields: { color?: string; category?: string } | null;
+  custom_fields: { color?: string; category?: string; unitLabel?: string; shelfCode?: string } | null;
 }
 
 interface InventoryMovementRow {
@@ -31,6 +31,7 @@ interface InventoryMovementRow {
   quantity_change: number | string;
   quantity_after: number | string;
   unit_cost: number | string | null;
+  supplier_id?: string | null;
   reference: string | null;
   reason: string | null;
   created_at: string;
@@ -90,6 +91,8 @@ function mapProduct(row: ProductRow): Product {
     stock: Number(row.stock ?? 0),
     lowStockThreshold: Number(row.low_stock_threshold ?? 0),
     trackingModes: (row.tracking_modes?.length ? row.tracking_modes : ["simple"]) as Product["trackingModes"],
+    unitLabel: row.custom_fields?.unitLabel ?? "pcs",
+    shelfCode: row.custom_fields?.shelfCode ?? undefined,
     color: row.custom_fields?.color ?? "#0f766e"
   };
 }
@@ -190,7 +193,9 @@ function productPayload(product: Product) {
     lowStockThreshold: product.lowStockThreshold,
     trackingModes: product.trackingModes,
     color: product.color,
-    category: product.category
+    category: product.category,
+    unitLabel: product.unitLabel ?? "pcs",
+    shelfCode: product.shelfCode ?? null
   };
 }
 
@@ -282,6 +287,49 @@ export async function receiveStockWithCostToSupabase(
   return {};
 }
 
+/**
+ * A supplier is optional on a receipt. When one is selected, use the guarded
+ * supplier-aware RPC; otherwise preserve the existing receipt flow so older
+ * offline stock records continue to sync safely.
+ */
+export async function receiveStockWithSupplierToSupabase(
+  movement: InventoryMovement
+): Promise<{ error?: string; skippedReason?: string }> {
+  if (!movement.supplierId || !isSupabaseUuid(movement.supplierId)) {
+    return receiveStockWithCostToSupabase(movement);
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  if (!movement.storeId || !isSupabaseUuid(movement.storeId) || !isSupabaseUuid(movement.productId)) {
+    return { skippedReason: "Stock receipt has no Supabase store or product UUID." };
+  }
+
+  const { error } = await supabase.rpc("receive_stock_with_supplier", {
+    target_store_id: movement.storeId,
+    target_product_id: movement.productId,
+    target_branch_id: isSupabaseUuid(movement.branchId) ? movement.branchId : null,
+    received_quantity: movement.quantityChange,
+    received_unit_cost: movement.unitCost,
+    receipt_reference: movement.reference ?? null,
+    receipt_note: movement.reason ?? null,
+    target_supplier_id: movement.supplierId,
+    movement_id: isSupabaseUuid(movement.id) ? movement.id : null
+  });
+
+  if (error) {
+    return {
+      error: error.message.includes("receive_stock_with_supplier")
+        ? "Apply the Myanmar retail operations migration, then sync this stock receipt again."
+        : error.message
+    };
+  }
+
+  return {};
+}
+
 export async function saveCounterToSupabase(
   counter: Counter,
   storeId: string | undefined
@@ -366,7 +414,7 @@ export async function listStoreActivity(
       .order("created_at", { foreignTable: "transactions", ascending: false });
   const movementsQuery = supabase
       .from("inventory_movements")
-      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, reference, reason, created_at, products(name, sku, counter_id, cost)")
+      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, supplier_id, reference, reason, created_at, products(name, sku, counter_id, cost)")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false });
 
@@ -424,6 +472,7 @@ export async function listStoreActivity(
       quantityChange: Number(row.quantity_change ?? 0),
       quantityAfter: Number(row.quantity_after ?? 0),
       unitCost: Number(row.unit_cost ?? product?.cost ?? 0),
+      supplierId: row.supplier_id ?? undefined,
       reason: row.reason ?? undefined,
       reference: row.reference ?? undefined,
       createdAt: row.created_at

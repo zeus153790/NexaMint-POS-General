@@ -16,6 +16,7 @@ type ProductCodeType = "barcode" | "qr";
 
 function emptyProductForm(counterId: string): {
   name: string;
+  nameMm: string;
   sku: string;
   barcode: string;
   codeType: ProductCodeType;
@@ -25,10 +26,13 @@ function emptyProductForm(counterId: string): {
   cost: string;
   stock: string;
   lowStockThreshold: string;
+  unitLabel: string;
+  shelfCode: string;
   trackingModes: TrackingMode[];
 } {
   return {
     name: "",
+    nameMm: "",
     sku: "",
     barcode: "",
     codeType: "barcode" as ProductCodeType,
@@ -38,6 +42,8 @@ function emptyProductForm(counterId: string): {
     cost: "",
     stock: "",
     lowStockThreshold: "5",
+    unitLabel: "pcs",
+    shelfCode: "",
     trackingModes: ["simple"]
   };
 }
@@ -47,6 +53,7 @@ function productToForm(product: Product): ReturnType<typeof emptyProductForm> {
   return {
     ...emptyProductForm(product.counterId),
     name: product.name,
+    nameMm: product.nameMm ?? "",
     sku: product.sku,
     barcode: isQrOnly ? product.qrCode ?? "" : product.barcode ?? "",
     codeType: isQrOnly ? "qr" as ProductCodeType : "barcode" as ProductCodeType,
@@ -56,6 +63,8 @@ function productToForm(product: Product): ReturnType<typeof emptyProductForm> {
     cost: String(product.cost),
     stock: String(product.stock),
     lowStockThreshold: String(product.lowStockThreshold),
+    unitLabel: product.unitLabel ?? "pcs",
+    shelfCode: product.shelfCode ?? "",
     // Product edits must never erase existing tracking configuration.
     trackingModes: product.trackingModes.length ? [...product.trackingModes] : ["simple"]
   };
@@ -104,6 +113,7 @@ export function ProductManager() {
       const matchesQuery =
         !normalized ||
         product.name.toLowerCase().includes(normalized) ||
+        product.nameMm?.toLowerCase().includes(normalized) ||
         product.sku.toLowerCase().includes(normalized) ||
         product.barcode?.toLowerCase().includes(normalized) ||
         product.qrCode?.toLowerCase().includes(normalized) ||
@@ -193,6 +203,7 @@ export function ProductManager() {
     const product = editingProduct
       ? updateProduct(editingProduct.id, {
           name,
+          nameMm: form.nameMm,
           sku,
           barcode,
           qrCode,
@@ -201,11 +212,14 @@ export function ProductManager() {
           price,
           cost,
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
+          unitLabel: form.unitLabel,
+          shelfCode: form.shelfCode,
           trackingModes: form.trackingModes,
           color: editingProduct.color
         })
       : createProduct({
           name,
+          nameMm: form.nameMm,
           sku,
           barcode,
           qrCode,
@@ -215,6 +229,8 @@ export function ProductManager() {
           cost,
           stock: Number.isNaN(stock) ? 0 : stock,
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
+          unitLabel: form.unitLabel,
+          shelfCode: form.shelfCode,
           trackingModes: form.trackingModes
         });
 
@@ -362,6 +378,12 @@ export function ProductManager() {
             placeholder="Product name"
           />
           <input
+            value={form.nameMm}
+            maxLength={160}
+            onChange={(event) => setForm((current) => ({ ...current, nameMm: event.target.value }))}
+            placeholder="Myanmar name (optional)"
+          />
+          <input
             value={form.sku}
             onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))}
             placeholder="SKU / item code"
@@ -451,6 +473,18 @@ export function ProductManager() {
             onChange={(event) => setForm((current) => ({ ...current, lowStockThreshold: event.target.value }))}
             placeholder="Low stock alert"
           />
+          <input
+            value={form.unitLabel}
+            maxLength={24}
+            onChange={(event) => setForm((current) => ({ ...current, unitLabel: event.target.value }))}
+            placeholder="Unit (pcs, box, bottle)"
+          />
+          <input
+            value={form.shelfCode}
+            maxLength={40}
+            onChange={(event) => setForm((current) => ({ ...current, shelfCode: event.target.value }))}
+            placeholder="Shelf / bin code"
+          />
         </div>
         <div className="product-form-actions">
           <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
@@ -515,7 +549,7 @@ export function ProductManager() {
               <tr key={product.id}>
                 <td>
                   <strong>{product.name}</strong>
-                  <span>{product.category}</span>
+                  <span>{[product.nameMm, product.category].filter(Boolean).join(" · ")}</span>
                 </td>
                 <td>
                   <strong>{product.sku}</strong>
@@ -527,7 +561,8 @@ export function ProductManager() {
                   </span>
                 </td>
                 <td className={product.stock <= product.lowStockThreshold ? "table-low" : ""}>
-                  {product.stock}
+                  {product.stock} {product.unitLabel ?? "pcs"}
+                  {product.shelfCode && <span>{product.shelfCode}</span>}
                 </td>
                 <td>{formatMoney(product.cost)}</td>
                 <td>{formatMoney(product.price)}</td>

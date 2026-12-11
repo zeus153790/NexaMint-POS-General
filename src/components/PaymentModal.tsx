@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Banknote, CreditCard, Printer, QrCode, Settings2, X } from "lucide-react";
-import { deleteTransaction, queueTransaction } from "../services/offlineQueue";
+import { Banknote, Copy, CreditCard, Printer, QrCode, Settings2, UserRound, WalletCards, X } from "lucide-react";
+import { listTerminalCustomers } from "../services/customerService";
+import { deleteTransaction, getQueuedOpenOrders, queueTransaction } from "../services/offlineQueue";
+import { saveOpenOrder } from "../services/openOrderService";
 import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
 import {
   openBrowserReceiptWindow,
@@ -9,11 +11,12 @@ import {
   requestEscPosSerialPort
 } from "../services/receiptPrinter";
 import { isSupabaseUuid } from "../services/catalogService";
+import { listTerminalPaymentAccounts } from "../services/myanmarRetailService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions } from "../services/syncService";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
-import type { PaymentMethod, POSTransaction, PrinterSettings } from "../types/pos";
+import type { PaymentMethod, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 
 interface PaymentModalProps {
@@ -23,8 +26,11 @@ interface PaymentModalProps {
 
 const paymentMethods: Array<{ id: PaymentMethod; label: string; icon: typeof Banknote }> = [
   { id: "cash", label: "Cash", icon: Banknote },
+  { id: "mmqr", label: "MMQR", icon: QrCode },
   { id: "kbzpay", label: "KBZPay", icon: QrCode },
   { id: "wavepay", label: "WavePay", icon: QrCode },
+  { id: "aya_pay", label: "AYA Pay", icon: WalletCards },
+  { id: "cb_pay", label: "CB Pay", icon: WalletCards },
   { id: "bank_transfer", label: "Bank", icon: CreditCard }
 ];
 
@@ -51,6 +57,15 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [status, setStatus] = useState("");
   const [isCompleting, setIsCompleting] = useState(false);
   const [receiptOptionsOpen, setReceiptOptionsOpen] = useState(false);
+  const [paymentAccounts, setPaymentAccounts] = useState<StorePaymentAccount[]>([]);
+  const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState("");
+  const [paymentAccountNote, setPaymentAccountNote] = useState("");
+  const [paymentAccountsLoading, setPaymentAccountsLoading] = useState(false);
+  const [terminalCustomers, setTerminalCustomers] = useState<TerminalCustomer[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = useState<TerminalCustomer | null>(null);
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [customerLookupNote, setCustomerLookupNote] = useState("");
+  const [customersLoading, setCustomersLoading] = useState(false);
   // State updates are asynchronous; this closes the tiny gap between two rapid clicks.
   const completionInFlightRef = useRef(false);
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(defaultPrinterSettings);
@@ -58,6 +73,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
   const clearCart = usePOSStore((state) => state.clearCart);
+  const activeOrderId = usePOSStore((state) => state.activeOrderId);
   const completeSale = usePOSStore((state) => state.completeSale);
   const canCompleteSale = usePOSStore((state) => state.canCompleteSale);
   const enabledModules = usePOSStore((state) => state.enabledModules);
@@ -75,11 +91,24 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     [activeBranchId, branches]
   );
   const receiptStoreId = activeClient?.storeId ?? activeClientId;
+  const customerDirectoryEnabled = enabledModules.includes("customers");
+  const customerSearchQuery = customerQuery.trim();
+  const customerSearchActive = customerSearchQuery.length >= 2;
   const totals = useMemo(() => calculateCartTotals(cart, discount, taxRate), [cart, discount, taxRate]);
   const cashTenderOptions = useMemo(() => getCashTenderOptions(totals.total), [totals.total]);
   const cashReceived = method === "cash" && cashMode === "custom" ? Number(amountReceived || totals.total) : totals.total;
   const change = method === "cash" ? Math.max(0, cashReceived - totals.total) : 0;
   const printerLabel = printerSettings.printerType === "escpos_serial" ? "ESC/POS thermal" : "Browser print";
+  const matchingPaymentAccounts = useMemo(() => {
+    if (method === "cash" || method === "split") {
+      return [];
+    }
+    return paymentAccounts.filter((account) => account.method === method && account.isActive);
+  }, [method, paymentAccounts]);
+  const selectedPaymentAccount =
+    matchingPaymentAccounts.find((account) => account.id === selectedPaymentAccountId) ??
+    matchingPaymentAccounts.find((account) => account.isDefault) ??
+    matchingPaymentAccounts[0];
 
   useEffect(() => {
     if (!open) {
@@ -93,6 +122,12 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setStatus("");
     setIsCompleting(false);
     setReceiptOptionsOpen(false);
+    setSelectedPaymentAccountId("");
+    setTerminalCustomers([]);
+    setSelectedCustomer(null);
+    setCustomerQuery("");
+    setCustomerLookupNote("");
+    setCustomersLoading(false);
     completionInFlightRef.current = false;
     const saved = getReceiptSettings(receiptStoreId);
     const nextSettings = {
@@ -107,12 +142,137 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setPrinterSettings(nextSettings);
   }, [enabledModules, open, receiptStoreId]);
 
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const storeId = activeClient?.storeId;
+    const terminalSession = getCashierTerminalSession(storeId);
+    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !terminalSession?.token) {
+      setPaymentAccounts([]);
+      setPaymentAccountNote("");
+      setPaymentAccountsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPaymentAccountsLoading(true);
+    setPaymentAccountNote("");
+    void listTerminalPaymentAccounts(storeId, terminalSession.token)
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setPaymentAccounts(result.paymentAccounts ?? []);
+        setPaymentAccountNote(result.error ?? result.skippedReason ?? "");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPaymentAccounts([]);
+          setPaymentAccountNote("Could not load merchant payment accounts. You can still confirm a manually verified payment.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPaymentAccountsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClient?.storeId, open]);
+
+  useEffect(() => {
+    if (!open || !customerDirectoryEnabled || selectedCustomer) {
+      setTerminalCustomers([]);
+      setCustomersLoading(false);
+      return;
+    }
+
+    const storeId = activeClient?.storeId;
+    const terminalSession = getCashierTerminalSession(storeId);
+    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !terminalSession?.token) {
+      setTerminalCustomers([]);
+      setCustomersLoading(false);
+      setCustomerLookupNote("Customer lookup is available on a registered live terminal.");
+      return;
+    }
+    if (!customerSearchActive) {
+      setTerminalCustomers([]);
+      setCustomersLoading(false);
+      setCustomerLookupNote("");
+      return;
+    }
+
+    let cancelled = false;
+    setCustomersLoading(true);
+    setCustomerLookupNote("");
+    const timer = window.setTimeout(() => {
+      void listTerminalCustomers(storeId, terminalSession.token, customerSearchQuery)
+        .then((result) => {
+          if (cancelled) {
+            return;
+          }
+          setTerminalCustomers(result.customers ?? []);
+          setCustomerLookupNote(result.error ?? result.skippedReason ?? "");
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTerminalCustomers([]);
+            setCustomerLookupNote("Could not look up customers right now.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setCustomersLoading(false);
+          }
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeClient?.storeId, customerDirectoryEnabled, customerSearchActive, customerSearchQuery, open, selectedCustomer]);
+
+  useEffect(() => {
+    if (method === "cash" || method === "split") {
+      setSelectedPaymentAccountId("");
+      return;
+    }
+
+    setSelectedPaymentAccountId((current) => {
+      if (matchingPaymentAccounts.some((account) => account.id === current)) {
+        return current;
+      }
+      return matchingPaymentAccounts.find((account) => account.isDefault)?.id ?? matchingPaymentAccounts[0]?.id ?? "";
+    });
+  }, [matchingPaymentAccounts, method]);
+
   const updatePrinterSettings = (nextValues: Partial<PrinterSettings>) => {
     setPrinterSettings((current) => {
       const next = { ...current, ...nextValues };
       saveReceiptSettings(receiptStoreId, next);
       return next;
     });
+  };
+
+  const copyPaymentPayload = async () => {
+    if (!selectedPaymentAccount?.qrPayload) {
+      return;
+    }
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard is unavailable.");
+      }
+      await navigator.clipboard.writeText(selectedPaymentAccount.qrPayload);
+      setStatus(`${selectedPaymentAccount.label} payment payload copied.`);
+    } catch {
+      setStatus("Could not copy the payment payload on this device.");
+    }
   };
 
   if (!open) {
@@ -126,6 +286,11 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
     if (method === "cash" && (!Number.isFinite(cashReceived) || cashReceived < totals.total)) {
       setStatus("Cash received is less than the sale total.");
+      return;
+    }
+
+    if (method !== "cash" && method !== "split" && selectedPaymentAccountId && !selectedPaymentAccount) {
+      setStatus("The selected merchant account is no longer available. Choose the payment method again.");
       return;
     }
 
@@ -150,7 +315,60 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       return;
     }
 
+    // Preserve the browser's print permission gesture before the held-order lookup awaits IndexedDB or Supabase.
+    const shouldBrowserPrint = printerSettings.printerType === "browser" && enabledModules.includes("browser_print");
+    const shouldUseSerialPrinter = printerSettings.printerType === "escpos_serial" && enabledModules.includes("escpos_print");
+    const browserReceiptWindow = shouldBrowserPrint ? openBrowserReceiptWindow() : null;
+    const serialPortRequest = shouldUseSerialPrinter ? requestEscPosSerialPort() : null;
+    if (serialPortRequest) void serialPortRequest.catch(() => undefined);
+
     completionInFlightRef.current = true;
+
+    setIsCompleting(true);
+    setStatus("Preparing checkout...");
+    let checkoutOpenOrderId: string | undefined;
+    if (activeOrderId && enabledModules.includes("open_orders")) {
+      try {
+        const heldOrders = await getQueuedOpenOrders(receiptStoreId);
+        const heldOrder = heldOrders.find((order) => order.id === activeOrderId || order.localId === activeOrderId);
+        if (!heldOrder) {
+          browserReceiptWindow?.close();
+          completionInFlightRef.current = false;
+          setIsCompleting(false);
+          setStatus("This held order is no longer available. Reopen it from Held orders.");
+          return;
+        }
+        const heldTotals = calculateCartTotals(saleCart, saleTotals.discount, taxRate);
+        const access = sessionRole === "shop_owner"
+          ? { ownerAccess: true }
+          : { terminalToken: terminalSession?.token };
+        const savedOrder = await saveOpenOrder({
+          ...heldOrder,
+          items: saleCart,
+          subtotal: heldTotals.subtotal,
+          discount: heldTotals.discount,
+          tax: heldTotals.tax,
+          total: heldTotals.total,
+          branchId: terminalSession?.branchId ?? activeBranch?.id ?? heldOrder.branchId
+        }, access);
+        if (savedOrder.error && isSupabaseConfigured && navigator.onLine && isSupabaseUuid(receiptStoreId)) {
+          browserReceiptWindow?.close();
+          completionInFlightRef.current = false;
+          setIsCompleting(false);
+          setStatus(`Held order could not be saved before payment: ${savedOrder.error}`);
+          return;
+        }
+        checkoutOpenOrderId = savedOrder.order.syncStatus === "synced"
+          ? savedOrder.order.id
+          : savedOrder.order.localId;
+      } catch (error) {
+        browserReceiptWindow?.close();
+        completionInFlightRef.current = false;
+        setIsCompleting(false);
+        setStatus(error instanceof Error ? error.message : "Held order could not be prepared for checkout.");
+        return;
+      }
+    }
 
     const localId = crypto.randomUUID();
     const transaction: POSTransaction = {
@@ -159,6 +377,10 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       storeName,
       transactionNumber: `POS-${Date.now().toString().slice(-10)}-${localId.slice(0, 6).toUpperCase()}`,
       cashierName,
+      customerId: selectedCustomer?.id,
+      customerName: selectedCustomer?.name,
+      customerPhone: selectedCustomer?.phone,
+      openOrderId: checkoutOpenOrderId,
       cashierMemberId: terminalSession?.cashierId,
       cashShiftId: terminalSession?.activeShiftId,
       branchId: terminalSession?.branchId ?? activeBranch?.id,
@@ -171,6 +393,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           method,
           amount: saleTotals.total,
           reference: reference.trim() || undefined,
+          paymentAccountId: method === "cash" ? undefined : selectedPaymentAccount?.id,
+          paymentAccountLabel: method === "cash" ? undefined : selectedPaymentAccount?.label,
           receivedAmount: method === "cash" ? cashReceived : undefined,
           changeAmount: method === "cash" ? change : undefined
         }
@@ -178,12 +402,6 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       syncStatus: "queued" as const
     };
 
-    // Open permission-gated print connections before IndexedDB work breaks the click gesture.
-    const shouldBrowserPrint = printerSettings.printerType === "browser" && enabledModules.includes("browser_print");
-    const shouldUseSerialPrinter = printerSettings.printerType === "escpos_serial" && enabledModules.includes("escpos_print");
-    const browserReceiptWindow = shouldBrowserPrint ? openBrowserReceiptWindow() : null;
-    const serialPortRequest = shouldUseSerialPrinter ? requestEscPosSerialPort() : null;
-    setIsCompleting(true);
     setStatus("Saving sale...");
 
     let saleSaved = false;
@@ -265,7 +483,11 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 key={item.id}
                 type="button"
                 className={method === item.id ? "active" : ""}
-                onClick={() => setMethod(item.id)}
+                onClick={() => {
+                  setMethod(item.id);
+                  setReference("");
+                  setStatus("");
+                }}
                 disabled={isCompleting}
               >
                 <Icon size={18} />
@@ -336,16 +558,127 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
             </label>
           </section>
         ) : (
-          <label className="field-block qr-confirm">
-            Reference number
-            <input
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              placeholder="Manual confirmation"
-              disabled={isCompleting}
-            />
-            <span>Cashier confirms after customer payment.</span>
-          </label>
+          <section className="wallet-payment-panel" aria-label="Digital payment confirmation">
+            {paymentAccountsLoading && <p className="wallet-payment-note">Loading this terminal's merchant accounts...</p>}
+            {!paymentAccountsLoading && matchingPaymentAccounts.length > 1 && (
+              <label className="field-block compact">
+                Merchant account
+                <select
+                  value={selectedPaymentAccount?.id ?? ""}
+                  onChange={(event) => setSelectedPaymentAccountId(event.target.value)}
+                  disabled={isCompleting}
+                >
+                  {matchingPaymentAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.label}{account.branchId ? " - This branch" : " - All branches"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {selectedPaymentAccount && (
+              <div className="wallet-account-summary">
+                <div>
+                  <strong>{selectedPaymentAccount.label}</strong>
+                  <span>{selectedPaymentAccount.accountReference ?? "Merchant account configured for this shop."}</span>
+                </div>
+                {selectedPaymentAccount.qrPayload && (
+                  <button type="button" onClick={() => void copyPaymentPayload()} disabled={isCompleting} title="Copy payment payload">
+                    <Copy size={16} />
+                    Copy code
+                  </button>
+                )}
+              </div>
+            )}
+            {!paymentAccountsLoading && !selectedPaymentAccount && (
+              <p className="wallet-payment-note">No configured merchant account for this method. An owner can add one in Shop settings.</p>
+            )}
+            {paymentAccountNote && <p className="wallet-payment-note">{paymentAccountNote}</p>}
+            <label className="field-block qr-confirm">
+              Reference number
+              <input
+                value={reference}
+                onChange={(event) => setReference(event.target.value)}
+                placeholder="Optional customer reference"
+                disabled={isCompleting}
+              />
+              <span>Confirm only after the payment is successful in the merchant wallet or bank app.</span>
+            </label>
+          </section>
+        )}
+
+        {customerDirectoryEnabled && (
+          <section className="customer-assignment" aria-label="Customer receipt attribution">
+            <div className="customer-assignment-heading">
+              <div>
+                <UserRound size={18} />
+                <div>
+                  <strong>Customer</strong>
+                  <span>Optional. This appears on the receipt and purchase history.</span>
+                </div>
+              </div>
+              {selectedCustomer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCustomer(null);
+                    setCustomerQuery("");
+                    setCustomerLookupNote("");
+                  }}
+                  disabled={isCompleting}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {selectedCustomer ? (
+              <div className="selected-customer">
+                <div>
+                  <strong>{selectedCustomer.name}</strong>
+                  <span>{selectedCustomer.phone ?? "No phone number"}</span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <label className="customer-lookup-field">
+                  <span>Find saved customer</span>
+                  <input
+                    value={customerQuery}
+                    onChange={(event) => setCustomerQuery(event.target.value)}
+                    placeholder="Search by name or phone"
+                    autoComplete="off"
+                    disabled={isCompleting}
+                  />
+                </label>
+                {customersLoading && <p className="customer-lookup-note">Finding customers...</p>}
+                {!customersLoading && terminalCustomers.length > 0 && (
+                  <div className="customer-lookup-results">
+                    {terminalCustomers.map((customer) => (
+                      <button
+                        key={customer.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCustomer(customer);
+                          setTerminalCustomers([]);
+                          setCustomerQuery("");
+                          setCustomerLookupNote("");
+                        }}
+                        disabled={isCompleting}
+                      >
+                        <strong>{customer.name}</strong>
+                        <span>{customer.phone ?? "No phone number"}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!customersLoading && customerSearchActive && !terminalCustomers.length && !customerLookupNote && (
+                  <p className="customer-lookup-note">No saved customer matches that name or phone number.</p>
+                )}
+                {customerLookupNote && <p className="customer-lookup-note">{customerLookupNote}</p>}
+              </>
+            )}
+          </section>
         )}
 
         <section className={`printer-box ${receiptOptionsOpen ? "is-expanded" : ""}`}>
