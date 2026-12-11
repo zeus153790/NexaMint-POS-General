@@ -262,6 +262,7 @@ export interface OpenOrder {
   customerReference?: string;
   assignedToMemberId?: string;
   status: OpenOrderStatus;
+  checkoutLocalId?: string;
   version: number;
   notes?: string;
   items: CartItem[];
@@ -513,6 +514,7 @@ export interface CashShift {
   storeId: string;
   cashierMemberId: string;
   cashierName: string;
+  terminalLabel?: string;
   branchId?: string;
   branchName?: string;
   openedAt: string;
@@ -594,6 +596,7 @@ export interface POSTransaction {
   totals: CartTotals;
   payments: PaymentRecord[];
   syncStatus: "queued" | "syncing" | "synced" | "failed";
+  syncError?: string;
   serverId?: string;
 }
 

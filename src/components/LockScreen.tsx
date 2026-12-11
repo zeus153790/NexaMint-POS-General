@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Building2, LockKeyhole, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
 import {
   listPlatformClients,
@@ -6,6 +6,7 @@ import {
   signOutPlatformSession,
   signInPlatformAdmin,
   signInPlatformClientOwner,
+  getCurrentPlatformClientOwner,
   verifyPlatformClientCashierPin
 } from "../services/platformClientService";
 import { listStoreBranches } from "../services/branchService";
@@ -13,6 +14,7 @@ import { listStoreActivity, listStoreProducts, listTerminalStoreProducts } from 
 import { getStoreCheckoutSettings } from "../services/storeSettingsService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
+import { clearRememberedOwnerWorkspace, getRememberedOwnerWorkspace, rememberOwnerWorkspace } from "../services/ownerWorkspaceSession";
 import {
   clearCashierTerminalSession,
   clearCashierTerminalDevice,
@@ -30,6 +32,7 @@ function readableError(error: unknown, fallback: string) {
 }
 
 export function LockScreen() {
+  const ownerRestoreStarted = useRef(false);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [mode, setMode] = useState<LockMode>("client");
@@ -125,8 +128,8 @@ export function LockScreen() {
     }
   };
 
-  const loadClientOwnerAccount = async () => {
-    if (!ownerEmail.trim() || !ownerPassword.trim()) {
+  const loadClientOwnerAccount = async (restoreSession = false) => {
+    if (!restoreSession && (!ownerEmail.trim() || !ownerPassword.trim())) {
       setError("Owner email and password are required.");
       return;
     }
@@ -135,8 +138,16 @@ export function LockScreen() {
     setError("");
     setAccountNote("");
     try {
-      const result = await signInPlatformClientOwner(ownerEmail.trim(), ownerPassword);
+      const expectedClientId = getRememberedOwnerWorkspace();
+      const result = restoreSession
+        ? await getCurrentPlatformClientOwner()
+        : await signInPlatformClientOwner(ownerEmail.trim(), ownerPassword);
       if (result.client) {
+        if (restoreSession && expectedClientId && result.client.id !== expectedClientId) {
+          clearRememberedOwnerWorkspace();
+          setError("The signed-in account does not match the owner workspace remembered in this tab.");
+          return;
+        }
         replaceClientsForSession([result.client]);
         setLoadedClientId(result.client.id);
         setOwnerAuthenticatedClientId(result.client.id);
@@ -221,10 +232,20 @@ export function LockScreen() {
         }
         setOwnerPassword("");
         setPin("");
+        if (restoreSession) {
+          if (!unlockShopOwnerSession(result.client.id)) {
+            clearRememberedOwnerWorkspace();
+            setError("This shop cannot be opened. Check its active subscription status.");
+            return;
+          }
+          setAccountNote("");
+        }
         return;
       }
+      if (restoreSession) clearRememberedOwnerWorkspace();
       setAccountNote(result.error ?? result.skippedReason ?? "");
     } catch (error) {
+      if (restoreSession) clearRememberedOwnerWorkspace();
       setError(readableError(error, "Could not load the shop account. Try again."));
     } finally {
       setLoadingAccount(false);
@@ -242,6 +263,7 @@ export function LockScreen() {
       return;
     }
 
+    rememberOwnerWorkspace(activeClient.id);
     setStoreProfile(activeClient.businessName, draftCashierName);
     setError("");
   };
@@ -255,6 +277,7 @@ export function LockScreen() {
     setLoadingAccount(true);
     setError("");
     setAccountNote("");
+    clearRememberedOwnerWorkspace();
     try {
       const result = await signInPlatformAdmin(adminEmail.trim(), adminPassword);
       if (!result.error && !result.skippedReason) {
@@ -269,6 +292,12 @@ export function LockScreen() {
       setLoadingAccount(false);
     }
   };
+
+  useEffect(() => {
+    if (mode !== "client" || !getRememberedOwnerWorkspace() || ownerRestoreStarted.current) return;
+    ownerRestoreStarted.current = true;
+    void loadClientOwnerAccount(true);
+  }, []);
 
   const submit = async () => {
     setAccountNote("");
@@ -334,6 +363,7 @@ export function LockScreen() {
 
             // The owner signs in only to register this device. Clear that broader
             // Supabase session before loading the cashier-only catalog.
+            clearRememberedOwnerWorkspace();
             const signOutResult = await signOutPlatformSession();
             if (signOutResult.error) {
               clearCashierTerminalSession();
@@ -503,6 +533,7 @@ export function LockScreen() {
                 className="account-load-button secondary"
                 type="button"
                 onClick={() => {
+                  clearRememberedOwnerWorkspace();
                   setShowOwnerLogin((current) => !current);
                   setOwnerAuthenticatedClientId("");
                   setError("");
@@ -511,6 +542,18 @@ export function LockScreen() {
               >
                 <Building2 size={17} />
                 {showOwnerLogin ? "Hide shop account" : "Change shop account"}
+              </button>
+            )}
+
+            {isSupabaseConfigured && clientAccountLoaded && terminalReady && ownerAuthenticatedClientId !== activeClient?.id && (
+              <button
+                className="account-load-button secondary"
+                type="button"
+                onClick={() => void loadClientOwnerAccount(true)}
+                disabled={loadingAccount}
+              >
+                <ShieldCheck size={17} />
+                {loadingAccount ? "Restoring owner session" : "Continue as shop owner"}
               </button>
             )}
 
@@ -552,7 +595,7 @@ export function LockScreen() {
                 <button
                   className="account-load-button"
                   type="button"
-                  onClick={loadClientOwnerAccount}
+                  onClick={() => void loadClientOwnerAccount()}
                   disabled={loadingAccount}
                 >
                   <Building2 size={17} />

@@ -75,10 +75,11 @@ async function safelyUpdateCatalogOperationStatus(
 
 async function safelyUpdateTransactionStatus(
   localId: string,
-  syncStatus: "queued" | "syncing" | "synced" | "failed"
+  syncStatus: "queued" | "syncing" | "synced" | "failed",
+  syncError?: string
 ) {
   try {
-    await updateTransactionSyncStatus(localId, syncStatus);
+    await updateTransactionSyncStatus(localId, syncStatus, syncError);
   } catch {
     // See the catalog equivalent above.
   }
@@ -295,7 +296,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       if (!uuidPattern.test(transaction.storeId)) {
         failed += 1;
         lastError = "This sale belongs to a local-only client. Provision the client in Supabase before syncing.";
-        await safelyUpdateTransactionStatus(transaction.localId, "failed");
+        await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
         continue;
       }
 
@@ -312,7 +313,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       if (error || !data) {
         failed += 1;
         lastError = error?.message ?? "Supabase did not return a transaction id.";
-        await safelyUpdateTransactionStatus(transaction.localId, "failed");
+        await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
         continue;
       }
 
@@ -328,7 +329,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     } catch (error) {
       failed += 1;
       lastError = messageFromUnknown(error);
-      await safelyUpdateTransactionStatus(transaction.localId, "failed");
+      await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
     }
   }
 

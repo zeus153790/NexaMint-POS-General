@@ -1,5 +1,5 @@
 import type { CartItem, OpenOrder, OpenOrderStatus } from "../types/pos";
-import { getQueuedOpenOrders, queueOpenOrder } from "./offlineQueue";
+import { getQueuedOpenOrders, getQueuedTransactions, queueOpenOrder } from "./offlineQueue";
 import { isSupabaseUuid } from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { getCashierTerminalSession } from "./terminalSession";
@@ -16,6 +16,7 @@ interface OpenOrderRow {
   customer_reference: string | null;
   assigned_to_member_id: string | null;
   status: OpenOrderStatus;
+  checkout_local_id?: string | null;
   version: number;
   items: unknown;
   subtotal: number | string;
@@ -92,6 +93,7 @@ function mapOrder(row: OpenOrderRow): OpenOrder {
     customerReference: row.customer_reference ?? undefined,
     assignedToMemberId: row.assigned_to_member_id ?? undefined,
     status: row.status,
+    checkoutLocalId: row.checkout_local_id ?? undefined,
     version: row.version,
     items: mapCartItems(row.items),
     subtotal: numberValue(row.subtotal),
@@ -120,10 +122,29 @@ function rpcRows(value: unknown): OpenOrderRow[] {
   return (Array.isArray(value) ? value : value ? [value] : []) as OpenOrderRow[];
 }
 
-function matchesOrderView(order: OpenOrder, includeHistory: boolean) {
+export function matchesOrderView(order: OpenOrder, includeHistory: boolean) {
   return includeHistory
     ? order.status === "cancelled" || order.status === "completed"
     : order.status !== "cancelled" && order.status !== "completed";
+}
+
+export function pendingCheckoutOrder(
+  order: OpenOrder,
+  transactionStatus: "queued" | "syncing" | "synced" | "failed" | undefined
+): OpenOrder | undefined {
+  if (!order.checkoutLocalId || transactionStatus === "synced") return undefined;
+  return {
+    ...order,
+    status: "open",
+    syncStatus: transactionStatus === "failed" ? "failed" : "local",
+    syncError: transactionStatus === "failed"
+      ? "Payment sync needs attention. Check Offline and retry synchronization."
+      : "Payment is saved on this device and awaiting server confirmation."
+  };
+}
+
+export function shouldSyncOpenOrderBeforeCheckout(order: OpenOrder) {
+  return !(order.status === "completed" && Boolean(order.checkoutLocalId) && Boolean(serverOrderId(order)));
 }
 
 export async function listOpenOrderEvents(order: OpenOrder, access: AccessContext = {}) {
@@ -165,8 +186,14 @@ function serverOrderId(order: OpenOrder) {
 
 export async function listOpenOrders(storeId: string, branchId: string, includeHistory = false, access: AccessContext = {}) {
   const localOrders = await getQueuedOpenOrders(storeId);
+  const queuedTransactions = await getQueuedTransactions(storeId);
+  const transactionStatusById = new Map(queuedTransactions.map((transaction) => [transaction.localId, transaction.syncStatus]));
   if (!canUseRemote(storeId, access)) {
-    return { orders: localOrders.filter((order) => order.branchId === branchId && matchesOrderView(order, includeHistory)) };
+    const orders = localOrders
+      .filter((order) => order.branchId === branchId)
+      .map((order) => pendingCheckoutOrder(order, transactionStatusById.get(order.checkoutLocalId ?? "")) ?? order)
+      .filter((order) => matchesOrderView(order, includeHistory));
+    return { orders };
   }
 
   const { data, error } = await supabase!.rpc("list_open_orders", {
@@ -177,7 +204,10 @@ export async function listOpenOrders(storeId: string, branchId: string, includeH
   });
   if (error) {
     return {
-      orders: localOrders.filter((order) => order.branchId === branchId && matchesOrderView(order, includeHistory)),
+      orders: localOrders
+        .filter((order) => order.branchId === branchId)
+        .map((order) => pendingCheckoutOrder(order, transactionStatusById.get(order.checkoutLocalId ?? "")) ?? order)
+        .filter((order) => matchesOrderView(order, includeHistory)),
       error: error.message
     };
   }
@@ -185,12 +215,20 @@ export async function listOpenOrders(storeId: string, branchId: string, includeH
   const remoteOrders = rpcRows(data).map(mapOrder);
   const localById = new Map(localOrders.map((order) => [order.localId, order]));
   for (const order of remoteOrders) {
-    if (localById.get(order.localId)?.syncStatus !== "synced") continue;
+    const localOrder = localById.get(order.localId);
+    if (localOrder?.syncStatus !== "synced" || localOrder.checkoutLocalId) continue;
     await queueOpenOrder(order, false);
   }
   const merged = new Map(remoteOrders.map((order) => [order.localId, order]));
   for (const order of localOrders) {
     if (order.branchId !== branchId) continue;
+    if (order.checkoutLocalId) {
+      const pendingOrder = pendingCheckoutOrder(order, transactionStatusById.get(order.checkoutLocalId));
+      if (pendingOrder && !includeHistory) merged.set(order.localId, pendingOrder);
+      else if (includeHistory && !pendingOrder && order.status === "completed") merged.set(order.localId, order);
+      else merged.delete(order.localId);
+      continue;
+    }
     const remoteOrder = merged.get(order.localId);
     if (order.syncStatus !== "synced") {
       if (matchesOrderView(order, includeHistory)) merged.set(order.localId, order);
@@ -282,6 +320,18 @@ export async function saveOpenOrder(order: OpenOrder, access: AccessContext = {}
   return { order: syncedOrder };
 }
 
+export async function markOpenOrderCheckoutPending(order: OpenOrder, checkoutLocalId: string) {
+  const completedOrder: OpenOrder = {
+    ...order,
+    status: "completed",
+    checkoutLocalId,
+    syncError: undefined,
+    updatedAt: new Date().toISOString()
+  };
+  await queueOpenOrder(completedOrder);
+  return completedOrder;
+}
+
 export async function cancelOpenOrder(order: OpenOrder, reason: string, access: AccessContext = {}) {
   const targetOrderId = serverOrderId(order);
   if (!targetOrderId && order.syncStatus === "local") {
@@ -319,7 +369,9 @@ export async function cancelOpenOrder(order: OpenOrder, reason: string, access: 
 export async function syncQueuedOpenOrders(storeId?: string) {
   let queued: OpenOrder[];
   try {
-    queued = (await getQueuedOpenOrders(storeId)).filter((order) => order.syncStatus !== "synced");
+    queued = (await getQueuedOpenOrders(storeId)).filter((order) =>
+      order.syncStatus !== "synced" && (order.status !== "completed" || Boolean(order.checkoutLocalId))
+    );
   } catch (error) {
     return {
       attempted: 0,
@@ -345,7 +397,11 @@ export async function syncQueuedOpenOrders(storeId?: string) {
   let failed = 0;
   let lastError: string | undefined;
   for (const order of queued) {
-    if (order.status === "completed") continue;
+    const checkoutPending = order.status === "completed" && Boolean(order.checkoutLocalId);
+    if (order.status === "completed" && !checkoutPending) continue;
+    // A server-backed checkout owns the state transition to completed inside
+    // record_offline_transaction. Never reopen that order during a retry.
+    if (checkoutPending && !shouldSyncOpenOrderBeforeCheckout(order)) continue;
     if (order.status === "cancelled") {
       const reason = order.syncError?.startsWith("cancel_pending:") ? order.syncError.slice("cancel_pending:".length) : "Cancelled on this device";
       const targetOrderId = serverOrderId(order);
@@ -374,12 +430,28 @@ export async function syncQueuedOpenOrders(storeId?: string) {
       continue;
     }
     try {
-      const result = await saveOpenOrder(order, access);
+      const result = await saveOpenOrder(checkoutPending ? { ...order, status: "open" } : order, access);
       if (result.error || result.order.syncStatus !== "synced") {
         failed += 1;
         lastError = result.error ?? "Open order is waiting for an authenticated owner or registered terminal.";
+        if (checkoutPending) {
+          await queueOpenOrder({
+            ...result.order,
+            status: "completed",
+            checkoutLocalId: order.checkoutLocalId
+          });
+        }
       } else {
         synced += 1;
+        if (checkoutPending) {
+          await queueOpenOrder({
+            ...result.order,
+            status: "completed",
+            checkoutLocalId: order.checkoutLocalId,
+            syncStatus: "synced",
+            syncError: undefined
+          });
+        }
       }
     } catch (error) {
       failed += 1;

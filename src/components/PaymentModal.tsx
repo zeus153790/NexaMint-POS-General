@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, Copy, CreditCard, Printer, QrCode, Settings2, UserRound, WalletCards, X } from "lucide-react";
 import { listTerminalCustomers } from "../services/customerService";
 import { deleteTransaction, getQueuedOpenOrders, queueTransaction } from "../services/offlineQueue";
-import { saveOpenOrder } from "../services/openOrderService";
+import { markOpenOrderCheckoutPending, saveOpenOrder } from "../services/openOrderService";
 import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
 import {
   openBrowserReceiptWindow,
@@ -16,7 +16,7 @@ import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions } from "../services/syncService";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
-import type { PaymentMethod, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
+import type { OpenOrder, PaymentMethod, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 
 interface PaymentModalProps {
@@ -327,6 +327,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setIsCompleting(true);
     setStatus("Preparing checkout...");
     let checkoutOpenOrderId: string | undefined;
+    let checkoutOpenOrder: OpenOrder | undefined;
     if (activeOrderId && enabledModules.includes("open_orders")) {
       try {
         const heldOrders = await getQueuedOpenOrders(receiptStoreId);
@@ -361,6 +362,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         checkoutOpenOrderId = savedOrder.order.syncStatus === "synced"
           ? savedOrder.order.id
           : savedOrder.order.localId;
+        checkoutOpenOrder = savedOrder.order;
       } catch (error) {
         browserReceiptWindow?.close();
         completionInFlightRef.current = false;
@@ -415,8 +417,16 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         return;
       }
 
-      clearCart();
       saleSaved = true;
+      let orderArchiveWarning = "";
+      if (checkoutOpenOrder) {
+        try {
+          await markOpenOrderCheckoutPending(checkoutOpenOrder, transaction.localId);
+        } catch {
+          orderArchiveWarning = "The held order could not be archived on this device.";
+        }
+      }
+      clearCart();
       window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
 
       // The durable queue is always written first. Online terminals then make an
@@ -431,7 +441,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         void syncQueuedTransactions(transaction.storeId).catch(() => undefined);
       }
 
-      let printMessage = "Sale saved.";
+      let printMessage = `Sale saved.${orderArchiveWarning ? ` ${orderArchiveWarning}` : ""}`;
       if (shouldUseSerialPrinter) {
         const port = await serialPortRequest;
         if (!port) {

@@ -268,6 +268,22 @@ export async function signInPlatformClientOwner(
     return { error: "Use the Platform Admin login for platform admin accounts." };
   }
 
+  return getCurrentPlatformClientOwner();
+}
+
+export async function getCurrentPlatformClientOwner(): Promise<PlatformClientSyncResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+
+  const { data: userResult, error: userError } = await supabase.auth.getUser();
+  if (userError || !userResult.user) {
+    return { error: "Your owner session has expired. Sign in again to continue." };
+  }
+  if (userResult.user.app_metadata?.role === "super_admin") {
+    return { error: "This is a platform admin session, not a shop owner session." };
+  }
+
   const { data: profileRows, error: profileError } = await supabase.rpc("get_current_platform_client");
   if (profileError) {
     return { error: profileError.message };
@@ -275,7 +291,7 @@ export async function signInPlatformClientOwner(
 
   const row = ((profileRows ?? [])[0] ?? null) as PlatformClientRow | null;
 
-  if (!row) {
+  if (!row || row.auth_user_id !== userResult.user.id) {
     return { error: "No POS client account is linked to this signed-in user." };
   }
 

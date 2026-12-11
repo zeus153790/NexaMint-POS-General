@@ -25,6 +25,12 @@ not a receipt, inventory movement, payment, or completed sale.
   revalidated by the existing protected transaction RPC.
 - Stock is not reserved. Final checkout must still have enough branch stock.
 - A completed order has exactly one linked transaction ID and cannot be edited.
+- A local checkout attempt is not a server-completed order. Until the
+  transaction RPC confirms the stable local transaction ID, keep the order
+  visible as a non-resumable payment-pending item with its sync state/error.
+- Retrying a checkout for a server-synced order must call the idempotent
+  transaction RPC directly; do not save the completed order back to `open`.
+  A device-only draft must sync as open first, then its transaction may sync.
 - An order round records when items were added. The final receipt is one
   consolidated transaction receipt.
 - A cancelled order remains in history with actor, time, and reason.

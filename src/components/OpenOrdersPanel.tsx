@@ -92,6 +92,10 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   };
 
   const resume = async (order: OpenOrder) => {
+    if (order.checkoutLocalId) {
+      setNotice("This order has a payment waiting to sync. Check Offline and retry synchronization before taking another payment.");
+      return;
+    }
     if (busyOrderId) return;
     setBusyOrderId(order.localId);
     setNotice("");
@@ -231,11 +235,13 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                 <div className="open-order-title">
                   <strong>{order.orderNumber}</strong>
                   <span className={`order-sync-state ${order.syncStatus}`}>
-                    {order.syncStatus === "synced" ? "Synced" : order.syncStatus === "failed" ? "Sync needed" : "On this device"}
+                    {order.checkoutLocalId
+                      ? order.syncStatus === "failed" ? "Payment sync needed" : "Payment pending"
+                      : order.syncStatus === "synced" ? "Synced" : order.syncStatus === "failed" ? "Sync needed" : "On this device"}
                   </span>
                 </div>
                 <span>{[order.customerName, order.tableReference, order.customerReference].filter(Boolean).join(" · ") || `${order.items.length} line items`}</span>
-                <small>{formatDateTime(order.updatedAt)} · {order.status.replace(/_/g, " ")}</small>
+                <small>{formatDateTime(order.updatedAt)} · {order.checkoutLocalId ? "payment pending" : order.status.replace(/_/g, " ")}</small>
                 {order.cancelledAt && <small>Cancelled {formatDateTime(order.cancelledAt)}{order.cancelledByName ? ` by ${order.cancelledByName}` : ""}</small>}
                 {order.cancellationReason && <small>Reason: {order.cancellationReason}</small>}
                 {order.syncError && <small className="open-order-error">{order.syncError}</small>}
@@ -247,15 +253,15 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                 </span>
               </div>
               <div className="open-order-actions">
-                {!includeHistory && <button type="button" onClick={() => void resume(order)} disabled={Boolean(busyOrderId)}>
-                  <RotateCcw size={16} /> {busyOrderId === order.localId ? "Opening…" : "Resume"}
+                {!includeHistory && <button type="button" onClick={() => void resume(order)} disabled={Boolean(busyOrderId) || Boolean(order.checkoutLocalId)}>
+                  <RotateCcw size={16} /> {order.checkoutLocalId ? "Payment pending" : busyOrderId === order.localId ? "Opening…" : "Resume"}
                 </button>}
-                {!includeHistory && order.syncStatus === "failed" && order.serverId && (
+                {!includeHistory && !order.checkoutLocalId && order.syncStatus === "failed" && order.serverId && (
                   <button type="button" onClick={() => void reloadSavedVersion(order)} disabled={Boolean(busyOrderId)} title="Discard local changes and reload saved order" aria-label={`Reload saved version of ${order.orderNumber}`}>
                     <RefreshCw size={16} />
                   </button>
                 )}
-                {canCancel && <button className="order-cancel" type="button" onClick={() => void cancel(order)} disabled={Boolean(busyOrderId)} title="Cancel held order"><Trash2 size={16} /></button>}
+                {canCancel && !order.checkoutLocalId && <button className="order-cancel" type="button" onClick={() => void cancel(order)} disabled={Boolean(busyOrderId)} title="Cancel held order"><Trash2 size={16} /></button>}
                 {canViewHistory && (order.serverId || (order.id !== order.localId && order.syncStatus === "synced")) && (
                   <button type="button" onClick={() => void toggleOrderHistory(order)} disabled={Boolean(busyOrderId)} title="View order activity" aria-expanded={expandedOrderId === order.localId}>
                     <Clock3 size={16} />

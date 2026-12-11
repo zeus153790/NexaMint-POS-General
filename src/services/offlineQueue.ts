@@ -134,6 +134,7 @@ export async function markTransactionSynced(localId: string, serverId: string) {
   await db.put(TRANSACTION_STORE, {
     ...existing,
     syncStatus: "synced",
+    syncError: undefined,
     serverId
   });
   notifyQueueChange();
@@ -141,7 +142,8 @@ export async function markTransactionSynced(localId: string, serverId: string) {
 
 export async function updateTransactionSyncStatus(
   localId: string,
-  syncStatus: POSTransaction["syncStatus"]
+  syncStatus: POSTransaction["syncStatus"],
+  syncError?: string
 ) {
   const db = await getDb();
   const existing = await db.get(TRANSACTION_STORE, localId);
@@ -151,7 +153,8 @@ export async function updateTransactionSyncStatus(
 
   await db.put(TRANSACTION_STORE, {
     ...existing,
-    syncStatus
+    syncStatus,
+    syncError
   });
   notifyQueueChange();
 }

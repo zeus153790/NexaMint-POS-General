@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   BadgeDollarSign,
   BarChart3,
+  Banknote,
   Boxes,
   Building2,
   Camera,
@@ -30,7 +31,8 @@ import { shopPresets } from "./data/presets";
 import { useHardwareScanner } from "./hooks/useHardwareScanner";
 import { isSupabaseUuid, listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "./services/catalogService";
 import { signOutPlatformSession } from "./services/platformClientService";
-import { isSupabaseConfigured } from "./services/supabase";
+import { isSupabaseConfigured, supabase } from "./services/supabase";
+import { clearRememberedOwnerWorkspace } from "./services/ownerWorkspaceSession";
 import { getQueuedOpenOrders } from "./services/offlineQueue";
 import { saveOpenOrder } from "./services/openOrderService";
 import { syncQueuedTransactions } from "./services/syncService";
@@ -52,17 +54,19 @@ const BranchManager = lazy(async () => ({ default: (await import("./components/B
 const ShopSettingsPanel = lazy(async () => ({ default: (await import("./components/ShopSettingsPanel")).ShopSettingsPanel }));
 const OfflineSyncPanel = lazy(async () => ({ default: (await import("./components/OfflineSyncPanel")).OfflineSyncPanel }));
 const OpenOrdersPanel = lazy(async () => ({ default: (await import("./components/OpenOrdersPanel")).OpenOrdersPanel }));
+const CashShiftsDashboard = lazy(async () => ({ default: (await import("./components/CashShiftsDashboard")).CashShiftsDashboard }));
 const ScannerModal = lazy(async () => ({ default: (await import("./components/ScannerModal")).ScannerModal }));
 const PaymentModal = lazy(async () => ({ default: (await import("./components/PaymentModal")).PaymentModal }));
+const QuickCalculator = lazy(async () => ({ default: (await import("./components/QuickCalculator")).QuickCalculator }));
 
-type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders";
+type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders" | "shifts";
 type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
   { id: "products", label: "Products", icon: PackageSearch },
   { id: "inventory", label: "Stock", icon: Boxes },
   { id: "reports", label: "Reports", icon: BarChart3, module: "reports" },
-  { id: "orders", label: "Held orders", icon: ReceiptText, module: "open_orders" },
+  { id: "shifts", label: "Cash shifts", icon: Banknote },
   { id: "financial", label: "Finances", icon: CircleDollarSign, module: "profit_loss_reports" },
   { id: "tools", label: "Business tools", icon: Calculator, module: "business_calculator" },
   { id: "team", label: "Team", icon: UsersRound },
@@ -78,6 +82,7 @@ const cashierNavItems: NavItem[] = [
 ];
 
 const managerReturnNavItem: NavItem = { id: "returns", label: "Returns", icon: RotateCcw };
+const managerShiftsNavItem: NavItem = { id: "shifts", label: "Cash shifts", icon: Banknote };
 
 const adminNavItem: NavItem = {
   id: "admin",
@@ -158,6 +163,11 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
     eyebrow: "Order queue",
     title: "Held orders",
     description: "Resume saved orders for the active branch without reserving stock."
+  },
+  shifts: {
+    eyebrow: "Shop operations",
+    title: "Cash shifts",
+    description: "Monitor open drawers and review cash shift close-outs for your authorized branch."
   }
 };
 
@@ -233,6 +243,8 @@ type CheckoutActionsProps = {
   canScan: boolean;
   cartCount: number;
   total: number;
+  canQueue: boolean;
+  onOpenQueue: () => void;
   onOpenScanner: () => void;
   onOpenPayment: () => void;
 };
@@ -242,11 +254,19 @@ function CheckoutActions({
   canScan,
   cartCount,
   total,
+  canQueue,
+  onOpenQueue,
   onOpenScanner,
   onOpenPayment
 }: CheckoutActionsProps) {
   return (
     <div className={`checkout-actions ${className}`} aria-label="Primary actions">
+      {canQueue && (
+        <button className="queue-action" type="button" onClick={onOpenQueue} title="Open held orders">
+          <ReceiptText size={19} />
+          <span>Order queue</span>
+        </button>
+      )}
       {canScan && (
         <button
           className="scan-action"
@@ -280,6 +300,7 @@ function App() {
   const [activeView, setActiveView] = useState<View>("pos");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [toast, setToast] = useState("");
   const isUnlocked = usePOSStore((state) => state.isUnlocked);
   const selectedPresetId = usePOSStore((state) => state.selectedPresetId);
@@ -304,6 +325,20 @@ function App() {
   const setProductsForActiveTenant = usePOSStore((state) => state.setProductsForActiveTenant);
   const setActivityForActiveTenant = usePOSStore((state) => state.setActivityForActiveTenant);
   const wasUnlockedRef = useRef(false);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== "SIGNED_OUT" && event !== "SIGNED_IN") return;
+      const current = usePOSStore.getState();
+      if (!current.isUnlocked || (current.sessionRole !== "shop_owner" && current.sessionRole !== "super_admin")) return;
+      clearRememberedOwnerWorkspace();
+      clearCashierTerminalSession();
+      current.lockTerminal();
+      setActiveView("pos");
+    });
+    return () => subscription.unsubscribe();
+  }, []);
   const totals = calculateCartTotals(cart, discount, taxRate);
   const activeStoreId = useMemo(
     () => clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId,
@@ -317,7 +352,7 @@ function App() {
   const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
   const visibleView: View =
     sessionRole === "client"
-      ? activeView === "pos" || activeView === "sync" || activeView === "orders" || (activeView === "returns" && canProcessReturns)
+      ? activeView === "pos" || activeView === "sync" || activeView === "orders" || (activeView === "returns" && canProcessReturns) || (activeView === "shifts" && canProcessReturns)
         ? activeView
         : "pos"
       : sessionRole === "shop_owner"
@@ -326,7 +361,7 @@ function App() {
           activeView === "reports" ||
           activeView === "financial" ||
           activeView === "tools" ||
-          activeView === "orders" ||
+          activeView === "shifts" ||
           activeView === "team" ||
           activeView === "branches" ||
           activeView === "settings" ||
@@ -629,6 +664,7 @@ function App() {
       activeView !== "pos" &&
       activeView !== "sync" &&
       activeView !== "orders" &&
+      !(activeView === "shifts" && canProcessReturns) &&
       !(activeView === "returns" && canProcessReturns)
     ) {
       setActiveView("pos");
@@ -642,7 +678,7 @@ function App() {
       activeView !== "reports" &&
       activeView !== "financial" &&
       activeView !== "tools" &&
-      activeView !== "orders" &&
+      activeView !== "shifts" &&
       activeView !== "team" &&
       activeView !== "branches" &&
       activeView !== "settings" &&
@@ -667,7 +703,7 @@ function App() {
       : sessionRole === "shop_owner"
         ? shopOwnerNavItems
         : canProcessReturns
-          ? [...cashierNavItems, managerReturnNavItem]
+          ? [...cashierNavItems, managerReturnNavItem, managerShiftsNavItem]
           : cashierNavItems
   ).filter(
     (item) => item.id === "admin" || !item.module || enabledModules.includes(item.module)
@@ -684,6 +720,7 @@ function App() {
     setActiveBranch(branchId);
   };
   const lockAndSignOut = async () => {
+    clearRememberedOwnerWorkspace();
     clearCashierTerminalSession();
     await signOutPlatformSession();
     lockTerminal();
@@ -738,6 +775,11 @@ function App() {
           )}
 
           <OnlineStatus forceOffline={forceOffline} />
+
+          <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label="Open calculator" title="Calculator">
+            <Calculator size={18} />
+            <span>Calculator</span>
+          </button>
 
           <button
             className={`icon-toggle ${forceOffline ? "active" : ""}`}
@@ -817,6 +859,8 @@ function App() {
                 canScan={enabledModules.includes("camera_scan")}
                 cartCount={cart.length}
                 total={totals.total}
+                canQueue={enabledModules.includes("open_orders")}
+                onOpenQueue={() => setActiveView("orders")}
                 onOpenScanner={() => {
                   primeScanSound();
                   setScannerOpen(true);
@@ -832,6 +876,8 @@ function App() {
               canScan={enabledModules.includes("camera_scan")}
               cartCount={cart.length}
               total={totals.total}
+              canQueue={enabledModules.includes("open_orders")}
+              onOpenQueue={() => setActiveView("orders")}
               onOpenScanner={() => {
                 primeScanSound();
                 setScannerOpen(true);
@@ -847,6 +893,13 @@ function App() {
               )}
               {visibleView === "pos" && <DashboardView onScan={handleScan} onHoldOrder={holdCurrentOrder} />}
               {visibleView === "orders" && <OpenOrdersPanel onResume={() => setActiveView("pos")} />}
+              {visibleView === "shifts" && (
+                <CashShiftsDashboard
+                  storeId={activeStoreId}
+                  branchId={sessionRole === "shop_owner" ? activeBranch?.id : terminalSession?.branchId}
+                  terminalToken={terminalSession?.token}
+                />
+              )}
               {visibleView === "products" && <ProductManager />}
               {visibleView === "inventory" && <InventoryDashboard />}
               {visibleView === "reports" && <ReportsDashboard />}
@@ -870,6 +923,11 @@ function App() {
       {paymentOpen && (
         <Suspense fallback={null}>
           <PaymentModal open onClose={() => setPaymentOpen(false)} />
+        </Suspense>
+      )}
+      {calculatorOpen && (
+        <Suspense fallback={null}>
+          <QuickCalculator open onClose={() => setCalculatorOpen(false)} />
         </Suspense>
       )}
 

@@ -55,8 +55,9 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <Trash2 size={17} />
         </button>
         {onHoldOrder && enabledModules.includes("open_orders") && (
-          <button type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Hold this sale for later">
+          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Save this order to the queue">
             <Save size={17} />
+            <span>Hold order</span>
           </button>
         )}
       </header>

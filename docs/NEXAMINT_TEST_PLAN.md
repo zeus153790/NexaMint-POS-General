@@ -1,7 +1,11 @@
 # NexaMint Business Management Test Plan
 
 Testing is intentionally left for the product owner/pilot team before release.
-Run these checks against a non-production staging store first.
+Run the remaining manual/API checks against a non-production staging store first.
+This repository currently has one Vitest unit-test file and a Supabase smoke
+script; it does not include automated browser E2E or adversarial multi-tenant
+tests. Do not use the smoke script with `SUPABASE_SMOKE_CREATE_CLIENT=true` on
+production because it provisions a shop and creates operational records.
 
 ## Financial Integrity
 
@@ -28,6 +32,26 @@ Run these checks against a non-production staging store first.
 3. Edit the same order from two sessions. Confirm the older version receives a conflict instead of overwriting.
 4. Checkout once from an order. Confirm it has one completed transaction and cannot be checked out again.
 5. Reduce stock before checkout. Confirm the existing checkout rejects insufficient stock.
+6. Simulate a failed/queued checkout sync. Confirm the order remains visible as
+   payment pending and cannot be resumed into a second sale.
+7. Retry the same stable transaction ID after reconnect. Confirm exactly one
+   transaction, payment, inventory deduction, and completed order exist.
+8. Simulate a lost RPC response after server commit; retry and confirm the same
+   successful transaction is returned without reopening the completed order.
+
+## Authentication and Shift Sessions
+
+1. Open owner workspace, refresh, and confirm a valid Supabase session restores
+   only after the current-owner RPC succeeds.
+2. Explicitly sign out; confirm refresh no longer restores the owner workspace.
+3. Enter cashier PIN after owner use; confirm the owner Supabase session is
+   cleared and the cashier cannot open owner routes or invoke owner RPCs.
+4. Register Safari and Chrome as separate terminal devices. Confirm each has a
+   distinct shift/drawer; confirm an owner/manager sees both authorized branch
+   shifts in the shared shift dashboard.
+5. Refresh/close a shift in one browser and verify other authorized views
+   reconcile by focus/reconnect/polling. Attempt a sale on the closed shift and
+   confirm the server rejects it.
 
 ## Calculator and Targets
 
@@ -43,14 +67,14 @@ currency card clips, no unintended horizontal scrolling, usable checkout,
 existing cash shifts, staff PINs, scanner, receipt printing, returns, offline
 queue, catalog updates, and branch isolation.
 
-## Required Commands Before Production
+## Local Commands (No Live Backend)
 
 ```bash
 npm run check
 npm run test
 npm run build
-npx supabase db push
-npm run smoke:supabase
 ```
 
-Do not run destructive database reset commands against a live Supabase project.
+The Supabase migration and smoke test are not generic local validation steps.
+Review them separately and run only against a confirmed non-production
+environment. Never run destructive database reset commands against production.

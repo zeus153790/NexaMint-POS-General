@@ -9,6 +9,7 @@ interface CashShiftRow {
   branch_name?: string | null;
   member_id: string;
   cashier_name: string;
+  terminal_label?: string | null;
   opened_at: string;
   opening_float: number | string;
   expected_cash: number | string | null;
@@ -94,6 +95,7 @@ function mapCashShift(row: CashShiftRow): CashShift {
     branchName: row.branch_name ?? undefined,
     cashierMemberId: row.member_id,
     cashierName: row.cashier_name,
+    terminalLabel: row.terminal_label ?? undefined,
     openedAt: row.opened_at,
     openingFloat: Number(row.opening_float ?? 0),
     status: row.closed_at ? "closed" : "open",
@@ -103,6 +105,25 @@ function mapCashShift(row: CashShiftRow): CashShift {
     note: row.note ?? undefined,
     closedAt: row.closed_at ?? undefined
   };
+}
+
+export async function listStoreCashShifts(
+  storeId: string,
+  options: { branchId?: string; terminalToken?: string; includeClosed?: boolean } = {}
+) {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { skippedReason: "Connect this shop to Supabase to view shared cash shifts." };
+  }
+  const { data, error } = await supabase.rpc("list_store_cash_shifts", {
+    target_store_id: storeId,
+    target_branch_id: options.branchId || null,
+    terminal_token: options.terminalToken || null,
+    include_closed: options.includeClosed ?? false
+  });
+  if (error) {
+    return { error: error.message };
+  }
+  return { shifts: ((data ?? []) as CashShiftRow[]).map(mapCashShift) };
 }
 
 function unsupported(storeId: string, terminalToken: string) {

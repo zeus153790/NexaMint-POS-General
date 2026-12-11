@@ -1,5 +1,5 @@
 import { Banknote, CircleCheck, CircleDollarSign, LockKeyhole, Printer, RefreshCw, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   closeCashShift,
   getActiveCashShift,
@@ -65,9 +65,11 @@ export function CashShiftPanel() {
   const [payoutStatus, setPayoutStatus] = useState("");
   const [reversingPayoutId, setReversingPayoutId] = useState("");
   const [payoutReturnReason, setPayoutReturnReason] = useState("");
+  const [closeFormOpen, setCloseFormOpen] = useState(false);
   const [note, setNote] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
+  const shiftLoadSequence = useRef(0);
 
   const terminalSession = getCashierTerminalSession(storeId);
   const terminalToken = terminalSession?.token ?? "";
@@ -80,9 +82,9 @@ export function CashShiftPanel() {
   );
   const expectedCash = shift?.expectedCash ?? shift?.openingFloat ?? 0;
   const closingCash = countedCash.trim() ? amountFrom(countedCash) : denominationTotal;
-  const closingVariance = Number.isFinite(closingCash) ? closingCash - expectedCash : 0;
   const hasCountedCash = Boolean(countedCash.trim()) || denominations.some((denomination) => Boolean(cashCounts[denomination]?.trim()));
-  const varianceNeedsNote = Math.abs(closingVariance) >= 1;
+  const closingVariance = hasCountedCash && Number.isFinite(closingCash) ? closingCash - expectedCash : undefined;
+  const varianceNeedsNote = closingVariance !== undefined && Math.abs(closingVariance) >= 1;
   const isManagerTerminal = terminalSession?.cashierRole === "manager";
   const managerCanRecordPayout = Boolean(shift && isManagerTerminal);
 
@@ -108,11 +110,13 @@ export function CashShiftPanel() {
     if (!supported || !terminalToken) {
       return;
     }
+    const requestSequence = ++shiftLoadSequence.current;
     if (!quiet) {
       setLoading(true);
     }
     try {
       const result = await getActiveCashShift(storeId, terminalToken);
+      if (requestSequence !== shiftLoadSequence.current) return;
       const currentSession = getCashierTerminalSession(storeId);
       if (result.error) {
         setStatus(
@@ -137,8 +141,12 @@ export function CashShiftPanel() {
         }
         setStatus("");
       }
+    } catch {
+      if (requestSequence === shiftLoadSequence.current) {
+        setStatus("Could not refresh the cash shift. Check the connection and retry.");
+      }
     } finally {
-      if (!quiet) {
+      if (requestSequence === shiftLoadSequence.current) {
         setLoading(false);
       }
     }
@@ -149,9 +157,18 @@ export function CashShiftPanel() {
   }, [loadShift]);
 
   useEffect(() => {
-    const refresh = () => void loadShift();
+    const refresh = () => void loadShift(true);
+    const timer = window.setInterval(refresh, 20000);
     window.addEventListener("nexamint:cash-shift-refresh", refresh);
-    return () => window.removeEventListener("nexamint:cash-shift-refresh", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      shiftLoadSequence.current += 1;
+      window.clearInterval(timer);
+      window.removeEventListener("nexamint:cash-shift-refresh", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, [loadShift]);
 
   useEffect(() => {
@@ -187,6 +204,7 @@ export function CashShiftPanel() {
         setOpeningFloat("");
         setNote("");
         setStatus("Cash shift opened. Sales will now be assigned to this cashier.");
+        window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
       } else {
         setStatus(result.error ?? result.skippedReason ?? "Could not open the cash shift.");
       }
@@ -242,6 +260,8 @@ export function CashShiftPanel() {
         setDrawerPayouts([]);
         setReversingPayoutId("");
         setPayoutReturnReason("");
+        setCloseFormOpen(false);
+        window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
       } else {
         setStatus(result.error ?? result.skippedReason ?? "Could not close the cash shift.");
       }
@@ -352,7 +372,8 @@ export function CashShiftPanel() {
 
       {shift ? (
         <div className="cash-shift-close-workspace">
-          <div className="cash-shift-close-grid">
+          <div className="cash-shift-active-summary">
+            <div className="cash-shift-close-grid">
             <div className="cash-shift-metric">
               <span>Opening float</span>
               <strong>{formatMoney(shift.openingFloat)}</strong>
@@ -361,56 +382,80 @@ export function CashShiftPanel() {
               <span>Expected cash</span>
               <strong>{formatMoney(expectedCash)}</strong>
             </div>
-            <div className={`cash-shift-metric ${closingVariance === 0 ? "balanced" : closingVariance < 0 ? "short" : "over"}`}>
-              <span>{closingVariance === 0 ? "Drawer balanced" : closingVariance < 0 ? "Short" : "Over"}</span>
-              <strong>{formatMoney(Math.abs(closingVariance))}</strong>
             </div>
-            <label>
-              Counted cash
-              <input
-                value={countedCash}
-                onChange={(event) => setCountedCash(event.target.value)}
-                inputMode="decimal"
-                placeholder={denominationTotal ? formatMoney(denominationTotal) : "Count drawer"}
-                disabled={loading}
-              />
-            </label>
-            <label>
-              {varianceNeedsNote ? "Close note (required for variance)" : "Close note"}
-              <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Explain a variance if needed" disabled={loading} />
-            </label>
-            <button type="button" onClick={() => void closeShift()} disabled={loading}>
+            <button className="cash-shift-close-toggle" type="button" onClick={() => setCloseFormOpen((open) => !open)} disabled={loading}>
               <CircleDollarSign size={18} />
-              Close shift
+              {closeFormOpen ? "Cancel close" : "Close shift"}
             </button>
           </div>
 
-          <div className="cash-denomination-panel">
-            <div>
-              <strong>Count by denomination</strong>
-              <span>Optional. The total fills the close-out automatically unless you type a different counted amount.</span>
-            </div>
-            <div className="cash-denomination-grid">
-              {denominations.map((denomination) => (
-                <label key={denomination}>
-                  <span>{formatMoney(denomination)}</span>
+          {closeFormOpen && (
+            <div className="cash-shift-close-form">
+              <div>
+                <strong>Count this drawer to close</strong>
+                <span>Count the physical cash. Sales and cash payouts are included in expected cash.</span>
+              </div>
+              <div className="cash-shift-close-inputs">
+                <label>
+                  Counted cash (MMK)
                   <input
-                    type="number"
-                    min="0"
-                    inputMode="numeric"
-                    value={cashCounts[denomination] ?? ""}
-                    onChange={(event) => setCashCounts((current) => ({ ...current, [denomination]: event.target.value }))}
-                    placeholder="0"
+                    value={countedCash}
+                    onChange={(event) => setCountedCash(event.target.value)}
+                    inputMode="decimal"
+                    placeholder={denominationTotal ? String(denominationTotal) : "Enter drawer total"}
                     disabled={loading}
                   />
                 </label>
-              ))}
+                <label>
+                  {varianceNeedsNote ? "Close note (required for variance)" : "Close note"}
+                  <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Explain a variance if needed" disabled={loading} />
+                </label>
+                {closingVariance !== undefined && (
+                  <div className={`cash-shift-variance ${closingVariance === 0 ? "balanced" : closingVariance < 0 ? "short" : "over"}`}>
+                    <span>{closingVariance === 0 ? "Drawer balanced" : closingVariance < 0 ? "Short" : "Over"}</span>
+                    <strong>{formatMoney(Math.abs(closingVariance))}</strong>
+                  </div>
+                )}
+              </div>
+              <details className="cash-denomination-panel">
+                <summary>
+                  <span>Count by denomination</span>
+                  <strong>{formatMoney(denominationTotal)}</strong>
+                </summary>
+                <p>Optional. The total fills the counted-cash field unless you enter a different amount.</p>
+                <div className="cash-denomination-grid">
+                  {denominations.map((denomination) => (
+                    <label key={denomination}>
+                      <span>{formatMoney(denomination)}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={cashCounts[denomination] ?? ""}
+                        onChange={(event) => setCashCounts((current) => ({ ...current, [denomination]: event.target.value }))}
+                        placeholder="0"
+                        disabled={loading}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </details>
+              <div className="cash-shift-close-actions">
+                <button type="button" className="secondary-button" onClick={() => setCloseFormOpen(false)} disabled={loading}>Keep shift open</button>
+                <button type="button" onClick={() => void closeShift()} disabled={loading || !hasCountedCash}>
+                  <CircleDollarSign size={18} /> Confirm close shift
+                </button>
+              </div>
             </div>
-            <strong className="cash-denomination-total">Denomination total {formatMoney(denominationTotal)}</strong>
-          </div>
+          )}
 
           {managerCanRecordPayout && (
-            <section className="cash-payout-panel" aria-label="Manager cash drawer payout">
+            <details className="cash-payout-disclosure">
+              <summary>
+                <CircleDollarSign size={18} />
+                <span><strong>Cash payout</strong><small>Record cash that physically leaves this drawer</small></span>
+              </summary>
+              <section className="cash-payout-panel" aria-label="Manager cash drawer payout">
               <div className="cash-payout-heading">
                 <CircleDollarSign size={18} />
                 <div>
@@ -540,7 +585,8 @@ export function CashShiftPanel() {
                   </div>
                 </div>
               )}
-            </section>
+              </section>
+            </details>
           )}
         </div>
       ) : retainedShiftId ? (

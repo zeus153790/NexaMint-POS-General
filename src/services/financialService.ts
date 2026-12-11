@@ -60,8 +60,8 @@ interface PaymentRow {
 
 interface ProfitLossRow {
   currency: string;
-  start_date: string;
-  end_date: string;
+  report_start_date: string;
+  report_end_date: string;
   branch_id: string | null;
   net_sales_revenue: number | string;
   cost_of_goods_sold: number | string;
@@ -293,8 +293,8 @@ export async function getFinancialProfitLoss(
   return {
     data: {
       currency: row.currency,
-      startDate: row.start_date,
-      endDate: row.end_date,
+      startDate: row.report_start_date,
+      endDate: row.report_end_date,
       branchId: row.branch_id ?? undefined,
       netSalesRevenue: numberValue(row.net_sales_revenue),
       costOfGoodsSold: numberValue(row.cost_of_goods_sold),

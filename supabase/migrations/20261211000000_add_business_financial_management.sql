@@ -923,7 +923,7 @@ create or replace function public.get_financial_profit_loss(
   target_branch_id uuid default null
 )
 returns table (
-  currency text, start_date date, end_date date, branch_id uuid,
+  currency text, report_start_date date, report_end_date date, branch_id uuid,
   net_sales_revenue numeric, cost_of_goods_sold numeric, gross_profit numeric,
   gross_margin numeric, operating_expenses numeric, operating_profit numeric,
   other_income numeric, other_expenses numeric, net_profit_before_tax numeric,
