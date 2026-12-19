@@ -1285,6 +1285,67 @@ button:disabled {
   white-space: nowrap;
 }
 
+.product-csv-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.product-csv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.product-csv-actions .form-secondary-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.product-csv-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.product-csv-table {
+  max-height: 420px;
+}
+
+.product-csv-table table {
+  min-width: 640px;
+}
+
+.import-status-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.import-status-badge.ready {
+  background: rgba(15, 118, 110, 0.12);
+  color: var(--teal);
+}
+
+.import-status-badge.duplicate {
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+}
+
+.import-status-badge.error {
+  background: rgba(220, 38, 38, 0.12);
+  color: #991b1b;
+}
+
+.product-csv-table td > span.import-row-error {
+  color: #991b1b;
+  font-weight: 800;
+}
+
 .product-form-grid input:disabled {
   cursor: not-allowed;
   background: #eef2f7;
