@@ -40,6 +40,14 @@ Hosted Supabase automatically injects `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEYS
 
 The frontend calls this function only after a Supabase user with `app_metadata.role = "super_admin"` signs in.
 
+The function's CORS is an explicit allowlist, not `*`. Set the deployed POS origin as a function secret before provisioning from the browser, or browsers will block the call (the function still requires a super-admin JWT either way):
+
+```bash
+supabase secrets set ALLOWED_ORIGIN=https://your-pos-domain.example
+```
+
+Comma-separate multiple origins (for example production plus a preview domain). Never set `VITE_DEMO_MODE` on the deployed frontend: with Supabase env vars present it is ignored, and without them the app shows a setup-error screen rather than demo data.
+
 ## 4. Create Zeus Super Admin
 
 Create your owner/admin user in Supabase Auth. Then set `raw_app_meta_data.role` to `super_admin`.
