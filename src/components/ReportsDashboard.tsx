@@ -19,7 +19,7 @@ import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/o
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import type { OperatingExpense } from "../types/pos";
-import { formatDateTime, formatMoney } from "../utils/currency";
+import { formatDateTime, formatMoney, yangonBusinessDate } from "../utils/currency";
 
 type ReportRange = "daily" | "monthly" | "yearly" | "custom";
 
@@ -28,17 +28,6 @@ function percent(value: number) {
     return "0%";
   }
   return `${Math.round(value)}%`;
-}
-
-function yangonBusinessDate(date: Date) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Yangon",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
-  const valueFor = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${valueFor("year")}-${valueFor("month")}-${valueFor("day")}`;
 }
 
 function lastDayOfMonth(year: number, month: number) {
@@ -98,6 +87,7 @@ export function ReportsDashboard() {
   const counters = usePOSStore((state) => state.counters);
   const salesLedger = usePOSStore((state) => state.salesLedger);
   const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
+  const activityTruncated = usePOSStore((state) => state.activityTruncated);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
   const branches = usePOSStore((state) => state.branches);
@@ -572,6 +562,15 @@ export function ReportsDashboard() {
           </div>
         </header>
         <div className="owner-action-list">
+          {activityTruncated && (
+            <div className="owner-action warning">
+              <CircleAlert size={18} />
+              <span>
+                <strong>Report history is incomplete.</strong> This shop has more sales/stock history than the
+                app loads at once, so older periods may be missing from these totals. Recent days are unaffected.
+              </span>
+            </div>
+          )}
           {report.lowStock.length > 0 && (
             <div className="owner-action warning">
               <Boxes size={18} />
@@ -606,7 +605,7 @@ export function ReportsDashboard() {
               <span><strong>Filtered reports show gross profit.</strong> Net profit needs unallocated owner expenses, so it is shown only with all counters and categories selected.</span>
             </div>
           )}
-          {report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && report.canCalculateNetProfit && !filteredProfitScope && (
+          {!activityTruncated && report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && report.canCalculateNetProfit && !filteredProfitScope && (
             <div className="owner-action success">
               <TrendingUp size={18} />
               <span><strong>Today is clear.</strong> Stock alerts, sync queues, and the selected profit view do not need action.</span>
@@ -808,7 +807,7 @@ export function ReportsDashboard() {
             </div>
             <div>
               <span>Total stock quantity</span>
-              <strong>{report.totalStock.toLocaleString()}</strong>
+              <strong>{report.totalStock.toLocaleString("en-US")}</strong>
             </div>
             <div>
               <span>Low stock</span>

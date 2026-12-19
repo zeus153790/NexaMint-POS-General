@@ -10,7 +10,7 @@ import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import type { BusinessCalculation, BusinessTarget, BusinessTargetType } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatDateTime, formatMoney, yangonBusinessDate } from "../utils/currency";
 
 type ToolTab = "calculator" | "targets" | "history";
 type CalculationType = "margin_markup" | "break_even" | "target_sales";
@@ -28,14 +28,6 @@ function addDays(date: string, count: number) {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + count);
   return value.toISOString().slice(0, 10);
-}
-
-function todayInYangon() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Yangon", year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(new Date());
-  const get = (key: string) => parts.find((part) => part.type === key)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
 function csvSafe(value: string | number) {
@@ -62,7 +54,7 @@ function exportHistory(calculations: BusinessCalculation[], targets: BusinessTar
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `nexamint-business-tools-${todayInYangon()}.csv`;
+  anchor.download = `nexamint-business-tools-${yangonBusinessDate()}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -86,7 +78,7 @@ export function BusinessToolsPanel() {
     branchId: activeBranchId || "shared",
     type: "monthly_revenue" as BusinessTargetType,
     amount: "",
-    start: monthBounds(todayInYangon()).start
+    start: monthBounds(yangonBusinessDate()).start
   });
   const input = useMemo(() => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value)])) as Record<keyof typeof values, number>, [values]);
   const calculation = useMemo<{ valid: boolean; results: Record<string, number> }>(() => {
@@ -268,7 +260,7 @@ export function BusinessToolsPanel() {
     {tab === "history" && <section className="financial-section">
       <h2><History size={19} />Saved calculations</h2>
       {calculations.length ? <div className="business-history-list">{calculations.map((item) => <article key={item.id}>
-        <div><strong>{item.calculationName}</strong><small>{item.calculationType.replace(/_/g, " ")} · {new Date(item.createdAt).toLocaleString()}</small></div>
+        <div><strong>{item.calculationName}</strong><small>{item.calculationType.replace(/_/g, " ")} · {formatDateTime(item.createdAt)}</small></div>
         <span>{Object.entries(item.results).map(([key, value]) => `${key.replace(/([A-Z])/g, " $1")}: ${typeof value === "number" && !key.toLowerCase().includes("percent") ? formatMoney(value, item.currency) : key.toLowerCase().includes("percent") ? `${Number(value).toFixed(1)}%` : String(value)}`).join(" · ")}</span>
       </article>)}</div> : <p className="financial-empty">No saved calculations yet.</p>}
       <h2><ChartNoAxesCombined size={19} />Recent targets</h2>

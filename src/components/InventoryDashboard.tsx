@@ -7,7 +7,7 @@ import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
 import type { InventoryMovement, Supplier } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatDateTime, formatMoney } from "../utils/currency";
 
 type InventoryOperation = "receive" | "count" | "write_off";
 
@@ -254,7 +254,7 @@ export function InventoryDashboard() {
         <div>
           <Boxes size={20} />
           <span>Total stock quantity</span>
-          <strong>{totals.totalStock.toLocaleString()}</strong>
+          <strong>{totals.totalStock.toLocaleString("en-US")}</strong>
         </div>
         <div>
           <Boxes size={20} />
@@ -489,7 +489,7 @@ export function InventoryDashboard() {
               const supplierName = movement.supplierName ?? suppliers.find((supplier) => supplier.id === movement.supplierId)?.name;
               return (
                 <tr key={movement.id}>
-                  <td>{new Date(movement.createdAt).toLocaleString()}</td>
+                  <td>{formatDateTime(movement.createdAt)}</td>
                   <td>
                     <strong>{movement.productName}</strong>
                     <span>{movement.sku}</span>

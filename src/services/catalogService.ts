@@ -67,6 +67,53 @@ interface TransactionItemRow {
 export interface StoreActivity {
   inventoryMovements: InventoryMovement[];
   salesLedger: SalesLedgerEntry[];
+  /** True when either history hit ACTIVITY_ROW_CAP; reports may be incomplete. */
+  truncated?: boolean;
+}
+
+// PostgREST returns at most 1,000 rows per request by default, so activity
+// history must be paged explicitly or owner reports silently truncate.
+// The cap bounds payload/memory on slow connections; hitting it is surfaced
+// to the owner (StoreActivity.truncated) instead of failing silently.
+// Long term this should become a server-side aggregate RPC.
+export const ACTIVITY_PAGE_SIZE = 1000;
+export const ACTIVITY_ROW_CAP = 20000;
+
+export interface PageResult<Row> {
+  data: Row[] | null;
+  error: { message: string } | null;
+}
+
+/**
+ * Fetch rows page by page (range loop) until a short page or the cap.
+ * `fetchPage(from, to)` must return the inclusive range, ordered stably.
+ * When the cap is reached, one extra probe row distinguishes "exactly at
+ * the cap" from "more history exists" (truncated).
+ */
+export async function fetchAllPages<Row>(
+  fetchPage: (from: number, to: number) => PromiseLike<PageResult<Row>>,
+  pageSize: number = ACTIVITY_PAGE_SIZE,
+  cap: number = ACTIVITY_ROW_CAP
+): Promise<{ rows: Row[]; truncated: boolean; error?: string }> {
+  const rows: Row[] = [];
+  while (rows.length < cap) {
+    const from = rows.length;
+    const to = Math.min(from + pageSize, cap) - 1;
+    const result = await fetchPage(from, to);
+    if (result.error) {
+      return { rows, truncated: false, error: result.error.message };
+    }
+    const page = result.data ?? [];
+    rows.push(...page);
+    if (page.length < to - from + 1) {
+      return { rows, truncated: false };
+    }
+  }
+  const probe = await fetchPage(cap, cap);
+  if (probe.error) {
+    return { rows, truncated: false, error: probe.error.message };
+  }
+  return { rows, truncated: (probe.data ?? []).length > 0 };
 }
 
 export function isSupabaseUuid(value: string | undefined): value is string {
@@ -404,30 +451,40 @@ export async function listStoreActivity(
     return { activity: { inventoryMovements: [], salesLedger: [] } };
   }
 
-  const salesQuery = supabase
-      .from("transaction_items")
-      .select(
-        "id, transaction_id, store_id, product_id, product_name, sku, counter_id, quantity, line_total, line_cost, gross_profit, transactions!inner(id, local_id, created_at, status, branch_id)"
-      )
-      .eq("store_id", storeId)
-      .eq("transactions.status", "completed")
-      .order("created_at", { foreignTable: "transactions", ascending: false });
-  const movementsQuery = supabase
-      .from("inventory_movements")
-      .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, supplier_id, reference, reason, created_at, products(name, sku, counter_id, cost)")
-      .eq("store_id", storeId)
-      .order("created_at", { ascending: false });
-
+  const client = supabase;
+  const branchFilter = branchId && isSupabaseUuid(branchId) ? branchId : undefined;
+  // A fresh query builder per page: builders mutate, and .range() must be
+  // applied per request. Secondary id ordering keeps pages stable when
+  // many rows share a created_at timestamp.
   const [salesResult, movementsResult] = await Promise.all([
-    branchId && isSupabaseUuid(branchId) ? salesQuery.eq("transactions.branch_id", branchId) : salesQuery,
-    branchId && isSupabaseUuid(branchId) ? movementsQuery.eq("branch_id", branchId) : movementsQuery
+    fetchAllPages<TransactionItemRow>((from, to) => {
+      const query = client
+        .from("transaction_items")
+        .select(
+          "id, transaction_id, store_id, product_id, product_name, sku, counter_id, quantity, line_total, line_cost, gross_profit, transactions!inner(id, local_id, created_at, status, branch_id)"
+        )
+        .eq("store_id", storeId)
+        .eq("transactions.status", "completed")
+        .order("created_at", { foreignTable: "transactions", ascending: false })
+        .order("id", { ascending: false });
+      return (branchFilter ? query.eq("transactions.branch_id", branchFilter) : query).range(from, to);
+    }),
+    fetchAllPages<InventoryMovementRow>((from, to) => {
+      const query = client
+        .from("inventory_movements")
+        .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, supplier_id, reference, reason, created_at, products(name, sku, counter_id, cost)")
+        .eq("store_id", storeId)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
+      return (branchFilter ? query.eq("branch_id", branchFilter) : query).range(from, to);
+    })
   ]);
 
   if (salesResult.error || movementsResult.error) {
-    return { error: salesResult.error?.message ?? movementsResult.error?.message ?? "Could not load store activity." };
+    return { error: salesResult.error ?? movementsResult.error ?? "Could not load store activity." };
   }
 
-  const salesLedger = ((salesResult.data ?? []) as TransactionItemRow[]).flatMap((row) => {
+  const salesLedger = salesResult.rows.flatMap((row) => {
     const transaction = transactionForRow(row);
     if (!transaction) {
       return [];
@@ -456,7 +513,7 @@ export async function listStoreActivity(
     ];
   });
 
-  const inventoryMovements = ((movementsResult.data ?? []) as InventoryMovementRow[]).map((row) => {
+  const inventoryMovements = movementsResult.rows.map((row) => {
     const product = productForMovement(row);
     return {
       id: row.id,
@@ -479,5 +536,5 @@ export async function listStoreActivity(
     };
   });
 
-  return { activity: { salesLedger, inventoryMovements } };
+  return { activity: { salesLedger, inventoryMovements, truncated: salesResult.truncated || movementsResult.truncated } };
 }

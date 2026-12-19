@@ -43,7 +43,7 @@ function createInitialForm() {
     monthlyPrice: 70000,
     setupFee: 200000,
     trialDays: 30,
-    cashierPin: "1234",
+    cashierPin: "",
     ownerPassword: "",
     notes: ""
   };
@@ -313,7 +313,7 @@ export function OwnerAdminPanel() {
                 inputMode="numeric"
                 value={form.cashierPin}
                 onChange={(event) => setForm((current) => ({ ...current, cashierPin: event.target.value }))}
-                placeholder="Cashier PIN"
+                placeholder="Initial cashier PIN (4-12 digits)"
               />
             </label>
             <label>
