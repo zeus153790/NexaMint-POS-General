@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listStoreCashShifts } from "../services/cashShiftService";
 import type { CashShift } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
+import { useT } from "../i18n/language";
 
 interface CashShiftsDashboardProps {
   storeId: string;
@@ -11,6 +12,7 @@ interface CashShiftsDashboardProps {
 }
 
 export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashShiftsDashboardProps) {
+  const t = useT();
   const [shifts, setShifts] = useState<CashShift[]>([]);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -28,16 +30,16 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
         setShifts(result.shifts);
         setError("");
       } else {
-        setError(result.error ?? result.skippedReason ?? "Could not load cash shifts.");
+        setError(result.error ?? result.skippedReason ?? t("shiftsDash.loadFailed"));
       }
     } catch {
       if (requestSequence === refreshSequence.current) {
-        setError("Could not load cash shifts. Check the connection and retry.");
+        setError(t("shiftsDash.loadFailedRetry"));
       }
     } finally {
       if (requestSequence === refreshSequence.current) setLoading(false);
     }
-  }, [branchId, includeClosed, storeId, terminalToken]);
+  }, [branchId, includeClosed, storeId, t, terminalToken]);
 
   useEffect(() => {
     void refresh();
@@ -62,27 +64,27 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
     .reduce((total, shift) => total + (shift.expectedCash ?? shift.openingFloat), 0);
 
   return (
-    <section className="cash-shifts-dashboard" aria-label="Shop cash shifts">
+    <section className="cash-shifts-dashboard" aria-label={t("shiftsDash.title")}>
       <header className="cash-shifts-toolbar">
         <div>
-          <span className="section-eyebrow">Drawer control</span>
-          <h2>Cash shifts</h2>
-          <p>Shared shop status refreshes automatically. Each shift is closed from its assigned terminal.</p>
+          <span className="section-eyebrow">{t("shiftsDash.eyebrow")}</span>
+          <h2>{t("shiftsDash.title")}</h2>
+          <p>{t("shiftsDash.hint")}</p>
         </div>
         <div className="cash-shifts-actions">
-          <div className="segmented-control" role="group" aria-label="Shift records">
-            <button type="button" className={!includeClosed ? "active" : ""} onClick={() => setIncludeClosed(false)}>Open</button>
-            <button type="button" className={includeClosed ? "active" : ""} onClick={() => setIncludeClosed(true)}>History</button>
+          <div className="segmented-control" role="group" aria-label={t("shiftsDash.title")}>
+            <button type="button" className={!includeClosed ? "active" : ""} onClick={() => setIncludeClosed(false)}>{t("shiftsDash.open")}</button>
+            <button type="button" className={includeClosed ? "active" : ""} onClick={() => setIncludeClosed(true)}>{t("shiftsDash.history")}</button>
           </div>
           <button className="secondary-button" type="button" onClick={() => void refresh()} disabled={loading}>
-            <RefreshCw size={16} /> Refresh
+            <RefreshCw size={16} /> {t("common.refresh")}
           </button>
         </div>
       </header>
 
       <div className="cash-shifts-summary">
-        <div><span>Open shifts</span><strong>{activeCount}</strong></div>
-        <div><span>Expected cash in open drawers</span><strong>{formatMoney(expectedCash)}</strong></div>
+        <div><span>{t("shiftsDash.openShifts")}</span><strong>{activeCount}</strong></div>
+        <div><span>{t("shiftsDash.expectedInDrawers")}</span><strong>{formatMoney(expectedCash)}</strong></div>
       </div>
 
       {error && <p className="cash-shifts-error" role="alert">{error}</p>}
@@ -90,8 +92,8 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
         <div className="cash-shifts-empty">
           <CircleCheck size={22} />
           <div>
-            <strong>{includeClosed ? "No shift history" : "No open shifts"}</strong>
-            <span>{includeClosed ? "Closed shifts will appear here." : "A shift appears here as soon as a staff member opens a drawer."}</span>
+            <strong>{includeClosed ? t("shiftsDash.noHistory") : t("shiftsDash.noOpen")}</strong>
+            <span>{includeClosed ? t("shiftsDash.closedAppear") : t("shiftsDash.openAppear")}</span>
           </div>
         </div>
       )}
@@ -102,27 +104,27 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
             <article className="cash-shift-record" key={shift.id}>
               <div className="cash-shift-record-status">
                 {shift.status === "open" ? <Clock3 size={18} /> : <CircleCheck size={18} />}
-                <span className={shift.status === "open" ? "is-open" : "is-closed"}>{shift.status === "open" ? "Open" : "Closed"}</span>
+                <span className={shift.status === "open" ? "is-open" : "is-closed"}>{shift.status === "open" ? t("shiftsDash.statusOpen") : t("shiftsDash.statusClosed")}</span>
               </div>
               <div className="cash-shift-record-identity">
                 <strong>{shift.cashierName}</strong>
                 <span>{[shift.branchName, shift.terminalLabel].filter(Boolean).join(" · ")}</span>
               </div>
               <div className="cash-shift-record-time">
-                <span>Started {formatDateTime(shift.openedAt)}</span>
-                {shift.closedAt && <span>Closed {formatDateTime(shift.closedAt)}</span>}
+                <span>{t("shiftsDash.started", { time: formatDateTime(shift.openedAt) })}</span>
+                {shift.closedAt && <span>{t("shiftsDash.closedAt", { time: formatDateTime(shift.closedAt) })}</span>}
               </div>
               <div className="cash-shift-record-amounts">
-                <span>Expected <strong>{formatMoney(shift.expectedCash ?? shift.openingFloat)}</strong></span>
-                {shift.countedCash !== undefined && <span>Counted <strong>{formatMoney(shift.countedCash)}</strong></span>}
-                {shift.variance !== undefined && <span className={shift.variance === 0 ? "" : shift.variance < 0 ? "negative" : "positive"}>Variance <strong>{formatMoney(shift.variance)}</strong></span>}
+                <span>{t("shiftsDash.expected")} <strong>{formatMoney(shift.expectedCash ?? shift.openingFloat)}</strong></span>
+                {shift.countedCash !== undefined && <span>{t("shiftsDash.counted")} <strong>{formatMoney(shift.countedCash)}</strong></span>}
+                {shift.variance !== undefined && <span className={shift.variance === 0 ? "" : shift.variance < 0 ? "negative" : "positive"}>{t("shiftsDash.variance")} <strong>{formatMoney(shift.variance)}</strong></span>}
               </div>
               {shift.note && <p className="cash-shift-record-note">{shift.note}</p>}
             </article>
           ))}
         </div>
       )}
-      <p className="cash-shifts-updated">Updates every 20 seconds while this screen is open.</p>
+      <p className="cash-shifts-updated">{t("shiftsDash.updates")}</p>
     </section>
   );
 }
