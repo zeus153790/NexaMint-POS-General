@@ -62,7 +62,11 @@ function exportHistory(calculations: BusinessCalculation[], targets: BusinessTar
 export function BusinessToolsPanel() {
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
-  const branches = usePOSStore((state) => state.branches.filter((branch) => branch.isActive));
+  // Select the raw array (stable reference) and filter in useMemo.
+  // Filtering inside the Zustand selector returns a new array on every
+  // snapshot check, which makes React loop until it white-screens.
+  const allBranches = usePOSStore((state) => state.branches);
+  const branches = useMemo(() => allBranches.filter((branch) => branch.isActive), [allBranches]);
   const activeBranchId = usePOSStore((state) => state.activeBranchId);
   const storeId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
   const configured = isSupabaseConfigured && isSupabaseUuid(storeId);
