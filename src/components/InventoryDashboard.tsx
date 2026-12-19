@@ -1,5 +1,7 @@
 import { Boxes, ClipboardCheck, PackageMinus, PackagePlus, TrendingUp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../i18n/language";
+import type { StringKey, Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { listStoreSuppliers } from "../services/myanmarRetailService";
 import { queueCatalogOperation } from "../services/offlineQueue";
@@ -11,7 +13,26 @@ import { formatDateTime, formatMoney } from "../utils/currency";
 
 type InventoryOperation = "receive" | "count" | "write_off";
 
-const writeOffReasons = ["Damaged", "Expired", "Lost", "Personal use", "Other"];
+// The stored reason value stays canonical English (audit data); only the
+// preset button label follows the terminal language.
+const writeOffReasonOptions: Array<{ value: string; labelKey: StringKey }> = [
+  { value: "Damaged", labelKey: "stock.reasonDamaged" },
+  { value: "Expired", labelKey: "stock.reasonExpired" },
+  { value: "Lost", labelKey: "stock.reasonLost" },
+  { value: "Personal use", labelKey: "stock.reasonPersonalUse" },
+  { value: "Other", labelKey: "payout.catOther" }
+];
+
+function movementTypeLabel(type: InventoryMovement["movementType"], t: Translator) {
+  const labels: Record<InventoryMovement["movementType"], StringKey> = {
+    receive: "stock.movementReceive",
+    adjustment: "stock.movementAdjustment",
+    sale: "stock.movementSale",
+    return: "stock.movementReturn",
+    transfer: "stock.movementTransfer"
+  };
+  return t(labels[type]);
+}
 
 function numberFromInput(value: string) {
   if (!value.trim()) {
@@ -22,6 +43,7 @@ function numberFromInput(value: string) {
 }
 
 export function InventoryDashboard() {
+  const t = useT();
   const products = usePOSStore((state) => state.products);
   const inventoryMovements = usePOSStore((state) => state.inventoryMovements);
   const salesLedger = usePOSStore((state) => state.salesLedger);
@@ -126,9 +148,8 @@ export function InventoryDashboard() {
     : selectedProduct?.cost ?? 0;
 
   const queueAndSyncMovement = async (movement: InventoryMovement, actionLabel: string) => {
-    let syncNote = `${actionLabel} locally.`;
     if (!isSupabaseConfigured || !movement.storeId || !isSupabaseUuid(movement.storeId)) {
-      return `${syncNote} This shop is currently running in local mode.`;
+      return t("stock.noteLocalOnly", { action: actionLabel });
     }
 
     try {
@@ -143,17 +164,18 @@ export function InventoryDashboard() {
 
       if (!forceOffline && navigator.onLine) {
         const result = await syncQueuedCatalogOperations(movement.storeId);
-        syncNote = result.failed || result.skippedReason || result.synced === 0
-          ? `${actionLabel} locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
-          : `${actionLabel} and synced.`;
-      } else {
-        syncNote = `${actionLabel} locally and queued for Supabase.`;
+        return result.failed || result.skippedReason || result.synced === 0
+          ? t("stock.noteQueuedError", {
+              action: actionLabel,
+              message: result.lastError ?? t("owner.syncRetryLater")
+            })
+          : t("stock.noteSynced", { action: actionLabel });
       }
+      return t("stock.noteQueued", { action: actionLabel });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Local queue unavailable.";
-      syncNote = `${actionLabel} locally. Could not queue the Supabase sync: ${message}`;
+      const message = error instanceof Error ? error.message : t("owner.localQueueUnavailable");
+      return t("stock.noteQueueFailed", { action: actionLabel, message });
     }
-    return syncNote;
   };
 
   const submitOperation = async () => {
@@ -162,51 +184,51 @@ export function InventoryDashboard() {
     }
 
     if (!selectedProduct) {
-      setNote("Create a product before recording inventory activity.");
+      setNote(t("stock.createProductFirst"));
       return;
     }
 
-    let actionLabel = "Stock updated";
+    let actionLabel = t("stock.actionUpdated");
 
     if (operation === "receive") {
       if (!Number.isFinite(inputQuantity) || inputQuantity <= 0 || !Number.isFinite(inputUnitCost) || inputUnitCost < 0) {
-        setNote("Enter a positive received quantity and a valid unit cost.");
+        setNote(t("stock.invalidReceive"));
         return;
       }
-      actionLabel = `${selectedProduct.name} received. Estimated weighted cost ${formatMoney(predictedWeightedCost)}.`;
+      actionLabel = t("stock.actionReceived", { name: selectedProduct.name, cost: formatMoney(predictedWeightedCost) });
     } else if (operation === "count") {
       if (!Number.isFinite(inputQuantity) || inputQuantity < 0) {
-        setNote("Enter the actual quantity counted on the shelf.");
+        setNote(t("stock.enterCounted"));
         return;
       }
       if (inputQuantity === selectedProduct.stock) {
-        setNote(`${selectedProduct.name} already matches the counted quantity. No stock movement was recorded.`);
+        setNote(t("stock.countMatches", { name: selectedProduct.name }));
         return;
       }
       if (!reason.trim()) {
-        setNote("Add a count note before posting a stock difference.");
+        setNote(t("stock.countNoteRequired"));
         return;
       }
-      actionLabel = `${selectedProduct.name} count posted (${countDelta > 0 ? "+" : ""}${countDelta} units).`;
+      actionLabel = t("stock.actionCounted", { name: selectedProduct.name, delta: `${countDelta > 0 ? "+" : ""}${countDelta}` });
     } else {
       if (!Number.isFinite(inputQuantity) || inputQuantity <= 0) {
-        setNote("Enter the quantity to write off.");
+        setNote(t("stock.enterWriteOffQty"));
         return;
       }
       if (inputQuantity > selectedProduct.stock) {
-        setNote(`Only ${selectedProduct.stock} units are available at this branch.`);
+        setNote(t("stock.onlyAvailable", { count: selectedProduct.stock }));
         return;
       }
       if (!reason.trim()) {
-        setNote("Choose or enter a reason before recording a write-off.");
+        setNote(t("stock.writeOffReasonRequired"));
         return;
       }
-      actionLabel = `${selectedProduct.name} write-off recorded.`;
+      actionLabel = t("stock.actionWriteOff", { name: selectedProduct.name });
     }
 
     submissionInFlightRef.current = true;
     setIsSubmitting(true);
-    setNote("Recording stock activity...");
+    setNote(t("stock.recordingNote"));
     try {
       const movement =
         operation === "receive"
@@ -224,7 +246,7 @@ export function InventoryDashboard() {
             : adjustStock(selectedProduct.id, -inputQuantity, reason.trim());
 
       if (!movement) {
-        setNote("Stock update failed. Refresh the shop catalog and try again.");
+        setNote(t("stock.updateFailed"));
         return;
       }
 
@@ -245,45 +267,45 @@ export function InventoryDashboard() {
       <section className="inventory-valuation" aria-labelledby="inventory-valuation-title">
         <header className="inventory-section-heading">
           <div>
-            <span>Inventory health</span>
-            <h2 id="inventory-valuation-title">Current stock valuation</h2>
+            <span>{t("owner.inventoryHealth")}</span>
+            <h2 id="inventory-valuation-title">{t("stock.valuationTitle")}</h2>
           </div>
-          <p>Potential values use current cost and selling price. They are not completed-sale profit.</p>
+          <p>{t("stock.valuationNote")}</p>
         </header>
       <div className="inventory-valuation-grid">
         <div>
           <Boxes size={20} />
-          <span>Total stock quantity</span>
+          <span>{t("owner.totalStockQuantity")}</span>
           <strong>{totals.totalStock.toLocaleString("en-US")}</strong>
         </div>
         <div>
           <Boxes size={20} />
-          <span>Inventory cost value</span>
-          <strong title="Current available quantity multiplied by current unit cost">{formatMoney(totals.inventoryCost)}</strong>
+          <span>{t("owner.inventoryCostValue")}</span>
+          <strong title={t("stock.costValueTitle")}>{formatMoney(totals.inventoryCost)}</strong>
         </div>
         <div>
           <Boxes size={20} />
-          <span>Inventory retail value</span>
-          <strong title="Current available quantity multiplied by current selling price">{formatMoney(totals.inventoryRetail)}</strong>
+          <span>{t("owner.inventoryRetailValue")}</span>
+          <strong title={t("stock.retailValueTitle")}>{formatMoney(totals.inventoryRetail)}</strong>
         </div>
         <div>
           <TrendingUp size={20} />
-          <span>Potential gross profit</span>
-          <strong title="Inventory retail value minus inventory cost value">{formatMoney(totals.potentialGrossProfit)}</strong>
+          <span>{t("owner.potentialGrossProfit")}</span>
+          <strong title={t("stock.potentialTitle")}>{formatMoney(totals.potentialGrossProfit)}</strong>
         </div>
         <div>
           <TrendingUp size={20} />
-          <span>Stock margin</span>
-          <strong title="Potential gross profit divided by inventory retail value">{totals.stockMargin}%</strong>
+          <span>{t("owner.stockMargin")}</span>
+          <strong title={t("stock.marginTitle")}>{totals.stockMargin}%</strong>
         </div>
         <div>
           <Boxes size={20} />
-          <span>Low stock</span>
+          <span>{t("owner.lowStock")}</span>
           <strong>{totals.lowStock.length}</strong>
         </div>
         <div>
           <PackageMinus size={20} />
-          <span>Out of stock</span>
+          <span>{t("sell.outOfStock")}</span>
           <strong>{totals.outOfStock.length}</strong>
         </div>
       </div>
@@ -293,30 +315,30 @@ export function InventoryDashboard() {
         <article className="inventory-panel inventory-operation-panel">
           <header>
             <PackagePlus size={20} />
-            <strong>Inventory operations</strong>
+            <strong>{t("stock.operations")}</strong>
           </header>
 
-          <div className="inventory-operation-tabs" aria-label="Inventory operation">
+          <div className="inventory-operation-tabs" aria-label={t("stock.operationLabel")}>
             <button className={operation === "receive" ? "active" : ""} type="button" onClick={() => setOperation("receive")} disabled={isSubmitting}>
               <PackagePlus size={16} />
-              Receive
+              {t("stock.receive")}
             </button>
             <button className={operation === "count" ? "active" : ""} type="button" onClick={() => setOperation("count")} disabled={isSubmitting}>
               <ClipboardCheck size={16} />
-              Stock count
+              {t("stock.count")}
             </button>
             <button className={operation === "write_off" ? "active" : ""} type="button" onClick={() => setOperation("write_off")} disabled={isSubmitting}>
               <PackageMinus size={16} />
-              Write-off
+              {t("stock.writeOff")}
             </button>
           </div>
 
           <label className="inventory-product-field">
-            <span>Product</span>
+            <span>{t("owner.product")}</span>
             <select value={selectedProduct?.id ?? ""} onChange={(event) => setSelectedProductId(event.target.value)} disabled={isSubmitting}>
               {products.map((product) => (
                 <option key={product.id} value={product.id}>
-                  {product.name} · {product.sku} · stock {product.stock}
+                  {t("stock.productOption", { name: product.name, sku: product.sku, stock: product.stock })}
                 </option>
               ))}
             </select>
@@ -325,15 +347,15 @@ export function InventoryDashboard() {
           {selectedProduct && (
             <div className="inventory-context">
               <div>
-                <span>Available now</span>
+                <span>{t("stock.availableNow")}</span>
                 <strong>{selectedProduct.stock}</strong>
               </div>
               <div>
-                <span>Current cost</span>
+                <span>{t("stock.currentCost")}</span>
                 <strong>{formatMoney(selectedProduct.cost)}</strong>
               </div>
               <div>
-                <span>Low-stock alert</span>
+                <span>{t("products.lowStockAlert")}</span>
                 <strong>{selectedProduct.lowStockThreshold}</strong>
               </div>
             </div>
@@ -341,7 +363,7 @@ export function InventoryDashboard() {
 
           <div className="inventory-operation-fields">
             <label>
-              <span>{operation === "count" ? "Actual quantity counted" : operation === "write_off" ? "Quantity to remove" : "Quantity received"}</span>
+              <span>{operation === "count" ? t("stock.qtyCounted") : operation === "write_off" ? t("stock.qtyRemove") : t("stock.qtyReceived")}</span>
               <input
                 inputMode="decimal"
                 type="number"
@@ -349,13 +371,13 @@ export function InventoryDashboard() {
                 step="any"
                 value={quantity}
                 onChange={(event) => setQuantity(event.target.value)}
-                placeholder={operation === "count" ? "Count on shelf" : "0"}
+                placeholder={operation === "count" ? t("stock.countOnShelf") : "0"}
                 disabled={isSubmitting}
               />
             </label>
             {operation === "receive" && (
               <label>
-                <span>Unit cost paid</span>
+                <span>{t("stock.unitCostPaid")}</span>
                 <input
                   inputMode="decimal"
                   type="number"
@@ -363,22 +385,22 @@ export function InventoryDashboard() {
                   step="any"
                   value={unitCost}
                   onChange={(event) => setUnitCost(event.target.value)}
-                  placeholder="Cost per unit"
+                  placeholder={t("stock.costPerUnit")}
                   disabled={isSubmitting}
                 />
               </label>
             )}
             {operation === "receive" && (
               <label>
-                <span>Invoice / delivery ref</span>
-                <input value={reference} maxLength={120} onChange={(event) => setReference(event.target.value)} placeholder="Optional reference" disabled={isSubmitting} />
+                <span>{t("stock.invoiceRef")}</span>
+                <input value={reference} maxLength={120} onChange={(event) => setReference(event.target.value)} placeholder={t("stock.optionalReference")} disabled={isSubmitting} />
               </label>
             )}
             {operation === "receive" && (
               <label>
-                <span>Supplier</span>
+                <span>{t("owner.supplier")}</span>
                 <select value={supplierId} onChange={(event) => setSupplierId(event.target.value)} disabled={isSubmitting || !suppliers.length}>
-                  <option value="">No supplier selected</option>
+                  <option value="">{t("stock.noSupplier")}</option>
                   {suppliers.map((supplier) => (
                     <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
                   ))}
@@ -386,12 +408,12 @@ export function InventoryDashboard() {
               </label>
             )}
             <label className={operation === "receive" ? "inventory-note-field" : ""}>
-              <span>{operation === "write_off" ? "Write-off reason" : operation === "count" ? "Count note" : "Note"}</span>
+              <span>{operation === "write_off" ? t("stock.writeOffReason") : operation === "count" ? t("stock.countNote") : t("payout.note")}</span>
               <input
                 value={reason}
                 maxLength={500}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder={operation === "write_off" ? "Why is stock leaving?" : operation === "count" ? "Why does the count differ?" : "Optional note"}
+                placeholder={operation === "write_off" ? t("stock.writeOffWhy") : operation === "count" ? t("stock.countWhy") : t("stock.optionalNote")}
                 required={operationNeedsReason}
                 aria-required={operationNeedsReason}
                 disabled={isSubmitting}
@@ -400,10 +422,10 @@ export function InventoryDashboard() {
           </div>
 
           {operation === "write_off" && (
-            <div className="inventory-reason-presets" aria-label="Write-off reason">
-              {writeOffReasons.map((preset) => (
-                <button key={preset} type="button" className={reason === preset ? "active" : ""} onClick={() => setReason(preset)} disabled={isSubmitting}>
-                  {preset}
+            <div className="inventory-reason-presets" aria-label={t("stock.writeOffReason")}>
+              {writeOffReasonOptions.map((preset) => (
+                <button key={preset.value} type="button" className={reason === preset.value ? "active" : ""} onClick={() => setReason(preset.value)} disabled={isSubmitting}>
+                  {t(preset.labelKey)}
                 </button>
               ))}
             </div>
@@ -411,19 +433,23 @@ export function InventoryDashboard() {
 
           {selectedProduct && operation === "receive" && Number.isFinite(inputQuantity) && inputQuantity > 0 && Number.isFinite(inputUnitCost) && inputUnitCost >= 0 && (
             <p className="inventory-operation-preview">
-              {inputQuantity} received at {formatMoney(inputUnitCost)}. Estimated weighted cost: <strong>{formatMoney(predictedWeightedCost)}</strong>. The final cost refreshes after Supabase syncs.
+              {t("stock.receivePreview", {
+                quantity: inputQuantity,
+                cost: formatMoney(inputUnitCost),
+                weighted: formatMoney(predictedWeightedCost)
+              })}
             </p>
           )}
           {selectedProduct && operation === "count" && Number.isFinite(inputQuantity) && inputQuantity >= 0 && (
             <p className="inventory-operation-preview">
-              Count difference: <strong>{countDelta > 0 ? "+" : ""}{countDelta}</strong> units.
+              {t("stock.countDifference", { delta: `${countDelta > 0 ? "+" : ""}${countDelta}` })}
             </p>
           )}
 
           <div className="inventory-actions">
             <button type="button" className="inventory-submit" onClick={() => void submitOperation()} disabled={!selectedProduct || isSubmitting}>
               {operation === "receive" ? <PackagePlus size={18} /> : operation === "count" ? <ClipboardCheck size={18} /> : <PackageMinus size={18} />}
-              {isSubmitting ? "Recording..." : operation === "receive" ? "Receive stock" : operation === "count" ? "Post stock count" : "Record write-off"}
+              {isSubmitting ? t("stock.recording") : operation === "receive" ? t("stock.receiveStock") : operation === "count" ? t("stock.postCount") : t("stock.recordWriteOff")}
             </button>
           </div>
           {note && <p className="admin-provision-note">{note}</p>}
@@ -432,7 +458,7 @@ export function InventoryDashboard() {
         <article className="inventory-panel">
           <header>
             <TrendingUp size={20} />
-            <strong>Top gross profit</strong>
+            <strong>{t("stock.topGrossProfit")}</strong>
           </header>
           <div className="profit-list">
             {profitByProduct.length ? (
@@ -440,11 +466,11 @@ export function InventoryDashboard() {
                 <div key={item.name}>
                   <span>{item.name}</span>
                   <strong>{formatMoney(item.profit)}</strong>
-                  <small>{item.quantity} sold · {formatMoney(item.revenue)} sales</small>
+                  <small>{t("stock.soldSales", { quantity: item.quantity, revenue: formatMoney(item.revenue) })}</small>
                 </div>
               ))
             ) : (
-              <p className="empty-note">No completed sales yet.</p>
+              <p className="empty-note">{t("stock.noCompletedSales")}</p>
             )}
           </div>
         </article>
@@ -452,7 +478,7 @@ export function InventoryDashboard() {
         <article className="inventory-panel">
           <header>
             <Boxes size={20} />
-            <strong>Low stock</strong>
+            <strong>{t("owner.lowStock")}</strong>
           </header>
           <div className="profit-list">
             {totals.lowStock.length ? (
@@ -460,11 +486,11 @@ export function InventoryDashboard() {
                 <div key={product.id}>
                   <span>{product.name}</span>
                   <strong>{product.stock}</strong>
-                  <small>Alert at {product.lowStockThreshold}</small>
+                  <small>{t("owner.alertAt", { count: product.lowStockThreshold })}</small>
                 </div>
               ))
             ) : (
-              <p className="empty-note">No low-stock products.</p>
+              <p className="empty-note">{t("stock.noLowStock")}</p>
             )}
           </div>
         </article>
@@ -474,14 +500,14 @@ export function InventoryDashboard() {
         <table>
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Product</th>
-              <th>Type</th>
-              <th>Qty</th>
-              <th>Receipt cost</th>
-              <th>After</th>
-              <th>Reason</th>
-              <th>Reference</th>
+              <th>{t("owner.time")}</th>
+              <th>{t("owner.product")}</th>
+              <th>{t("stock.type")}</th>
+              <th>{t("owner.qty")}</th>
+              <th>{t("stock.receiptCost")}</th>
+              <th>{t("stock.after")}</th>
+              <th>{t("owner.reason")}</th>
+              <th>{t("payout.reference")}</th>
             </tr>
           </thead>
           <tbody>
@@ -494,7 +520,7 @@ export function InventoryDashboard() {
                     <strong>{movement.productName}</strong>
                     <span>{movement.sku}</span>
                   </td>
-                  <td>{movement.movementType}</td>
+                  <td>{movementTypeLabel(movement.movementType, t)}</td>
                   <td className={movement.quantityChange < 0 ? "table-low" : ""}>{movement.quantityChange > 0 ? "+" : ""}{movement.quantityChange}</td>
                   <td>{movement.movementType === "receive" ? formatMoney(movement.unitCost) : "--"}</td>
                   <td>{movement.quantityAfter}</td>
@@ -508,7 +534,7 @@ export function InventoryDashboard() {
             })}
             {!inventoryMovements.length && (
               <tr>
-                <td colSpan={8} className="empty-note">Stock activity will appear here after receiving, counting, or selling an item.</td>
+                <td colSpan={8} className="empty-note">{t("stock.activityEmpty")}</td>
               </tr>
             )}
           </tbody>

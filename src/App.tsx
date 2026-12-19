@@ -176,14 +176,23 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
   }
 };
 
-// Cashier-facing view headers come from the dictionary; owner/admin view
-// headers above stay English until those panels are translated.
+// View headers come from the dictionary so the workspace header follows the
+// terminal language; viewMeta above remains the English fallback.
 const cashierViewMetaKeys: Partial<Record<View, { eyebrow: StringKey; title: StringKey; description: StringKey }>> = {
   pos: { eyebrow: "view.posEyebrow", title: "view.posTitle", description: "view.posDescription" },
   orders: { eyebrow: "view.ordersEyebrow", title: "view.ordersTitle", description: "view.ordersDescription" },
   returns: { eyebrow: "view.returnsEyebrow", title: "view.returnsTitle", description: "view.returnsDescription" },
   sync: { eyebrow: "view.syncEyebrow", title: "view.syncTitle", description: "view.syncDescription" },
-  shifts: { eyebrow: "view.shiftsEyebrow", title: "view.shiftsTitle", description: "view.shiftsDescription" }
+  shifts: { eyebrow: "view.shiftsEyebrow", title: "view.shiftsTitle", description: "view.shiftsDescription" },
+  products: { eyebrow: "view.productsEyebrow", title: "view.productsTitle", description: "view.productsDescription" },
+  inventory: { eyebrow: "view.inventoryEyebrow", title: "view.inventoryTitle", description: "view.inventoryDescription" },
+  reports: { eyebrow: "view.reportsEyebrow", title: "view.reportsTitle", description: "view.reportsDescription" },
+  financial: { eyebrow: "view.financialEyebrow", title: "view.financialTitle", description: "view.financialDescription" },
+  tools: { eyebrow: "view.toolsEyebrow", title: "view.toolsTitle", description: "view.toolsDescription" },
+  team: { eyebrow: "view.teamEyebrow", title: "view.teamTitle", description: "view.teamDescription" },
+  branches: { eyebrow: "view.branchesEyebrow", title: "view.branchesTitle", description: "view.branchesDescription" },
+  settings: { eyebrow: "view.settingsEyebrow", title: "view.settingsTitle", description: "view.settingsDescription" },
+  admin: { eyebrow: "view.adminEyebrow", title: "view.adminTitle", description: "view.adminDescription" }
 };
 
 function cartChanged(before: CartItem[], after: CartItem[]) {
@@ -902,7 +911,10 @@ function App() {
                   onClick={() => setActiveView(item.id)}
                 >
                   <Icon size={18} />
-                  <span>{t(item.labelKey)}</span>
+                  <span className="nav-label-long">{t(item.labelKey)}</span>
+                  <span className="nav-label-short">
+                    {t(item.labelKey.replace("nav.", "navShort.") as StringKey)}
+                  </span>
                 </button>
               );
             })}

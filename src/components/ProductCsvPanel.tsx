@@ -1,5 +1,6 @@
 import { Download, FileSpreadsheet, FileUp, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { useT } from "../i18n/language";
 import { isSupabaseUuid } from "../services/catalogService";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -44,6 +45,7 @@ interface ImportResult {
 }
 
 export function ProductCsvPanel() {
+  const t = useT();
   const products = usePOSStore((state) => state.products);
   const counters = usePOSStore((state) => state.counters);
   const activeCounterId = usePOSStore((state) => state.activeCounterId);
@@ -82,7 +84,7 @@ export function ProductCsvPanel() {
     if (file.size > MAX_FILE_BYTES) {
       setPlan({
         rows: [],
-        fileError: `This file is ${(file.size / 1024 / 1024).toFixed(1)} MB. Import a CSV under 10 MB (at most ${MAX_IMPORT_ROWS.toLocaleString()} product rows).`,
+        fileError: t("csv.fileTooLarge", { size: (file.size / 1024 / 1024).toFixed(1), max: MAX_IMPORT_ROWS.toLocaleString() }),
         fileWarnings: [],
         blankRowsSkipped: 0,
         readyCount: 0,
@@ -111,7 +113,7 @@ export function ProductCsvPanel() {
       freshPlan.errorCount !== plan.errorCount
     ) {
       setPlan(freshPlan);
-      setPlanStaleNote("The catalog changed since this preview was made, so the counts were refreshed. Review and confirm again.");
+      setPlanStaleNote(t("csv.catalogChanged"));
       return;
     }
     const readyInputs = freshPlan.rows.flatMap((row) =>
@@ -152,28 +154,31 @@ export function ProductCsvPanel() {
             });
             queued += 1;
             if (queued % 250 === 0) {
-              setProgress(`Saved ${created.length} products locally. Queued ${queued} of ${created.length} for sync…`);
+              setProgress(t("csv.progressQueued", { created: created.length, queued }));
               await new Promise((resolve) => setTimeout(resolve, 0));
             }
           } catch (error) {
-            queueError = error instanceof Error ? error.message : "Local queue unavailable.";
+            queueError = error instanceof Error ? error.message : t("owner.localQueueUnavailable");
             break;
           }
         }
       }
 
-      let note = `${created.length} product${created.length === 1 ? "" : "s"} created locally.`;
+      let note = t("csv.createdLocally", { count: created.length });
       if (queueError) {
-        note += ` Could not queue the Supabase sync: ${queueError}`;
+        note = t("csv.createdQueueFailed", { count: created.length, message: queueError });
       } else if (queued > 0 && storeId) {
         if (!forceOffline && navigator.onLine) {
-          setProgress(`Syncing ${queued} products to Supabase…`);
+          setProgress(t("csv.progressSyncing", { count: queued }));
           const sync = await syncQueuedCatalogOperations(storeId);
           note = sync.failed || sync.skippedReason || sync.synced === 0
-            ? `${created.length} products are saved locally and queued for Supabase. ${sync.lastError ?? sync.skippedReason ?? "Sync will retry later."}`
-            : `${created.length} products created and synced.`;
+            ? t("csv.savedQueued", {
+                count: created.length,
+                message: sync.lastError ?? sync.skippedReason ?? t("owner.syncRetryLater")
+              })
+            : t("csv.createdSynced", { count: created.length });
         } else {
-          note = `${created.length} products are saved locally and queued for Supabase.`;
+          note = t("csv.savedQueuedPlain", { count: created.length });
         }
       }
 
@@ -203,14 +208,15 @@ export function ProductCsvPanel() {
     <article className="product-create-panel product-csv-panel">
       <header>
         <FileSpreadsheet size={20} />
-        <strong>Import / export products (CSV)</strong>
+        <strong>{t("csv.title")}</strong>
       </header>
       <p className="product-csv-help">
-        Export the full catalog, or import new products from a spreadsheet (up to {MAX_IMPORT_ROWS.toLocaleString()} rows).
-        Import only creates: a row whose SKU, barcode, or QR code already exists is skipped and reported — existing
-        products are never overwritten. Edit prices in the product list and change stock in the Stock workspace.
-        Rows without a counter go to {defaultCounterName ? `the ${defaultCounterName} counter` : "the selected counter"}.
-        Variants and batch/serial tracking are not part of the CSV.
+        {t("csv.help", {
+          max: MAX_IMPORT_ROWS.toLocaleString(),
+          counter: defaultCounterName
+            ? t("csv.counterNamed", { name: defaultCounterName })
+            : t("csv.selectedCounter")
+        })}
       </p>
       <div className="product-csv-actions">
         <button
@@ -220,7 +226,7 @@ export function ProductCsvPanel() {
           onClick={() => downloadCsv(`nexamint-products-${todayInYangon()}.csv`, productsToCsv(products, counters))}
         >
           <Download size={17} />
-          Export all {products.length} products
+          {t("csv.exportAll", { count: products.length })}
         </button>
         <button
           className="form-secondary-action"
@@ -229,7 +235,7 @@ export function ProductCsvPanel() {
           onClick={() => downloadCsv("nexamint-product-import-template.csv", productCsvTemplate(defaultCounterName))}
         >
           <Download size={17} />
-          Download template
+          {t("csv.downloadTemplate")}
         </button>
         <button
           className="form-secondary-action"
@@ -238,7 +244,7 @@ export function ProductCsvPanel() {
           onClick={() => fileInputRef.current?.click()}
         >
           <FileUp size={17} />
-          Choose CSV to import
+          {t("csv.chooseFile")}
         </button>
         <input
           ref={fileInputRef}
@@ -252,11 +258,20 @@ export function ProductCsvPanel() {
       {plan && (
         <div className="product-csv-preview">
           <p className="admin-provision-note">
-            {fileName}: {plan.readyCount} ready to import, {plan.duplicateCount} duplicate
-            {plan.duplicateCount === 1 ? "" : "s"} to skip, {plan.errorCount} row
-            {plan.errorCount === 1 ? "" : "s"} with errors
-            {plan.blankRowsSkipped ? `, ${plan.blankRowsSkipped} blank row${plan.blankRowsSkipped === 1 ? "" : "s"} ignored` : ""}.
-            Nothing has been imported yet — review below, then confirm.
+            {plan.blankRowsSkipped
+              ? t("csv.previewSummaryBlank", {
+                  file: fileName,
+                  ready: plan.readyCount,
+                  duplicates: plan.duplicateCount,
+                  errors: plan.errorCount,
+                  blank: plan.blankRowsSkipped
+                })
+              : t("csv.previewSummary", {
+                  file: fileName,
+                  ready: plan.readyCount,
+                  duplicates: plan.duplicateCount,
+                  errors: plan.errorCount
+                })}
           </p>
           {planStaleNote && <p className="admin-provision-note error">{planStaleNote}</p>}
           {plan.fileWarnings.map((warning) => (
@@ -269,12 +284,12 @@ export function ProductCsvPanel() {
               <table>
                 <thead>
                   <tr>
-                    <th>Row</th>
-                    <th>Product</th>
-                    <th>SKU / barcode</th>
-                    <th>Price</th>
-                    <th>Stock</th>
-                    <th>Status</th>
+                    <th>{t("csv.row")}</th>
+                    <th>{t("owner.product")}</th>
+                    <th>{t("csv.skuBarcode")}</th>
+                    <th>{t("sell.price")}</th>
+                    <th>{t("nav.stock")}</th>
+                    <th>{t("owner.status")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -282,18 +297,18 @@ export function ProductCsvPanel() {
                     <tr key={row.rowNumber}>
                       <td>{row.rowNumber}</td>
                       <td>
-                        <strong>{row.name || "(no name)"}</strong>
+                        <strong>{row.name || t("csv.noName")}</strong>
                         {row.input?.nameMm && <span>{row.input.nameMm}</span>}
                       </td>
                       <td>
                         <strong>{row.sku || "—"}</strong>
-                        <span>{row.barcode || "No barcode"}</span>
+                        <span>{row.barcode || t("csv.noBarcode")}</span>
                       </td>
                       <td>{row.priceText || "—"}</td>
                       <td>{row.stockText || "0"}</td>
                       <td>
                         <span className={`import-status-badge ${row.status}`}>
-                          {row.status === "ready" ? "Ready" : row.status === "duplicate" ? "Duplicate — skip" : "Error — skip"}
+                          {row.status === "ready" ? t("sync.ready") : row.status === "duplicate" ? t("csv.duplicateSkip") : t("csv.errorSkip")}
                         </span>
                         {row.duplicateReason && <span>{row.duplicateReason}</span>}
                         {row.errors.map((error) => (
@@ -311,7 +326,7 @@ export function ProductCsvPanel() {
           )}
           {plan.rows.length > PREVIEW_ROW_LIMIT && (
             <p className="product-csv-help">
-              Showing the first {PREVIEW_ROW_LIMIT} of {plan.rows.length.toLocaleString()} rows. The counts above cover the whole file.
+              {t("csv.showingFirst", { shown: PREVIEW_ROW_LIMIT, total: plan.rows.length.toLocaleString() })}
             </p>
           )}
 
@@ -323,11 +338,11 @@ export function ProductCsvPanel() {
               onClick={() => void applyImport()}
             >
               <FileUp size={18} />
-              {applying ? "Importing…" : `Import ${plan.readyCount} product${plan.readyCount === 1 ? "" : "s"}`}
+              {applying ? t("csv.importing") : t("csv.importCount", { count: plan.readyCount })}
             </button>
             <button className="form-secondary-action" type="button" disabled={applying} onClick={resetImport}>
               <X size={18} />
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
           {progress && <p className="admin-provision-note">{progress}</p>}
@@ -336,9 +351,20 @@ export function ProductCsvPanel() {
 
       {result && (
         <p className="admin-provision-note">
-          Import finished: {result.created} created, {result.duplicatesSkipped} duplicates skipped,{" "}
-          {result.errorRowsSkipped} error rows skipped
-          {result.failed ? `, ${result.failed} failed` : ""}. {result.note}
+          {result.failed
+            ? t("csv.resultSummaryFailed", {
+                created: result.created,
+                duplicates: result.duplicatesSkipped,
+                errors: result.errorRowsSkipped,
+                failed: result.failed,
+                note: result.note
+              })
+            : t("csv.resultSummary", {
+                created: result.created,
+                duplicates: result.duplicatesSkipped,
+                errors: result.errorRowsSkipped,
+                note: result.note
+              })}
         </p>
       )}
     </article>

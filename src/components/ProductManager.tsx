@@ -1,6 +1,8 @@
 import { Boxes, Layers3, Pencil, Plus, ScanLine, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
+import { useT } from "../i18n/language";
+import type { Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -71,24 +73,25 @@ function productToForm(product: Product): ReturnType<typeof emptyProductForm> {
   };
 }
 
-function trackingModelLabel(modes: TrackingMode[]) {
+function trackingModelLabel(modes: TrackingMode[], t: Translator) {
   const activeModes = modes.filter((mode) => mode !== "simple");
   if (!activeModes.length) {
-    return "Standard";
+    return t("products.trackingStandard");
   }
   if (activeModes.includes("batch") || activeModes.includes("expiry")) {
-    return "Batch / expiry";
+    return t("products.trackingBatchExpiry");
   }
   if (activeModes.includes("serial") || activeModes.includes("warranty")) {
-    return "Serial / warranty";
+    return t("products.trackingSerialWarranty");
   }
   if (activeModes.includes("variant")) {
-    return "Variants";
+    return t("products.trackingVariants");
   }
-  return "Configured";
+  return t("products.trackingConfigured");
 }
 
 export function ProductManager() {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
@@ -145,7 +148,7 @@ export function ProductManager() {
   const startProductEdit = (product: Product) => {
     setEditingProductId(product.id);
     setForm(productToForm(product));
-    setFormNote(`Editing ${product.name}. Change stock from the Stock workspace so the audit trail stays complete.`);
+    setFormNote(t("products.editingNote", { name: product.name }));
     window.requestAnimationFrame(() => nameInputRef.current?.focus());
   };
 
@@ -171,12 +174,12 @@ export function ProductManager() {
       lowStockThreshold < 0 ||
       (!editingProduct && (!Number.isFinite(stock) || stock < 0))
     ) {
-      setFormNote("Enter a name, SKU, price, and valid non-negative values.");
+      setFormNote(t("products.invalidForm"));
       return;
     }
     if (editingProductId && !editingProduct) {
       cancelProductEdit();
-      setFormNote("That product is no longer available. Refresh the catalog and try again.");
+      setFormNote(t("products.noLongerAvailable"));
       return;
     }
     const incomingCodeCandidates = Array.from(
@@ -197,7 +200,7 @@ export function ProductManager() {
       return productCodeMatches || variantCodeMatches;
     });
     if (duplicate) {
-      setFormNote(`This SKU, barcode, or QR code already exists on ${duplicate.name}.`);
+      setFormNote(t("products.duplicateCode", { name: duplicate.name }));
       return;
     }
 
@@ -236,12 +239,14 @@ export function ProductManager() {
         });
 
     if (!product) {
-      setFormNote("Could not update this product. Refresh the catalog and try again.");
+      setFormNote(t("products.updateFailed"));
       return;
     }
 
     const wasEditing = Boolean(editingProduct);
-    let syncNote = `${product.name} ${wasEditing ? "updated" : "created"} locally.`;
+    let syncNote = wasEditing
+      ? t("products.updatedLocally", { name: product.name })
+      : t("products.createdLocally", { name: product.name });
     if (isSupabaseConfigured && product.storeId && isSupabaseUuid(product.storeId)) {
       try {
         await queueCatalogOperation(
@@ -267,16 +272,18 @@ export function ProductManager() {
         if (!forceOffline && navigator.onLine) {
           const result = await syncQueuedCatalogOperations(product.storeId);
           syncNote = result.failed || result.skippedReason || result.synced === 0
-            ? `${product.name} is saved locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
+            ? result.lastError
+              ? t("products.savedQueuedError", { name: product.name, message: result.lastError })
+              : t("products.savedQueuedRetry", { name: product.name })
             : wasEditing
-              ? `${product.name} updated and synced.`
-              : `${product.name} created and synced with ${product.stock} stock.`;
+              ? t("products.updatedSynced", { name: product.name })
+              : t("products.createdSynced", { name: product.name, stock: product.stock });
         } else {
-          syncNote = `${product.name} is saved locally and queued for Supabase.`;
+          syncNote = t("products.savedQueued", { name: product.name });
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Local queue unavailable.";
-        syncNote = `${product.name} is saved locally. Could not queue the Supabase sync: ${message}`;
+        const message = error instanceof Error ? error.message : t("owner.localQueueUnavailable");
+        syncNote = t("products.queueFailed", { name: product.name, message });
       }
     }
     setEditingProductId(null);
@@ -316,15 +323,15 @@ export function ProductManager() {
     }));
     setFormNote(
       existingProduct
-        ? `Scanned code already exists on ${existingProduct.name}.`
+        ? t("products.scannedExists", { name: existingProduct.name })
         : editingProduct
-          ? "Barcode scanned. Review the product details, then save changes."
-          : "Barcode scanned. Add product details."
+          ? t("products.scannedReview")
+          : t("products.scannedAdd")
     );
     void playScanSound(existingProduct ? "error" : "success");
     setScannerOpen(false);
     window.requestAnimationFrame(() => nameInputRef.current?.focus());
-  }, [editingProduct, editingProductId, products]);
+  }, [editingProduct, editingProductId, products, t]);
 
   useHardwareScanner({
     enabled: hardwareScanEnabled,
@@ -336,32 +343,32 @@ export function ProductManager() {
       <div className="manager-summary">
         <div>
           <Boxes size={20} />
-          <span>Products</span>
+          <span>{t("nav.products")}</span>
           <strong>{rows.length}</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Low stock</span>
+          <span>{t("owner.lowStock")}</span>
           <strong>{lowStock}</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Stock units</span>
+          <span>{t("owner.stockUnits")}</span>
           <strong>{stockUnits}</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Stock margin</span>
+          <span>{t("owner.stockMargin")}</span>
           <strong>{stockMargin}%</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Cost value</span>
+          <span>{t("owner.costValue")}</span>
           <strong>{formatMoney(inventoryValue)}</strong>
         </div>
         <div>
           <Layers3 size={20} />
-          <span>Retail value</span>
+          <span>{t("owner.retailValue")}</span>
           <strong>{formatMoney(retailValue)}</strong>
         </div>
       </div>
@@ -369,25 +376,25 @@ export function ProductManager() {
       <article className="product-create-panel">
         <header>
           {editingProduct ? <Pencil size={20} /> : <Plus size={20} />}
-          <strong>{editingProduct ? `Edit ${editingProduct.name}` : "Create product"}</strong>
+          <strong>{editingProduct ? t("products.editProduct", { name: editingProduct.name }) : t("products.createProduct")}</strong>
         </header>
         <div className="product-form-grid">
           <input
             ref={nameInputRef}
             value={form.name}
             onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-            placeholder="Product name"
+            placeholder={t("products.namePlaceholder")}
           />
           <input
             value={form.nameMm}
             maxLength={160}
             onChange={(event) => setForm((current) => ({ ...current, nameMm: event.target.value }))}
-            placeholder="Myanmar name (optional)"
+            placeholder={t("products.nameMmPlaceholder")}
           />
           <input
             value={form.sku}
             onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))}
-            placeholder="SKU / item code"
+            placeholder={t("products.skuPlaceholder")}
           />
           <label className="product-scan-field">
             <select
@@ -395,10 +402,10 @@ export function ProductManager() {
               onChange={(event) =>
                 setForm((current) => ({ ...current, codeType: event.target.value as ProductCodeType }))
               }
-              aria-label="Product code type"
+              aria-label={t("products.codeTypeLabel")}
             >
-              <option value="barcode">Barcode</option>
-              <option value="qr">QR code</option>
+              <option value="barcode">{t("products.barcodeOption")}</option>
+              <option value="qr">{t("products.qrOption")}</option>
             </select>
             <input
               ref={barcodeInputRef}
@@ -410,7 +417,7 @@ export function ProductManager() {
                   handleProductBarcodeScan(form.barcode);
                 }
               }}
-              placeholder="Barcode / QR code"
+              placeholder={t("products.barcodePlaceholder")}
             />
             {cameraScanEnabled && (
               <button
@@ -419,7 +426,7 @@ export function ProductManager() {
                   primeScanSound();
                   setScannerOpen(true);
                 }}
-                title="Scan barcode"
+                title={t("products.scanBarcode")}
               >
                 <ScanLine size={18} />
               </button>
@@ -428,7 +435,7 @@ export function ProductManager() {
           <input
             value={form.category}
             onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))}
-            placeholder="Category"
+            placeholder={t("payout.category")}
           />
           <select
             value={form.counterId}
@@ -446,7 +453,7 @@ export function ProductManager() {
             min="0"
             value={form.cost}
             onChange={(event) => setForm((current) => ({ ...current, cost: event.target.value }))}
-            placeholder="Unit cost"
+            placeholder={t("owner.unitCost")}
           />
           <input
             inputMode="numeric"
@@ -454,7 +461,7 @@ export function ProductManager() {
             min="0"
             value={form.price}
             onChange={(event) => setForm((current) => ({ ...current, price: event.target.value }))}
-            placeholder="Selling price"
+            placeholder={t("owner.sellingPrice")}
           />
           <input
             inputMode="numeric"
@@ -463,8 +470,8 @@ export function ProductManager() {
             value={form.stock}
             disabled={Boolean(editingProduct)}
             onChange={(event) => setForm((current) => ({ ...current, stock: event.target.value }))}
-            placeholder={editingProduct ? "Use Stock workspace" : "Opening stock"}
-            title={editingProduct ? "Change quantity from the Stock workspace so the audit trail remains complete." : undefined}
+            placeholder={editingProduct ? t("products.useStockWorkspace") : t("products.openingStock")}
+            title={editingProduct ? t("products.stockEditTitle") : undefined}
           />
           <input
             inputMode="numeric"
@@ -472,30 +479,30 @@ export function ProductManager() {
             min="0"
             value={form.lowStockThreshold}
             onChange={(event) => setForm((current) => ({ ...current, lowStockThreshold: event.target.value }))}
-            placeholder="Low stock alert"
+            placeholder={t("products.lowStockAlert")}
           />
           <input
             value={form.unitLabel}
             maxLength={24}
             onChange={(event) => setForm((current) => ({ ...current, unitLabel: event.target.value }))}
-            placeholder="Unit (pcs, box, bottle)"
+            placeholder={t("products.unitPlaceholder")}
           />
           <input
             value={form.shelfCode}
             maxLength={40}
             onChange={(event) => setForm((current) => ({ ...current, shelfCode: event.target.value }))}
-            placeholder="Shelf / bin code"
+            placeholder={t("products.shelfPlaceholder")}
           />
         </div>
         <div className="product-form-actions">
           <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
             {editingProduct ? <Pencil size={18} /> : <Plus size={18} />}
-            {editingProduct ? "Save product changes" : "Add product"}
+            {editingProduct ? t("products.saveChanges") : t("products.addProduct")}
           </button>
           {editingProduct && (
             <button className="form-secondary-action" type="button" onClick={cancelProductEdit}>
               <X size={18} />
-              Cancel edit
+              {t("products.cancelEdit")}
             </button>
           )}
         </div>
@@ -507,7 +514,7 @@ export function ProductManager() {
       <div className="terminal-toolbar">
         <label className="search-field">
           <Search size={18} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find product" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("products.findProduct")} />
         </label>
       </div>
 
@@ -517,7 +524,7 @@ export function ProductManager() {
           type="button"
           onClick={() => setActiveCounter("all")}
         >
-          All
+          {t("sell.all")}
         </button>
         {counters.map((counter) => (
           <button
@@ -536,15 +543,15 @@ export function ProductManager() {
         <table>
           <thead>
             <tr>
-              <th>Product</th>
-              <th>SKU / code</th>
-              <th>Stock model</th>
-              <th>Stock</th>
-              <th>Cost</th>
-              <th>Price</th>
-              <th>Margin</th>
-              <th>Stock value</th>
-              <th aria-label="Actions" />
+              <th>{t("owner.product")}</th>
+              <th>{t("products.skuCode")}</th>
+              <th>{t("products.stockModel")}</th>
+              <th>{t("nav.stock")}</th>
+              <th>{t("owner.cost")}</th>
+              <th>{t("sell.price")}</th>
+              <th>{t("owner.margin")}</th>
+              <th>{t("owner.stockValue")}</th>
+              <th aria-label={t("owner.actions")} />
             </tr>
           </thead>
           <tbody>
@@ -556,11 +563,11 @@ export function ProductManager() {
                 </td>
                 <td>
                   <strong>{product.sku}</strong>
-                  <span>{product.barcode ?? product.qrCode ?? "No code"}</span>
+                  <span>{product.barcode ?? product.qrCode ?? t("products.noCode")}</span>
                 </td>
                 <td>
                   <span className="stock-model-badge">
-                    {trackingModelLabel(product.trackingModes)}
+                    {trackingModelLabel(product.trackingModes, t)}
                   </span>
                 </td>
                 <td className={product.stock <= product.lowStockThreshold ? "table-low" : ""}>
@@ -579,10 +586,10 @@ export function ProductManager() {
                     className="table-action"
                     type="button"
                     onClick={() => startProductEdit(product)}
-                    aria-label={`Edit ${product.name}`}
+                    aria-label={t("products.editProduct", { name: product.name })}
                   >
                     <Pencil size={16} />
-                    Edit
+                    {t("owner.edit")}
                   </button>
                 </td>
               </tr>
@@ -595,9 +602,9 @@ export function ProductManager() {
         open={cameraScanEnabled && scannerOpen}
         onClose={() => setScannerOpen(false)}
         onScan={handleProductBarcodeScan}
-        title="Scan product barcode"
-        manualPlaceholder="Type barcode or QR code"
-        manualActionLabel="Use code"
+        title={t("products.scanTitle")}
+        manualPlaceholder={t("products.scanManualPlaceholder")}
+        manualActionLabel={t("products.useCode")}
       />
     </section>
   );

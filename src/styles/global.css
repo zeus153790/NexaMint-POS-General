@@ -8806,6 +8806,7 @@ html[lang="my"] label,
 html[lang="my"] .status-pill,
 html[lang="my"] .nav-tabs button {
   line-height: 1.5;
+}
 
 /* Cashier keyboard shortcuts + product grid render cap (Batch 3). */
 kbd {
@@ -8867,5 +8868,429 @@ kbd {
   .shortcut-hints,
   .search-shortcut-hint {
     display: none;
+  }
+}
+
+/* ============================================================
+   Responsive optimization batch (2026-12-19)
+   Phone-first fixes from Zeus's device screenshots + full audit:
+   header control overlap, bottom-nav label truncation, money
+   truncation in stat cards, touch-irrelevant shortcut hints.
+   This section is last so it wins the cascade over older layers.
+   ============================================================ */
+
+/* Money/values must never truncate with an ellipsis. */
+.workspace-metrics strong,
+.manager-summary strong,
+.report-card strong,
+.inventory-health strong,
+.offline-summary strong,
+.owner-kpis strong,
+.financial-kpis strong {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+.manager-summary > div,
+.workspace-metrics div,
+.reports-grid > article,
+.inventory-health > div {
+  overflow: visible;
+}
+
+/* Short bottom-nav labels only appear where space is tight. */
+.nav-label-short {
+  display: none;
+}
+
+/* Keyboard hints are noise on touch devices at any size. */
+@media (pointer: coarse) {
+  kbd,
+  .shortcut-hints,
+  .search-shortcut-hint {
+    display: none !important;
+  }
+}
+
+/* Tablet: slimmer sidebar, keep two-column workspace usable. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .app-frame {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+
+  .workspace-panel {
+    padding: 14px;
+  }
+}
+
+/* Bottom navigation (phones + tablet portrait): labels fit, no ellipsis. */
+@media (max-width: 900px) {
+  .app-shell {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .side-nav {
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .side-nav .nav-tabs {
+    grid-auto-columns: minmax(60px, 1fr);
+    gap: 4px;
+    margin-top: 0;
+    padding: 2px;
+    scrollbar-width: none;
+  }
+
+  .side-nav .nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .side-nav .nav-tabs button {
+    min-height: 56px;
+    min-width: 60px;
+    gap: 3px;
+    padding: 6px 2px;
+  }
+
+  .side-nav .nav-tabs button span {
+    overflow: visible;
+    max-width: 100%;
+    font-size: 0.66rem;
+    line-height: 1.35;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .side-nav .nav-tabs .nav-label-long {
+    display: none;
+  }
+
+  .side-nav .nav-tabs .nav-label-short {
+    display: block;
+  }
+
+  /* Modals fit the dynamic viewport with safe areas. */
+  .modal-backdrop {
+    padding: 10px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .payment-modal,
+  .scanner-modal,
+  .quick-calculator {
+    width: min(560px, 100%);
+    max-height: calc(100dvh - 20px - env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Wide tables scroll inside their card instead of breaking layout. */
+  .product-table,
+  .transaction-table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Phone header: brand row + controls row, nothing overlaps. */
+@media (max-width: 760px) {
+  .topbar {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    min-height: 0;
+    padding: 10px 12px;
+  }
+
+  .brand-lockup {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-lockup > div:last-child {
+    min-width: 0;
+  }
+
+  .brand-lockup strong,
+  .brand-lockup span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: 0;
+  }
+
+  .topbar-actions .preset-select {
+    display: inline-flex;
+    flex: 1 1 150px;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .topbar-actions .preset-select select,
+  .topbar-actions .preset-select span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .language-toggle {
+    flex: 0 0 auto;
+  }
+
+  .language-toggle button {
+    min-height: 38px;
+    padding: 0 10px;
+    font-size: 0.82rem;
+  }
+
+  .status-pill {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+  }
+
+  .status-pill svg {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .quick-calculator-trigger {
+    flex: 0 0 auto;
+    width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .quick-calculator-trigger span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .icon-toggle {
+    flex: 0 0 auto;
+    width: 44px;
+    min-height: 44px;
+    border-radius: 10px;
+  }
+
+  /* Stat/metric cards: two columns, money wraps instead of truncating. */
+  .manager-summary,
+  .owner-kpis,
+  .financial-kpis,
+  .reports-grid,
+  .inventory-health {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .manager-summary > div {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding: 10px;
+  }
+
+  .manager-summary strong,
+  .owner-kpis strong,
+  .financial-kpis strong,
+  .report-card strong {
+    font-size: clamp(0.85rem, 4vw, 1.05rem);
+  }
+
+  .workspace-metrics strong {
+    font-size: clamp(0.8rem, 3.8vw, 0.98rem);
+  }
+
+  /* Forms collapse to one column; inputs stay full width. */
+  .product-form-grid,
+  .client-form-grid,
+  .branch-form-grid,
+  .staff-form-grid,
+  .supplier-form-grid,
+  .customer-form-grid,
+  .expense-form-grid,
+  .financial-form-grid,
+  .payment-account-form-grid,
+  .shop-settings-grid,
+  .business-tool-grid,
+  .inventory-valuation-grid,
+  .branch-management-grid,
+  .branch-transfer-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .floating-actions {
+    top: auto;
+  }
+
+  .checkout-actions button {
+    min-height: 48px;
+  }
+}
+
+/* Small phones: tighter type, single-column money cards if needed. */
+@media (max-width: 400px) {
+  .workspace-panel {
+    padding: 8px;
+  }
+
+  .workspace-header {
+    padding: 10px;
+  }
+
+  .workspace-metrics div {
+    padding: 7px 6px;
+  }
+
+  .manager-summary > div {
+    padding: 9px 8px;
+  }
+
+  .side-nav .nav-tabs {
+    grid-auto-columns: minmax(56px, 1fr);
+  }
+
+  .side-nav .nav-tabs button {
+    min-width: 56px;
+  }
+
+  .side-nav .nav-tabs button span {
+    font-size: 0.62rem;
+  }
+
+  .product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (max-width: 340px) {
+  .manager-summary,
+  .owner-kpis,
+  .financial-kpis {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .brand-lockup strong {
+    font-size: 0.9rem;
+  }
+}
+
+/* Checkout actions on phones: queue + scan share a row, Pay gets full width. */
+@media (max-width: 760px) {
+  .floating-actions,
+  .checkout-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .checkout-actions .pay-action {
+    grid-column: 1 / -1;
+    min-height: 54px;
+  }
+
+  .checkout-actions button {
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  .brand-lockup > div:last-child {
+    min-width: 0;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) {
+  .brand-lockup {
+    min-width: 210px;
+  }
+
+  .brand-lockup strong,
+  .brand-lockup span {
+    white-space: nowrap;
+  }
+}
+
+/* Money: shrink to fit one line where possible; wrap only at the space. */
+.manager-summary strong,
+.owner-kpis strong,
+.financial-kpis strong,
+.report-card strong,
+.inventory-health strong,
+.offline-summary strong {
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+@media (max-width: 760px) {
+  .manager-summary strong,
+  .owner-kpis strong,
+  .financial-kpis strong,
+  .report-card strong {
+    font-size: clamp(0.72rem, 3.4vw, 0.95rem);
+    letter-spacing: -0.01em;
+  }
+
+  /* Panel tab rows wrap instead of hiding tabs off-screen. */
+  .financial-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .financial-tabs button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding-inline: 8px;
+    white-space: normal;
+    line-height: 1.35;
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .workspace-header > div:first-child {
+    min-width: 0;
+  }
+
+  .workspace-metrics {
+    width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .desktop-checkout-actions {
+    display: none !important;
   }
 }

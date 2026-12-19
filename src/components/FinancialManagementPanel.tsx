@@ -27,6 +27,8 @@ import {
   voidExpensePayment,
   updatePremisesType
 } from "../services/financialService";
+import { useT } from "../i18n/language";
+import type { StringKey, Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { listStorePaymentAccounts } from "../services/myanmarRetailService";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -46,23 +48,53 @@ import { formatMoney, yangonBusinessDate } from "../utils/currency";
 type Tab = "overview" | "expenses" | "recurring" | "history";
 type Range = "daily" | "monthly" | "yearly" | "custom";
 
-const methodOptions: Array<{ value: OperatingExpensePaymentMethod; label: string }> = [
-  { value: "cash", label: "Cash" },
+// Wallet brand names stay as-is; cash / bank transfer / external translate.
+const methodOptions: Array<{ value: OperatingExpensePaymentMethod; label?: string; labelKey?: StringKey }> = [
+  { value: "cash", labelKey: "pay.cash" },
   { value: "mmqr", label: "MMQR" },
   { value: "kbzpay", label: "KBZPay" },
   { value: "wavepay", label: "WavePay" },
   { value: "aya_pay", label: "AYA Pay" },
   { value: "cb_pay", label: "CB Pay" },
-  { value: "bank_transfer", label: "Bank transfer" },
-  { value: "external", label: "External funds" }
+  { value: "bank_transfer", labelKey: "owner.bankTransfer" },
+  { value: "external", labelKey: "owner.externalFunds" }
 ];
 
-const frequencyOptions: Array<{ value: RecurrenceFrequency; label: string }> = [
-  { value: "weekly", label: "Weekly" },
-  { value: "monthly", label: "Monthly" },
-  { value: "quarterly", label: "Quarterly" },
-  { value: "yearly", label: "Yearly" }
+const frequencyOptions: Array<{ value: RecurrenceFrequency; labelKey: StringKey }> = [
+  { value: "weekly", labelKey: "fin.freqWeekly" },
+  { value: "monthly", labelKey: "reports.monthly" },
+  { value: "quarterly", labelKey: "fin.freqQuarterly" },
+  { value: "yearly", labelKey: "reports.yearly" }
 ];
+
+function paymentMethodLabel(value: OperatingExpensePaymentMethod, t: Translator) {
+  const option = methodOptions.find((method) => method.value === value);
+  return option?.labelKey ? t(option.labelKey) : option?.label ?? value;
+}
+
+function frequencyLabel(value: RecurrenceFrequency, t: Translator) {
+  const option = frequencyOptions.find((item) => item.value === value);
+  return option ? t(option.labelKey) : value;
+}
+
+function categoryTypeLabel(value: FinancialCategoryType, t: Translator) {
+  const labels: Record<FinancialCategoryType, StringKey> = {
+    operating_expense: "fin.catOperating",
+    other_income: "fin.catOtherIncome",
+    other_expense: "fin.catOtherExpense"
+  };
+  return t(labels[value]);
+}
+
+function paymentStatusLabel(value: FinancialExpense["paymentStatus"], t: Translator) {
+  const labels: Record<FinancialExpense["paymentStatus"], StringKey> = {
+    unpaid: "fin.statusUnpaid",
+    partially_paid: "fin.statusPartiallyPaid",
+    paid: "fin.statusPaid",
+    voided: "fin.statusVoided"
+  };
+  return t(labels[value]);
+}
 
 function dateRange(range: Range, from: string, to: string) {
   const today = yangonBusinessDate();
@@ -99,11 +131,12 @@ function amount(value: number, currency: string) {
   return formatMoney(value, currency);
 }
 
-function errorText(result: { error?: string; skippedReason?: string }) {
-  return result.error ?? result.skippedReason ?? "The request could not be completed.";
+function errorText(result: { error?: string; skippedReason?: string }, t: Translator) {
+  return result.error ?? result.skippedReason ?? t("fin.requestFailed");
 }
 
 export function FinancialManagementPanel() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   // Select the raw array (stable reference) and filter in useMemo.
@@ -167,7 +200,7 @@ export function FinancialManagementPanel() {
 
   const refresh = useCallback(async () => {
     if (!configured) {
-      setNotice("Connect this shop to Supabase to use financial management.");
+      setNotice(t("fin.connectNotice"));
       return;
     }
     setLoading(true);
@@ -197,11 +230,11 @@ export function FinancialManagementPanel() {
       if (templateResult.data) setTemplates(templateResult.data);
       if (settingsResult.data) setPremisesType(settingsResult.data.premisesType);
       if (auditResult.data) setAudit(auditResult.data);
-      if (failures.length) setNotice(errorText(failures[0]));
+      if (failures.length) setNotice(errorText(failures[0], t));
     } finally {
       setLoading(false);
     }
-  }, [categoryFilter, configured, dates.end, dates.start, selectedBranchId, storeId]);
+  }, [categoryFilter, configured, dates.end, dates.start, selectedBranchId, storeId, t]);
 
   useEffect(() => {
     void refresh();
@@ -219,7 +252,7 @@ export function FinancialManagementPanel() {
   const submitExpense = async () => {
     const value = Number(expenseForm.amount);
     if (!expenseForm.title.trim() || !expenseForm.categoryId || !Number.isFinite(value) || value <= 0) {
-      setNotice("Enter a title, choose a category, and use an amount greater than zero.");
+      setNotice(t("fin.expenseInvalid"));
       return;
     }
     setSaving(true);
@@ -237,11 +270,11 @@ export function FinancialManagementPanel() {
         notes: expenseForm.notes || undefined
       });
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
       setExpenseForm((current) => ({ ...current, title: "", amount: "", dueDate: "", recipient: "", referenceNumber: "", notes: "" }));
-      setNotice("Expense recorded. It is included in accrual profit for its incurred date.");
+      setNotice(t("fin.expenseRecorded"));
       await refresh();
     } finally {
       setSaving(false);
@@ -250,19 +283,19 @@ export function FinancialManagementPanel() {
 
   const requestVoidExpense = async (expense: FinancialExpense) => {
     if (expense.paidAmount > 0) {
-      setNotice("Void active payments first. The expense itself can only be voided after its payment events are voided.");
+      setNotice(t("fin.voidPaymentsFirst"));
       return;
     }
-    const reason = window.prompt(`Why are you voiding “${expense.title}”?`);
+    const reason = window.prompt(t("fin.voidExpensePrompt", { title: expense.title }));
     if (!reason?.trim()) return;
     setSaving(true);
     try {
       const result = await voidExpense(storeId, expense.id, reason.trim());
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
-      setNotice("Expense voided. The audit record is retained.");
+      setNotice(t("fin.expenseVoided"));
       await refresh();
     } finally {
       setSaving(false);
@@ -270,16 +303,16 @@ export function FinancialManagementPanel() {
   };
 
   const requestVoidPayment = async (expense: FinancialExpense, paymentId: string) => {
-    const reason = window.prompt("Why are you voiding this payment?");
+    const reason = window.prompt(t("fin.voidPaymentPrompt"));
     if (!reason?.trim()) return;
     setSaving(true);
     try {
       const result = await voidExpensePayment(storeId, paymentId, reason.trim());
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
-      setNotice("Payment voided. The unpaid amount has been recalculated.");
+      setNotice(t("fin.paymentVoided"));
       await refresh();
     } finally {
       setSaving(false);
@@ -290,12 +323,12 @@ export function FinancialManagementPanel() {
     const form = paymentForms[expense.id] ?? { amount: String(expense.outstandingAmount), method: "cash" as const, accountId: "", reference: "" };
     const value = Number(form.amount);
     if (!Number.isFinite(value) || value <= 0 || value > expense.outstandingAmount) {
-      setNotice(`Payment must be between 0 and ${amount(expense.outstandingAmount, expense.currency)}.`);
+      setNotice(t("fin.paymentRange", { amount: amount(expense.outstandingAmount, expense.currency) }));
       return;
     }
     const digital = form.method !== "cash" && form.method !== "external";
     if (digital && !form.accountId) {
-      setNotice("Choose the wallet or bank account that received this payment.");
+      setNotice(t("fin.chooseWalletAccount"));
       return;
     }
     setSaving(true);
@@ -309,10 +342,10 @@ export function FinancialManagementPanel() {
         referenceNumber: form.reference || undefined
       });
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
-      setNotice("Payment recorded. Expense balance and audit history are updated.");
+      setNotice(t("fin.paymentRecorded"));
       await refresh();
     } finally {
       setSaving(false);
@@ -321,19 +354,19 @@ export function FinancialManagementPanel() {
 
   const addCategory = async () => {
     if (!categoryForm.name.trim()) {
-      setNotice("Enter a category name first.");
+      setNotice(t("fin.categoryNameFirst"));
       return;
     }
     setSaving(true);
     try {
       const result = await saveExpenseCategory(storeId, { ...categoryForm, isActive: true });
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
       setCategoryForm((current) => ({ ...current, name: "" }));
       await refresh();
-      setNotice("Category added to this shop.");
+      setNotice(t("fin.categoryAdded"));
     } finally {
       setSaving(false);
     }
@@ -342,7 +375,7 @@ export function FinancialManagementPanel() {
   const addRecurring = async () => {
     const value = Number(recurringForm.amount);
     if (!recurringForm.title.trim() || !recurringForm.categoryId || !Number.isFinite(value) || value <= 0) {
-      setNotice("Enter a recurring expense name, category, and positive amount.");
+      setNotice(t("fin.recurringInvalid"));
       return;
     }
     setSaving(true);
@@ -358,12 +391,12 @@ export function FinancialManagementPanel() {
         isActive: true
       });
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
       setRecurringForm((current) => ({ ...current, title: "", amount: "", endDate: "" }));
       await refresh();
-      setNotice("Recurring template saved. Use Generate due entries to create expenses through today.");
+      setNotice(t("fin.templateSaved"));
     } finally {
       setSaving(false);
     }
@@ -374,10 +407,10 @@ export function FinancialManagementPanel() {
     try {
       const result = await generateRecurringExpenses(storeId, yangonBusinessDate());
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
-      setNotice(`${result.data ?? 0} recurring expense entr${result.data === 1 ? "y" : "ies"} generated.`);
+      setNotice(t("fin.generatedEntries", { count: result.data ?? 0 }));
       await refresh();
     } finally {
       setSaving(false);
@@ -389,10 +422,10 @@ export function FinancialManagementPanel() {
     try {
       const result = await updatePremisesType(storeId, premisesType);
       if (result.error || result.skippedReason) {
-        setNotice(errorText(result));
+        setNotice(errorText(result, t));
         return;
       }
-      setNotice("Premises setting saved.");
+      setNotice(t("fin.premisesSaved"));
       await refresh();
     } finally {
       setSaving(false);
@@ -440,72 +473,72 @@ export function FinancialManagementPanel() {
   return (
     <section className="financial-workspace">
       <div className="financial-toolbar">
-        <div className="financial-tabs" role="tablist" aria-label="Financial workspace">
+        <div className="financial-tabs" role="tablist" aria-label={t("fin.workspaceLabel")}>
           {([
-            ["overview", "Overview", CircleDollarSign],
-            ["expenses", "Expenses", Wallet],
-            ["recurring", "Recurring", Repeat2],
-            ["history", "Audit history", FileClock]
-          ] as const).map(([id, label, Icon]) => (
+            ["overview", "fin.overview", CircleDollarSign],
+            ["expenses", "fin.expenses", Wallet],
+            ["recurring", "fin.recurring", Repeat2],
+            ["history", "fin.auditHistory", FileClock]
+          ] as const).map(([id, labelKey, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-              <Icon size={17} />{label}
+              <Icon size={17} />{t(labelKey)}
             </button>
           ))}
         </div>
         <div className="financial-toolbar-actions">
-          <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading} title="Refresh financial data">
-            <RefreshCw size={17} />{loading ? "Refreshing" : "Refresh"}
+          <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading} title={t("fin.refreshTitle")}>
+            <RefreshCw size={17} />{loading ? t("fin.refreshing") : t("common.refresh")}
           </button>
           <button type="button" className="secondary-action" onClick={exportReport} disabled={!profitLoss}>
-            <Download size={17} />Export CSV
+            <Download size={17} />{t("owner.exportCsv")}
           </button>
         </div>
       </div>
 
       <div className="financial-filters">
-        <label><span>Period</span><select value={range} onChange={(event) => setRange(event.target.value as Range)}>
-          <option value="daily">Today</option><option value="monthly">This month</option><option value="yearly">This year</option><option value="custom">Custom dates</option>
+        <label><span>{t("fin.period")}</span><select value={range} onChange={(event) => setRange(event.target.value as Range)}>
+          <option value="daily">{t("fin.today")}</option><option value="monthly">{t("fin.thisMonth")}</option><option value="yearly">{t("fin.thisYear")}</option><option value="custom">{t("fin.customDates")}</option>
         </select></label>
         {range === "custom" && <>
-          <label><span>From</span><input type="date" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} /></label>
-          <label><span>To</span><input type="date" value={customTo} onChange={(event) => setCustomTo(event.target.value)} /></label>
+          <label><span>{t("fin.from")}</span><input type="date" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} /></label>
+          <label><span>{t("fin.to")}</span><input type="date" value={customTo} onChange={(event) => setCustomTo(event.target.value)} /></label>
         </>}
-        <label><span>Branch</span><select value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)}>
-          <option value="all">All branches</option>
+        <label><span>{t("owner.branch")}</span><select value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)}>
+          <option value="all">{t("pay.allBranches")}</option>
           {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
         </select></label>
-        <label><span>Expense category</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-          <option value="all">All categories</option>
+        <label><span>{t("fin.expenseCategory")}</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+          <option value="all">{t("owner.allCategories")}</option>
           {activeCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
         </select></label>
       </div>
 
       {notice && <p className="financial-notice" role="status">{notice}</p>}
-      {!configured && <p className="financial-warning">Financial records require an authenticated Supabase shop. No local figures are shown as authoritative.</p>}
+      {!configured && <p className="financial-warning">{t("fin.notConfigured")}</p>}
 
       {tab === "overview" && (
         <>
           {profitLoss ? <>
             <div className="financial-kpis">
-              <article><span>Net sales</span><strong>{amount(profitLoss.netSalesRevenue, profitLoss.currency)}</strong><small>{profitLoss.transactionCount} sale receipts</small></article>
-              <article><span>Cost of goods sold</span><strong>{amount(profitLoss.costOfGoodsSold, profitLoss.currency)}</strong><small>Based on saved sale cost snapshots</small></article>
-              <article className="positive"><span>Gross profit</span><strong>{amount(profitLoss.grossProfit, profitLoss.currency)}</strong><small>{profitLoss.grossMargin.toFixed(1)}% gross margin</small></article>
-              <article><span>Operating expenses</span><strong>{amount(profitLoss.operatingExpenses, profitLoss.currency)}</strong><small>Accrued in selected period</small></article>
-              <article className={profitLoss.netProfitBeforeTax >= 0 ? "positive" : "negative"}><span>Net profit before tax</span><strong>{amount(profitLoss.netProfitBeforeTax, profitLoss.currency)}</strong><small>{profitLoss.netProfitMargin.toFixed(1)}% net margin</small></article>
-              <article><span>Unpaid expenses</span><strong>{amount(profitLoss.outstandingExpenses, profitLoss.currency)}</strong><small>Outstanding balance in scope</small></article>
+              <article><span>{t("fin.netSales")}</span><strong>{amount(profitLoss.netSalesRevenue, profitLoss.currency)}</strong><small>{t("fin.saleReceipts", { count: profitLoss.transactionCount })}</small></article>
+              <article><span>{t("fin.costOfGoodsSold")}</span><strong>{amount(profitLoss.costOfGoodsSold, profitLoss.currency)}</strong><small>{t("fin.costSnapshotNote")}</small></article>
+              <article className="positive"><span>{t("owner.grossProfit")}</span><strong>{amount(profitLoss.grossProfit, profitLoss.currency)}</strong><small>{t("fin.grossMarginValue", { percent: profitLoss.grossMargin.toFixed(1) })}</small></article>
+              <article><span>{t("owner.operatingExpenses")}</span><strong>{amount(profitLoss.operatingExpenses, profitLoss.currency)}</strong><small>{t("fin.accruedNote")}</small></article>
+              <article className={profitLoss.netProfitBeforeTax >= 0 ? "positive" : "negative"}><span>{t("fin.netProfitBeforeTax")}</span><strong>{amount(profitLoss.netProfitBeforeTax, profitLoss.currency)}</strong><small>{t("fin.netMarginValue", { percent: profitLoss.netProfitMargin.toFixed(1) })}</small></article>
+              <article><span>{t("fin.unpaidExpenses")}</span><strong>{amount(profitLoss.outstandingExpenses, profitLoss.currency)}</strong><small>{t("fin.outstandingNote")}</small></article>
             </div>
             <div className="financial-explanation">
               <BadgeCheck size={18} />
-              <span>Profit is accrual-based: expenses count when incurred, not when paid. Cash payments are shown separately. This is an operational management report, not a tax filing.</span>
+              <span>{t("fin.accrualNote")}</span>
             </div>
-            {profitLoss.unallocatedBusinessWideExpenses > 0 && <p className="financial-warning">Shop-wide expenses are not allocated to the selected branch. Unallocated: {amount(profitLoss.unallocatedBusinessWideExpenses, profitLoss.currency)}.</p>}
-            {profitLoss.legacyOperatingExpenses > 0 && <p className="financial-warning">This period also contains {amount(profitLoss.legacyOperatingExpenses, profitLoss.currency)} from older cash-basis expense entries. Review the old expense list before comparing periods.</p>}
-          </> : <div className="financial-empty">{loading ? "Loading verified financial figures…" : "No financial report is available for this date range."}</div>}
+            {profitLoss.unallocatedBusinessWideExpenses > 0 && <p className="financial-warning">{t("fin.unallocatedWarning", { amount: amount(profitLoss.unallocatedBusinessWideExpenses, profitLoss.currency) })}</p>}
+            {profitLoss.legacyOperatingExpenses > 0 && <p className="financial-warning">{t("fin.legacyWarning", { amount: amount(profitLoss.legacyOperatingExpenses, profitLoss.currency) })}</p>}
+          </> : <div className="financial-empty">{loading ? t("fin.loadingFigures") : t("fin.noReport")}</div>}
           <section className="financial-settings-row">
-            <label><span>Shop premises</span><select value={premisesType} onChange={(event) => setPremisesType(event.target.value)}>
-              <option value="owned">Owned</option><option value="rented">Rented</option><option value="provided">Provided / no rent</option>
+            <label><span>{t("fin.shopPremises")}</span><select value={premisesType} onChange={(event) => setPremisesType(event.target.value)}>
+              <option value="owned">{t("fin.premisesOwned")}</option><option value="rented">{t("fin.premisesRented")}</option><option value="provided">{t("fin.premisesProvided")}</option>
             </select></label>
-            <button type="button" className="secondary-action" onClick={() => void savePremises()} disabled={saving}><Save size={17} />Save premises</button>
+            <button type="button" className="secondary-action" onClick={() => void savePremises()} disabled={saving}><Save size={17} />{t("fin.savePremises")}</button>
           </section>
         </>
       )}
@@ -513,33 +546,33 @@ export function FinancialManagementPanel() {
       {tab === "expenses" && (
         <div className="financial-two-column">
           <section className="financial-section">
-            <h2><Plus size={19} />Record expense</h2>
+            <h2><Plus size={19} />{t("fin.recordExpense")}</h2>
             <div className="financial-form-grid">
-              <label className="wide"><span>Expense title</span><input value={expenseForm.title} onChange={(event) => setExpenseForm({ ...expenseForm, title: event.target.value })} placeholder="Electricity bill" /></label>
-              <label><span>Category</span><select value={expenseForm.categoryId} onChange={(event) => setExpenseForm({ ...expenseForm, categoryId: event.target.value })}>{activeCategories.map((category) => <option key={category.id} value={category.id}>{category.name} · {category.categoryType.replace(/_/g, " ")}</option>)}</select></label>
-              <label><span>Amount</span><input type="number" min="0" step="1" inputMode="decimal" value={expenseForm.amount} onChange={(event) => setExpenseForm({ ...expenseForm, amount: event.target.value })} /></label>
-              <label><span>Incurred date</span><input type="date" value={expenseForm.incurredOn} onChange={(event) => setExpenseForm({ ...expenseForm, incurredOn: event.target.value })} /></label>
-              <label><span>Due date</span><input type="date" value={expenseForm.dueDate} onChange={(event) => setExpenseForm({ ...expenseForm, dueDate: event.target.value })} /></label>
-              <label><span>Branch</span><select value={expenseForm.branchId} onChange={(event) => setExpenseForm({ ...expenseForm, branchId: event.target.value })}><option value="shared">Shop-wide</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
-              <label><span>Recipient</span><input value={expenseForm.recipient} onChange={(event) => setExpenseForm({ ...expenseForm, recipient: event.target.value })} placeholder="Paid to" /></label>
-              <label><span>Reference</span><input value={expenseForm.referenceNumber} onChange={(event) => setExpenseForm({ ...expenseForm, referenceNumber: event.target.value })} placeholder="Bill / receipt no." /></label>
-              <label className="wide"><span>Notes</span><textarea rows={2} value={expenseForm.notes} onChange={(event) => setExpenseForm({ ...expenseForm, notes: event.target.value })} /></label>
+              <label className="wide"><span>{t("fin.expenseTitle")}</span><input value={expenseForm.title} onChange={(event) => setExpenseForm({ ...expenseForm, title: event.target.value })} placeholder={t("fin.expenseTitlePlaceholder")} /></label>
+              <label><span>{t("payout.category")}</span><select value={expenseForm.categoryId} onChange={(event) => setExpenseForm({ ...expenseForm, categoryId: event.target.value })}>{activeCategories.map((category) => <option key={category.id} value={category.id}>{category.name} · {categoryTypeLabel(category.categoryType, t)}</option>)}</select></label>
+              <label><span>{t("pay.tenderAmount")}</span><input type="number" min="0" step="1" inputMode="decimal" value={expenseForm.amount} onChange={(event) => setExpenseForm({ ...expenseForm, amount: event.target.value })} /></label>
+              <label><span>{t("fin.incurredDate")}</span><input type="date" value={expenseForm.incurredOn} onChange={(event) => setExpenseForm({ ...expenseForm, incurredOn: event.target.value })} /></label>
+              <label><span>{t("fin.dueDate")}</span><input type="date" value={expenseForm.dueDate} onChange={(event) => setExpenseForm({ ...expenseForm, dueDate: event.target.value })} /></label>
+              <label><span>{t("owner.branch")}</span><select value={expenseForm.branchId} onChange={(event) => setExpenseForm({ ...expenseForm, branchId: event.target.value })}><option value="shared">{t("owner.shopWide")}</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+              <label><span>{t("fin.recipient")}</span><input value={expenseForm.recipient} onChange={(event) => setExpenseForm({ ...expenseForm, recipient: event.target.value })} placeholder={t("fin.recipientPlaceholder")} /></label>
+              <label><span>{t("payout.reference")}</span><input value={expenseForm.referenceNumber} onChange={(event) => setExpenseForm({ ...expenseForm, referenceNumber: event.target.value })} placeholder={t("fin.referencePlaceholder")} /></label>
+              <label className="wide"><span>{t("owner.notes")}</span><textarea rows={2} value={expenseForm.notes} onChange={(event) => setExpenseForm({ ...expenseForm, notes: event.target.value })} /></label>
             </div>
-            <button type="button" className="admin-primary" onClick={() => void submitExpense()} disabled={saving || !configured}><Save size={17} />{saving ? "Saving…" : "Record expense"}</button>
+            <button type="button" className="admin-primary" onClick={() => void submitExpense()} disabled={saving || !configured}><Save size={17} />{saving ? t("owner.saving") : t("fin.recordExpense")}</button>
             <div className="financial-category-add">
-              <h3>Add a shop category</h3>
+              <h3>{t("fin.addCategoryTitle")}</h3>
               <div className="financial-inline-form">
-                <input aria-label="New category name" placeholder="Category name" value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} />
-                <select aria-label="New category type" value={categoryForm.categoryType} onChange={(event) => setCategoryForm({ ...categoryForm, categoryType: event.target.value as FinancialCategoryType })}>
-                  <option value="operating_expense">Operating expense</option><option value="other_income">Other income</option><option value="other_expense">Other expense</option>
+                <input aria-label={t("fin.newCategoryName")} placeholder={t("fin.categoryNamePlaceholder")} value={categoryForm.name} onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })} />
+                <select aria-label={t("fin.newCategoryType")} value={categoryForm.categoryType} onChange={(event) => setCategoryForm({ ...categoryForm, categoryType: event.target.value as FinancialCategoryType })}>
+                  <option value="operating_expense">{t("fin.catOperating")}</option><option value="other_income">{t("fin.catOtherIncome")}</option><option value="other_expense">{t("fin.catOtherExpense")}</option>
                 </select>
-                <button type="button" className="secondary-action" onClick={() => void addCategory()} disabled={saving}><Plus size={16} />Add</button>
+                <button type="button" className="secondary-action" onClick={() => void addCategory()} disabled={saving}><Plus size={16} />{t("sell.add")}</button>
               </div>
             </div>
           </section>
 
           <section className="financial-section">
-            <h2><CalendarDays size={19} />Expense ledger <small>{dates.start} to {dates.end}</small></h2>
+            <h2><CalendarDays size={19} />{t("fin.expenseLedger")} <small>{t("fin.dateRange", { start: dates.start, end: dates.end })}</small></h2>
             <div className="financial-expense-list">
               {expenses.length ? expenses.map((expense) => {
                 const paymentForm = paymentForms[expense.id] ?? {
@@ -548,23 +581,23 @@ export function FinancialManagementPanel() {
                 const digital = paymentForm.method !== "cash" && paymentForm.method !== "external";
                 const paymentAccounts = accounts.filter((account) => account.isActive && account.method === paymentForm.method && (!account.branchId || account.branchId === expense.branchId));
                 return <article key={expense.id} className="financial-expense-row">
-                  <div className="financial-expense-heading"><div><strong>{expense.title}</strong><small>{expense.categoryName} · {expense.incurredOn} · {expense.branchName ?? "Shop-wide"}</small></div><b>{amount(expense.amount, expense.currency)}</b></div>
-                  <div className="financial-expense-balances"><span>{expense.paymentStatus.replace("_", " ")}</span><span>Paid {amount(expense.paidAmount, expense.currency)}</span><span>Due {amount(expense.outstandingAmount, expense.currency)}</span></div>
+                  <div className="financial-expense-heading"><div><strong>{expense.title}</strong><small>{expense.categoryName} · {expense.incurredOn} · {expense.branchName ?? t("owner.shopWide")}</small></div><b>{amount(expense.amount, expense.currency)}</b></div>
+                  <div className="financial-expense-balances"><span>{paymentStatusLabel(expense.paymentStatus, t)}</span><span>{t("fin.paidAmount", { amount: amount(expense.paidAmount, expense.currency) })}</span><span>{t("fin.dueAmount", { amount: amount(expense.outstandingAmount, expense.currency) })}</span></div>
                   {expense.outstandingAmount > 0 && <div className="financial-payment-form">
-                    <input aria-label={`Payment amount for ${expense.title}`} type="number" min="0" max={expense.outstandingAmount} step="1" value={paymentForm.amount} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, amount: event.target.value } })} />
-                    <select aria-label={`Payment method for ${expense.title}`} value={paymentForm.method} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, method: event.target.value as OperatingExpensePaymentMethod, accountId: "" } })}>{methodOptions.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}</select>
-                    {digital && <select aria-label={`Payment account for ${expense.title}`} value={paymentForm.accountId} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, accountId: event.target.value } })}><option value="">Choose account</option>{paymentAccounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select>}
-                    {digital && <input aria-label={`Payment reference for ${expense.title}`} placeholder="Transaction reference" value={paymentForm.reference} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, reference: event.target.value } })} />}
-                    <button type="button" className="secondary-action" onClick={() => void submitPayment(expense)} disabled={saving}><Wallet size={16} />Record payment</button>
+                    <input aria-label={t("fin.paymentAmountFor", { title: expense.title })} type="number" min="0" max={expense.outstandingAmount} step="1" value={paymentForm.amount} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, amount: event.target.value } })} />
+                    <select aria-label={t("fin.paymentMethodFor", { title: expense.title })} value={paymentForm.method} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, method: event.target.value as OperatingExpensePaymentMethod, accountId: "" } })}>{methodOptions.map((method) => <option key={method.value} value={method.value}>{paymentMethodLabel(method.value, t)}</option>)}</select>
+                    {digital && <select aria-label={t("fin.paymentAccountFor", { title: expense.title })} value={paymentForm.accountId} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, accountId: event.target.value } })}><option value="">{t("fin.chooseAccount")}</option>{paymentAccounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select>}
+                    {digital && <input aria-label={t("fin.paymentReferenceFor", { title: expense.title })} placeholder={t("fin.transactionReference")} value={paymentForm.reference} onChange={(event) => setPaymentForms({ ...paymentForms, [expense.id]: { ...paymentForm, reference: event.target.value } })} />}
+                    <button type="button" className="secondary-action" onClick={() => void submitPayment(expense)} disabled={saving}><Wallet size={16} />{t("fin.recordPayment")}</button>
                   </div>}
                   {expense.notes && <small className="financial-expense-notes">{expense.notes}</small>}
                   {expense.payments.filter((payment) => payment.status === "active").map((payment) => <div className="financial-payment-history" key={payment.id}>
-                    <span>{amount(payment.amount, expense.currency)} · {methodOptions.find((method) => method.value === payment.paymentMethod)?.label ?? payment.paymentMethod}{payment.referenceNumber ? ` · ${payment.referenceNumber}` : ""}</span>
-                    <button type="button" className="financial-void-action" onClick={() => void requestVoidPayment(expense, payment.id)} disabled={saving}>Void payment</button>
+                    <span>{amount(payment.amount, expense.currency)} · {paymentMethodLabel(payment.paymentMethod, t)}{payment.referenceNumber ? ` · ${payment.referenceNumber}` : ""}</span>
+                    <button type="button" className="financial-void-action" onClick={() => void requestVoidPayment(expense, payment.id)} disabled={saving}>{t("fin.voidPayment")}</button>
                   </div>)}
-                  {expense.paymentStatus !== "voided" && expense.paidAmount === 0 && <button type="button" className="financial-void-action" onClick={() => void requestVoidExpense(expense)} disabled={saving}>Void expense</button>}
+                  {expense.paymentStatus !== "voided" && expense.paidAmount === 0 && <button type="button" className="financial-void-action" onClick={() => void requestVoidExpense(expense)} disabled={saving}>{t("fin.voidExpense")}</button>}
                 </article>;
-              }) : <div className="financial-empty">No expenses match the selected filters.</div>}
+              }) : <div className="financial-empty">{t("fin.noExpensesMatch")}</div>}
             </div>
           </section>
         </div>
@@ -573,23 +606,23 @@ export function FinancialManagementPanel() {
       {tab === "recurring" && (
         <div className="financial-two-column">
           <section className="financial-section">
-            <h2><Repeat2 size={19} />Recurring expense template</h2>
+            <h2><Repeat2 size={19} />{t("fin.recurringTemplate")}</h2>
             <div className="financial-form-grid">
-              <label className="wide"><span>Template name</span><input value={recurringForm.title} onChange={(event) => setRecurringForm({ ...recurringForm, title: event.target.value })} placeholder="Monthly shop rent" /></label>
-              <label><span>Category</span><select value={recurringForm.categoryId} onChange={(event) => setRecurringForm({ ...recurringForm, categoryId: event.target.value })}>{operatingCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-              <label><span>Amount</span><input type="number" min="0" step="1" value={recurringForm.amount} onChange={(event) => setRecurringForm({ ...recurringForm, amount: event.target.value })} /></label>
-              <label><span>Frequency</span><select value={recurringForm.frequency} onChange={(event) => setRecurringForm({ ...recurringForm, frequency: event.target.value as RecurrenceFrequency })}>{frequencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <label><span>Start date</span><input type="date" value={recurringForm.startDate} onChange={(event) => setRecurringForm({ ...recurringForm, startDate: event.target.value })} /></label>
-              <label><span>End date (optional)</span><input type="date" value={recurringForm.endDate} onChange={(event) => setRecurringForm({ ...recurringForm, endDate: event.target.value })} /></label>
-              <label><span>Branch</span><select value={recurringForm.branchId} onChange={(event) => setRecurringForm({ ...recurringForm, branchId: event.target.value })}><option value="shared">Shop-wide</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+              <label className="wide"><span>{t("fin.templateName")}</span><input value={recurringForm.title} onChange={(event) => setRecurringForm({ ...recurringForm, title: event.target.value })} placeholder={t("fin.templateNamePlaceholder")} /></label>
+              <label><span>{t("payout.category")}</span><select value={recurringForm.categoryId} onChange={(event) => setRecurringForm({ ...recurringForm, categoryId: event.target.value })}>{operatingCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <label><span>{t("pay.tenderAmount")}</span><input type="number" min="0" step="1" value={recurringForm.amount} onChange={(event) => setRecurringForm({ ...recurringForm, amount: event.target.value })} /></label>
+              <label><span>{t("fin.frequency")}</span><select value={recurringForm.frequency} onChange={(event) => setRecurringForm({ ...recurringForm, frequency: event.target.value as RecurrenceFrequency })}>{frequencyOptions.map((option) => <option key={option.value} value={option.value}>{frequencyLabel(option.value, t)}</option>)}</select></label>
+              <label><span>{t("fin.startDate")}</span><input type="date" value={recurringForm.startDate} onChange={(event) => setRecurringForm({ ...recurringForm, startDate: event.target.value })} /></label>
+              <label><span>{t("fin.endDateOptional")}</span><input type="date" value={recurringForm.endDate} onChange={(event) => setRecurringForm({ ...recurringForm, endDate: event.target.value })} /></label>
+              <label><span>{t("owner.branch")}</span><select value={recurringForm.branchId} onChange={(event) => setRecurringForm({ ...recurringForm, branchId: event.target.value })}><option value="shared">{t("owner.shopWide")}</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
             </div>
-            <button type="button" className="admin-primary" onClick={() => void addRecurring()} disabled={saving}><Save size={17} />Save template</button>
-            <button type="button" className="secondary-action recurring-generate" onClick={() => void generateDue()} disabled={saving}><CalendarDays size={17} />Generate due entries through today</button>
+            <button type="button" className="admin-primary" onClick={() => void addRecurring()} disabled={saving}><Save size={17} />{t("fin.saveTemplate")}</button>
+            <button type="button" className="secondary-action recurring-generate" onClick={() => void generateDue()} disabled={saving}><CalendarDays size={17} />{t("fin.generateDue")}</button>
           </section>
           <section className="financial-section">
-            <h2><Repeat2 size={19} />Saved schedules</h2>
+            <h2><Repeat2 size={19} />{t("fin.savedSchedules")}</h2>
             <div className="financial-expense-list">
-              {templates.length ? templates.map((template) => <RecurringRow key={template.id} template={template} currency={profitLoss?.currency ?? "MMK"} />) : <div className="financial-empty">No recurring expense templates yet.</div>}
+              {templates.length ? templates.map((template) => <RecurringRow key={template.id} template={template} currency={profitLoss?.currency ?? "MMK"} />) : <div className="financial-empty">{t("fin.noTemplates")}</div>}
             </div>
           </section>
         </div>
@@ -597,13 +630,13 @@ export function FinancialManagementPanel() {
 
       {tab === "history" && (
         <section className="financial-section">
-          <h2><FileClock size={19} />Financial audit history</h2>
+          <h2><FileClock size={19} />{t("fin.auditHistoryTitle")}</h2>
           <div className="financial-audit-list">
             {audit.length ? audit.map((entry, index) => <article key={String(entry.id ?? index)}>
-              <strong>{String(entry.action ?? "Updated").replace(/_/g, " ")}</strong>
-              <span>{String(entry.entity_type ?? "record").replace(/_/g, " ")} · {String(entry.created_at ?? "")}</span>
+              <strong>{String(entry.action ?? t("fin.auditUpdated")).replace(/_/g, " ")}</strong>
+              <span>{String(entry.entity_type ?? t("fin.auditRecord")).replace(/_/g, " ")} · {String(entry.created_at ?? "")}</span>
               {typeof entry.branch_name === "string" && <small>{entry.branch_name}</small>}
-            </article>) : <div className="financial-empty">No financial changes have been recorded yet.</div>}
+            </article>) : <div className="financial-empty">{t("fin.noAudit")}</div>}
           </div>
         </section>
       )}
@@ -612,8 +645,9 @@ export function FinancialManagementPanel() {
 }
 
 function RecurringRow({ template, currency }: { template: RecurringExpenseTemplate; currency: string }) {
+  const t = useT();
   return <article className="financial-expense-row">
-    <div className="financial-expense-heading"><div><strong>{template.title}</strong><small>{template.categoryName} · {template.branchName ?? "Shop-wide"}</small></div><b>{amount(template.amount, currency)}</b></div>
-    <div className="financial-expense-balances"><span>{frequencyOptions.find((item) => item.value === template.frequency)?.label ?? template.frequency}</span><span>Next: {template.nextGenerationDate}</span><span>{template.isActive ? "Active" : "Paused"}</span></div>
+    <div className="financial-expense-heading"><div><strong>{template.title}</strong><small>{template.categoryName} · {template.branchName ?? t("owner.shopWide")}</small></div><b>{amount(template.amount, currency)}</b></div>
+    <div className="financial-expense-balances"><span>{frequencyLabel(template.frequency, t)}</span><span>{t("fin.nextGeneration", { date: template.nextGenerationDate })}</span><span>{template.isActive ? t("fin.active") : t("fin.paused")}</span></div>
   </article>;
 }

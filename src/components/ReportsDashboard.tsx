@@ -13,6 +13,8 @@ import {
   TrendingUp
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useT } from "../i18n/language";
+import { createTranslator, type StringKey, type Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { listStoreOperatingExpenses } from "../services/myanmarRetailService";
 import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
@@ -64,25 +66,51 @@ function csvCell(value: string | number) {
   return text;
 }
 
-function expenseCategoryLabel(value: OperatingExpense["category"]) {
-  return value === "tax_fees" ? "Tax and fees" : value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+function expenseCategoryLabel(value: OperatingExpense["category"], t: Translator) {
+  // Same category set as the drawer-payout categories, so reuse those keys.
+  const labels: Record<OperatingExpense["category"], StringKey> = {
+    rent: "payout.catRent",
+    staff: "payout.catStaff",
+    utilities: "payout.catUtilities",
+    transport: "payout.catTransport",
+    supplies: "payout.catSupplies",
+    marketing: "payout.catMarketing",
+    repairs: "payout.catRepairs",
+    tax_fees: "payout.catTaxFees",
+    other: "payout.catOther"
+  };
+  return t(labels[value]);
 }
 
-function expensePaymentLabel(value: OperatingExpense["paymentMethod"]) {
+function expensePaymentLabel(value: OperatingExpense["paymentMethod"], t: Translator) {
+  // Wallet brand names stay as-is; only cash / bank transfer / external translate.
   const labels: Record<OperatingExpense["paymentMethod"], string> = {
-    cash: "Cash",
+    cash: t("pay.cash"),
     mmqr: "MMQR",
     kbzpay: "KBZPay",
     wavepay: "WavePay",
     aya_pay: "AYA Pay",
     cb_pay: "CB Pay",
-    bank_transfer: "Bank transfer",
-    external: "External funds"
+    bank_transfer: t("owner.bankTransfer"),
+    external: t("owner.externalFunds")
   };
   return labels[value];
 }
 
+function movementTypeLabel(value: string, t: Translator) {
+  const labels: Record<string, StringKey> = {
+    receive: "stock.movementReceive",
+    adjustment: "stock.movementAdjustment",
+    sale: "stock.movementSale",
+    return: "stock.movementReturn",
+    transfer: "stock.movementTransfer"
+  };
+  const key = labels[value];
+  return key ? t(key) : value;
+}
+
 export function ReportsDashboard() {
+  const t = useT();
   const products = usePOSStore((state) => state.products);
   const counters = usePOSStore((state) => state.counters);
   const salesLedger = usePOSStore((state) => state.salesLedger);
@@ -166,13 +194,13 @@ export function ReportsDashboard() {
       }
       setOperatingExpenses([]);
       setExpenseLedgerState("error");
-      setExpenseLedgerMessage(result.error ?? result.skippedReason ?? "Could not load operating expenses.");
+      setExpenseLedgerMessage(result.error ?? result.skippedReason ?? t("reports.expenseLoadFailed"));
     });
 
     return () => {
       cancelled = true;
     };
-  }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger]);
+  }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger, t]);
 
   const productMeta = useMemo(
     () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
@@ -367,17 +395,20 @@ export function ReportsDashboard() {
   const netProfitRatio = report.revenue > 0 ? (report.netProfit / report.revenue) * 100 : 0;
   const filteredProfitScope = !report.isFullProfitScope;
   const rangeLabels: Record<ReportRange, string> = {
-    daily: "Daily",
-    monthly: "Monthly",
-    yearly: "Yearly",
-    custom: "Custom"
+    daily: t("reports.daily"),
+    monthly: t("reports.monthly"),
+    yearly: t("reports.yearly"),
+    custom: t("reports.custom")
   };
 
   const downloadCsv = async (downloadRange: ReportRange = range) => {
+    // Exported CSV stays English (stable spreadsheet format) even when the
+    // terminal UI is Burmese.
+    const enT = createTranslator("en");
     const entries = entriesForRange(downloadRange);
     const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
     const cost = entries.reduce((sum, entry) => sum + entry.cost, 0);
-    const counterLabel = counters.find((counter) => counter.id === counterFilter)?.name ?? "All counters";
+    const counterLabel = counters.find((counter) => counter.id === counterFilter)?.name ?? enT("owner.allCounters");
     const dateRange = reportDateRange(downloadRange, customFrom, customTo);
     let exportExpenses: OperatingExpense[] = [];
     let expenseExportMessage = "";
@@ -403,11 +434,11 @@ export function ReportsDashboard() {
       : 0;
     const netProfit = revenue - cost - operatingExpenseTotal;
     const summaryRows = [
-      ["NexaMint POS Report", rangeLabels[downloadRange]],
+      ["NexaMint POS Report", enT(`reports.${downloadRange}` as StringKey)],
       ["Branch", activeBranchName],
       ["Business date range", `${dateRange.startDate} to ${dateRange.endDate}`],
       ["Counter", counterLabel],
-      ["Category", categoryFilter === "all" ? "All categories" : categoryFilter],
+      ["Category", categoryFilter === "all" ? enT("owner.allCategories") : categoryFilter],
       ["Revenue", revenue],
       ["Cost", cost],
       ["Gross Profit", revenue - cost],
@@ -434,10 +465,10 @@ export function ReportsDashboard() {
     const expenseRows = exportExpenses.map((expense) => [
       expense.expenseDate,
       expense.branchName ?? activeBranchName,
-      expenseCategoryLabel(expense.category),
+      expenseCategoryLabel(expense.category, enT),
       expense.description,
       expense.cashShiftId ? "Manager cash drawer payout" : "Owner ledger entry",
-      expensePaymentLabel(expense.paymentMethod),
+      expensePaymentLabel(expense.paymentMethod, enT),
       expense.paymentAccountLabel ?? "",
       expense.reference ?? "",
       expense.status,
@@ -467,7 +498,7 @@ export function ReportsDashboard() {
   return (
     <section className="reports-shell">
       <div className="report-toolbar">
-        <div className="report-segment" aria-label="Report date range">
+        <div className="report-segment" aria-label={t("reports.dateRangeLabel")}>
           {(["daily", "monthly", "yearly", "custom"] as ReportRange[]).map((item) => (
             <button key={item} className={range === item ? "active" : ""} type="button" onClick={() => setRange(item)}>
               <CalendarDays size={16} />
@@ -479,7 +510,7 @@ export function ReportsDashboard() {
         <label>
           <Filter size={16} />
           <select value={counterFilter} onChange={(event) => setCounterFilter(event.target.value)}>
-            <option value="all">All counters</option>
+            <option value="all">{t("owner.allCounters")}</option>
             {counters.map((counter) => (
               <option key={counter.id} value={counter.id}>
                 {counter.name}
@@ -491,7 +522,7 @@ export function ReportsDashboard() {
         <label>
           <Filter size={16} />
           <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-            <option value="all">All categories</option>
+            <option value="all">{t("owner.allCategories")}</option>
             {categories.map((category) => (
               <option key={category} value={category}>
                 {category}
@@ -509,47 +540,47 @@ export function ReportsDashboard() {
 
         <button className="report-download" type="button" onClick={() => void downloadCsv(range)}>
           <Download size={17} />
-          Download CSV
+          {t("owner.downloadCsv")}
         </button>
 
         <div className="quick-downloads">
-          <button type="button" onClick={() => void downloadCsv("daily")}>Daily</button>
-          <button type="button" onClick={() => void downloadCsv("monthly")}>Monthly</button>
-          <button type="button" onClick={() => void downloadCsv("yearly")}>Yearly</button>
-          <button type="button" onClick={() => void downloadCsv("custom")}>Custom</button>
+          <button type="button" onClick={() => void downloadCsv("daily")}>{t("reports.daily")}</button>
+          <button type="button" onClick={() => void downloadCsv("monthly")}>{t("reports.monthly")}</button>
+          <button type="button" onClick={() => void downloadCsv("yearly")}>{t("reports.yearly")}</button>
+          <button type="button" onClick={() => void downloadCsv("custom")}>{t("reports.custom")}</button>
         </div>
       </div>
 
       <div className="reports-grid">
         <article className="report-card">
           <CircleDollarSign size={20} />
-          <span>Revenue</span>
+          <span>{t("owner.revenue")}</span>
           <strong>{formatMoney(report.revenue)}</strong>
-          <small>{report.saleCount} sales</small>
+          <small>{t("owner.salesCount", { count: report.saleCount })}</small>
         </article>
         <article className="report-card warning">
           <Boxes size={20} />
-          <span>Total cost</span>
+          <span>{t("reports.totalCost")}</span>
           <strong>{formatMoney(report.cost)}</strong>
-          <small>{percent(costRatio)} of revenue</small>
+          <small>{t("reports.ofRevenue", { percent: percent(costRatio) })}</small>
         </article>
         <article className="report-card success">
           <TrendingUp size={20} />
-          <span>Gross profit</span>
+          <span>{t("owner.grossProfit")}</span>
           <strong>{formatMoney(report.grossProfit)}</strong>
-          <small>{percent(report.margin)} margin</small>
+          <small>{t("reports.marginValue", { percent: percent(report.margin) })}</small>
         </article>
         <article className="report-card expense-card">
           <CircleDollarSign size={20} />
-          <span>Operating expenses</span>
+          <span>{t("owner.operatingExpenses")}</span>
           <strong>{report.canCalculateNetProfit ? formatMoney(report.operatingExpenseTotal) : "--"}</strong>
-          <small>{report.canCalculateNetProfit ? `${percent(operatingExpenseRatio)} of revenue` : "All counters and categories required"}</small>
+          <small>{report.canCalculateNetProfit ? t("reports.ofRevenue", { percent: percent(operatingExpenseRatio) }) : t("reports.allCountersCategoriesRequired")}</small>
         </article>
         <article className={`report-card ${report.canCalculateNetProfit && report.netProfit >= 0 ? "success" : "warning"}`}>
           <TrendingUp size={20} />
-          <span>Net profit</span>
+          <span>{t("owner.netProfit")}</span>
           <strong>{report.canCalculateNetProfit ? formatMoney(report.netProfit) : "--"}</strong>
-          <small>{report.canCalculateNetProfit ? `${percent(report.netMargin)} net margin` : expenseLedgerState === "loading" ? "Loading expense ledger" : "Expense data required"}</small>
+          <small>{report.canCalculateNetProfit ? t("reports.netMarginValue", { percent: percent(report.netMargin) }) : expenseLedgerState === "loading" ? t("reports.loadingExpenseLedger") : t("reports.expenseDataRequired")}</small>
         </article>
       </div>
 
@@ -557,8 +588,8 @@ export function ReportsDashboard() {
         <header>
           <CircleAlert size={20} />
           <div>
-            <strong>Owner action center</strong>
-            <span>Only items that need attention are shown here.</span>
+            <strong>{t("reports.actionCenter")}</strong>
+            <span>{t("reports.actionCenterHint")}</span>
           </div>
         </header>
         <div className="owner-action-list">
@@ -566,49 +597,48 @@ export function ReportsDashboard() {
             <div className="owner-action warning">
               <CircleAlert size={18} />
               <span>
-                <strong>Report history is incomplete.</strong> This shop has more sales/stock history than the
-                app loads at once, so older periods may be missing from these totals. Recent days are unaffected.
+                <strong>{t("reports.historyIncompleteTitle")}</strong> {t("reports.historyIncompleteBody")}
               </span>
             </div>
           )}
           {report.lowStock.length > 0 && (
             <div className="owner-action warning">
               <Boxes size={18} />
-              <span><strong>{report.lowStock.length} low-stock item{report.lowStock.length === 1 ? "" : "s"}</strong> need a receiving plan.</span>
+              <span><strong>{t("reports.lowStockAction", { count: report.lowStock.length })}</strong></span>
             </div>
           )}
           {(offlineAttention.sales > 0 || offlineAttention.catalog > 0) && (
             <div className={`owner-action ${offlineAttention.failed > 0 ? "danger" : "info"}`}>
               <CloudOff size={18} />
               <span>
-                <strong>{offlineAttention.failed > 0 ? `${offlineAttention.failed} sync issue${offlineAttention.failed === 1 ? "" : "s"}` : "Offline work waiting to sync"}</strong>
-                {offlineAttention.sales > 0 ? ` · ${offlineAttention.sales} sale${offlineAttention.sales === 1 ? "" : "s"}` : ""}
-                {offlineAttention.catalog > 0 ? ` · ${offlineAttention.catalog} catalog change${offlineAttention.catalog === 1 ? "" : "s"}` : ""}
+                <strong>{offlineAttention.failed > 0 ? t("reports.syncIssues", { count: offlineAttention.failed }) : t("reports.offlineWaiting")}</strong>
+                {offlineAttention.sales > 0 ? ` ${t("reports.syncSalesPart", { count: offlineAttention.sales })}` : ""}
+                {offlineAttention.catalog > 0 ? ` ${t("reports.syncCatalogPart", { count: offlineAttention.catalog })}` : ""}
               </span>
             </div>
           )}
           {expenseLedgerState === "error" && (
             <div className="owner-action warning">
               <CircleDollarSign size={18} />
-              <span><strong>Operating expense ledger is unavailable.</strong> {expenseLedgerMessage}</span>
+              <span><strong>{t("reports.expenseLedgerUnavailable")}</strong> {expenseLedgerMessage}</span>
             </div>
           )}
           {!hasRemoteExpenseLedger && (
             <div className="owner-action info">
               <CircleDollarSign size={18} />
-              <span><strong>Net profit needs a connected expense ledger.</strong> Connect this branch to Supabase before using owner net-profit reports.</span>
+              <span><strong>{t("reports.netNeedsLedgerTitle")}</strong> {t("reports.netNeedsLedgerBody")}</span>
             </div>
           )}
           {filteredProfitScope && (
             <div className="owner-action info">
               <Filter size={18} />
-              <span><strong>Filtered reports show gross profit.</strong> Net profit needs unallocated owner expenses, so it is shown only with all counters and categories selected.</span>
+              <span><strong>{t("reports.filteredGrossTitle")}</strong> {t("reports.filteredGrossBody")}</span>
             </div>
           )}
           {!activityTruncated && report.lowStock.length === 0 && offlineAttention.sales === 0 && offlineAttention.catalog === 0 && report.canCalculateNetProfit && !filteredProfitScope && (
             <div className="owner-action success">
               <TrendingUp size={18} />
-              <span><strong>Today is clear.</strong> Stock alerts, sync queues, and the selected profit view do not need action.</span>
+              <span><strong>{t("reports.todayClearTitle")}</strong> {t("reports.todayClearBody")}</span>
             </div>
           )}
         </div>
@@ -618,33 +648,33 @@ export function ReportsDashboard() {
         <article className="report-panel report-wide">
           <header>
             <BarChart3 size={20} />
-            <strong>Profit breakdown</strong>
+            <strong>{t("reports.profitBreakdown")}</strong>
           </header>
           <div className="breakdown-list">
             <div>
-              <span>Revenue</span>
+              <span>{t("owner.revenue")}</span>
               <strong>{formatMoney(report.revenue)}</strong>
               <i style={{ "--bar-width": "100%" } as CSSProperties} />
             </div>
             <div className="cost">
-              <span>Cost of goods</span>
+              <span>{t("reports.costOfGoods")}</span>
               <strong>-{formatMoney(report.cost)}</strong>
               <i style={{ "--bar-width": `${Math.min(100, costRatio)}%` } as CSSProperties} />
             </div>
             <div className="profit">
-              <span>Gross profit</span>
+              <span>{t("owner.grossProfit")}</span>
               <strong>{formatMoney(report.grossProfit)}</strong>
               <i style={{ "--bar-width": `${Math.min(100, profitRatio)}%` } as CSSProperties} />
             </div>
             {report.canCalculateNetProfit ? (
               <>
                 <div className="expense">
-                  <span>Operating expenses</span>
+                  <span>{t("owner.operatingExpenses")}</span>
                   <strong>-{formatMoney(report.operatingExpenseTotal)}</strong>
                   <i style={{ "--bar-width": `${Math.min(100, operatingExpenseRatio)}%` } as CSSProperties} />
                 </div>
                 <div className="net">
-                  <span>Net profit</span>
+                  <span>{t("owner.netProfit")}</span>
                   <strong>{formatMoney(report.netProfit)}</strong>
                   <i style={{ "--bar-width": `${Math.min(100, Math.max(0, netProfitRatio))}%` } as CSSProperties} />
                 </div>
@@ -652,10 +682,10 @@ export function ReportsDashboard() {
             ) : (
               <p className="profit-scope-note">
                 {filteredProfitScope
-                  ? "Net profit is intentionally hidden for filtered product reports because owner expenses are not automatically allocated to one counter or category."
+                  ? t("reports.netHiddenFiltered")
                   : expenseLedgerState === "loading"
-                    ? "Loading the owner expense ledger before calculating net profit."
-                    : "Connect and load the owner expense ledger to calculate net profit."}
+                    ? t("reports.loadingLedgerBeforeNet")
+                    : t("reports.connectLedgerForNet")}
               </p>
             )}
           </div>
@@ -664,8 +694,8 @@ export function ReportsDashboard() {
         <article className="report-panel report-wide transaction-history">
           <header>
             <ReceiptText size={20} />
-            <strong>Transaction history</strong>
-            <span>{filteredTransactions.length} sales</span>
+            <strong>{t("reports.transactionHistory")}</strong>
+            <span>{t("owner.salesCount", { count: filteredTransactions.length })}</span>
           </header>
 
           <div className="transaction-workspace">
@@ -676,12 +706,12 @@ export function ReportsDashboard() {
                   <input
                     value={transactionQuery}
                     onChange={(event) => setTransactionQuery(event.target.value)}
-                    placeholder="Search receipt, product, SKU"
+                    placeholder={t("reports.searchPlaceholder")}
                   />
                 </label>
                 <button type="button" onClick={() => void downloadCsv(range)}>
                   <Download size={17} />
-                  Export
+                  {t("reports.export")}
                 </button>
               </div>
 
@@ -689,11 +719,11 @@ export function ReportsDashboard() {
                 <table className="transaction-table">
                   <thead>
                     <tr>
-                      <th>Receipt</th>
-                      <th>Time</th>
-                      <th>Items</th>
-                      <th>Profit</th>
-                      <th>Total</th>
+                      <th>{t("pay.receipt")}</th>
+                      <th>{t("owner.time")}</th>
+                      <th>{t("reports.items")}</th>
+                      <th>{t("reports.profit")}</th>
+                      <th>{t("cart.total")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -705,7 +735,7 @@ export function ReportsDashboard() {
                       >
                         <td>
                           <strong>{transaction.orderId}</strong>
-                          <span className="status-chip">Completed</span>
+                          <span className="status-chip">{t("orders.completed")}</span>
                         </td>
                         <td>{formatDateTime(transaction.createdAt)}</td>
                         <td>{transaction.quantity}</td>
@@ -715,7 +745,7 @@ export function ReportsDashboard() {
                     ))}
                   </tbody>
                 </table>
-                {!filteredTransactions.length && <p className="empty-note">No transactions match this report filter.</p>}
+                {!filteredTransactions.length && <p className="empty-note">{t("reports.noTransactions")}</p>}
               </div>
             </section>
 
@@ -723,7 +753,7 @@ export function ReportsDashboard() {
               {selectedTransaction ? (
                 <>
                   <div className="receipt-head">
-                    <span>Receipt</span>
+                    <span>{t("pay.receipt")}</span>
                     <strong>{selectedTransaction.orderId}</strong>
                     <small>{formatDateTime(selectedTransaction.createdAt)}</small>
                   </div>
@@ -732,7 +762,7 @@ export function ReportsDashboard() {
                       <div key={item.id}>
                         <span>
                           <strong>{item.productName}</strong>
-                          <small>{item.sku} · {item.quantity} sold</small>
+                          <small>{t("reports.skuSold", { sku: item.sku, quantity: item.quantity })}</small>
                         </span>
                         <strong>{formatMoney(item.revenue)}</strong>
                       </div>
@@ -740,21 +770,21 @@ export function ReportsDashboard() {
                   </div>
                   <div className="receipt-summary">
                     <div>
-                      <span>Total cost</span>
+                      <span>{t("reports.totalCost")}</span>
                       <strong>{formatMoney(selectedTransaction.cost)}</strong>
                     </div>
                     <div>
-                      <span>Gross profit</span>
+                      <span>{t("owner.grossProfit")}</span>
                       <strong>{formatMoney(selectedTransaction.grossProfit)}</strong>
                     </div>
                     <div>
-                      <span>Total sale</span>
+                      <span>{t("reports.totalSale")}</span>
                       <strong>{formatMoney(selectedTransaction.revenue)}</strong>
                     </div>
                   </div>
                 </>
               ) : (
-                <p className="empty-note">Complete a sale to review receipt details here.</p>
+                <p className="empty-note">{t("reports.completeSaleHint")}</p>
               )}
             </aside>
           </div>
@@ -763,7 +793,7 @@ export function ReportsDashboard() {
         <article className="report-panel">
           <header>
             <PackageSearch size={20} />
-            <strong>Top products</strong>
+            <strong>{t("reports.topProducts")}</strong>
           </header>
           <div className="report-list">
             {report.topProducts.length ? (
@@ -772,12 +802,17 @@ export function ReportsDashboard() {
                   <span>{item.name}</span>
                   <strong>{formatMoney(item.profit)}</strong>
                   <small>
-                    {item.quantity} sold · {item.counter} · {item.category} · {formatMoney(item.revenue)}
+                    {t("reports.topProductMeta", {
+                      quantity: item.quantity,
+                      counter: item.counter,
+                      category: item.category,
+                      revenue: formatMoney(item.revenue)
+                    })}
                   </small>
                 </div>
               ))
             ) : (
-              <p className="empty-note">No sales yet. Completed sales will appear here.</p>
+              <p className="empty-note">{t("reports.noSalesYet")}</p>
             )}
           </div>
         </article>
@@ -785,36 +820,36 @@ export function ReportsDashboard() {
         <article className="report-panel">
           <header>
             <Boxes size={20} />
-            <strong>Inventory health</strong>
+            <strong>{t("owner.inventoryHealth")}</strong>
           </header>
-          <p className="inventory-value-note">Current stock valuation only. Potential value is not realized sales profit.</p>
+          <p className="inventory-value-note">{t("reports.valuationNote")}</p>
           <div className="inventory-health">
             <div>
-              <span>Inventory cost value</span>
+              <span>{t("owner.inventoryCostValue")}</span>
               <strong>{formatMoney(report.inventoryCost)}</strong>
             </div>
             <div>
-              <span>Inventory retail value</span>
+              <span>{t("owner.inventoryRetailValue")}</span>
               <strong>{formatMoney(report.inventoryRetail)}</strong>
             </div>
             <div>
-              <span>Potential gross profit</span>
+              <span>{t("owner.potentialGrossProfit")}</span>
               <strong>{formatMoney(report.potentialGrossProfit)}</strong>
             </div>
             <div>
-              <span>Stock margin</span>
+              <span>{t("owner.stockMargin")}</span>
               <strong>{percent(report.stockMargin)}</strong>
             </div>
             <div>
-              <span>Total stock quantity</span>
+              <span>{t("owner.totalStockQuantity")}</span>
               <strong>{report.totalStock.toLocaleString("en-US")}</strong>
             </div>
             <div>
-              <span>Low stock</span>
+              <span>{t("owner.lowStock")}</span>
               <strong>{report.lowStock.length}</strong>
             </div>
             <div>
-              <span>Out of stock</span>
+              <span>{t("sell.outOfStock")}</span>
               <strong>{report.outOfStock.length}</strong>
             </div>
           </div>
@@ -823,17 +858,17 @@ export function ReportsDashboard() {
               <div key={product.id}>
                 <span>{product.name}</span>
                 <strong>{product.stock}</strong>
-                <small>Alert at {product.lowStockThreshold}</small>
+                <small>{t("owner.alertAt", { count: product.lowStockThreshold })}</small>
               </div>
             ))}
-            {!report.lowStock.length && <p className="empty-note">Stock levels are healthy.</p>}
+            {!report.lowStock.length && <p className="empty-note">{t("reports.stockHealthy")}</p>}
           </div>
         </article>
 
         <article className="report-panel">
           <header>
             <BarChart3 size={20} />
-            <strong>Counter sales</strong>
+            <strong>{t("reports.counterSales")}</strong>
           </header>
           <div className="report-list">
             {report.counterBreakdown.length ? (
@@ -841,11 +876,11 @@ export function ReportsDashboard() {
                 <div key={item.name}>
                   <span>{item.name}</span>
                   <strong>{formatMoney(item.revenue)}</strong>
-                  <small>{formatMoney(item.profit)} profit</small>
+                  <small>{t("reports.profitAmount", { amount: formatMoney(item.profit) })}</small>
                 </div>
               ))
             ) : (
-              <p className="empty-note">Counter sales will appear after checkout.</p>
+              <p className="empty-note">{t("reports.counterSalesEmpty")}</p>
             )}
           </div>
         </article>
@@ -853,7 +888,7 @@ export function ReportsDashboard() {
         <article className="report-panel">
           <header>
             <CircleDollarSign size={20} />
-            <strong>Operating expenses</strong>
+            <strong>{t("owner.operatingExpenses")}</strong>
           </header>
           <div className="report-list">
             {expenseLedgerState === "ready" && operatingExpenses.filter((expense) => expense.status === "active").slice(0, 5).map((expense) => (
@@ -861,34 +896,39 @@ export function ReportsDashboard() {
                 <span>{expense.description}</span>
                 <strong>-{formatMoney(expense.amount)}</strong>
                 <small>
-                  {expenseCategoryLabel(expense.category)} · {expense.expenseDate} · {expensePaymentLabel(expense.paymentMethod)}
-                  {expense.cashShiftId ? " · Manager drawer payout" : ""}
+                  {expense.cashShiftId
+                    ? t("reports.expenseMetaPayout", {
+                        category: expenseCategoryLabel(expense.category, t),
+                        date: expense.expenseDate,
+                        method: expensePaymentLabel(expense.paymentMethod, t)
+                      })
+                    : `${expenseCategoryLabel(expense.category, t)} · ${expense.expenseDate} · ${expensePaymentLabel(expense.paymentMethod, t)}`}
                 </small>
               </div>
             ))}
             {expenseLedgerState === "ready" && !operatingExpenses.some((expense) => expense.status === "active") && (
-              <p className="empty-note">No active operating expenses in this range.</p>
+              <p className="empty-note">{t("reports.noActiveExpenses")}</p>
             )}
-            {expenseLedgerState === "loading" && <p className="empty-note">Loading owner expense ledger...</p>}
-            {expenseLedgerState === "error" && <p className="empty-note">{expenseLedgerMessage || "The expense ledger could not be loaded."}</p>}
-            {expenseLedgerState === "local" && <p className="empty-note">Connect this branch to Supabase to record and report operating expenses.</p>}
+            {expenseLedgerState === "loading" && <p className="empty-note">{t("reports.loadingLedgerDots")}</p>}
+            {expenseLedgerState === "error" && <p className="empty-note">{expenseLedgerMessage || t("reports.ledgerLoadFailed")}</p>}
+            {expenseLedgerState === "local" && <p className="empty-note">{t("reports.connectForExpenses")}</p>}
           </div>
         </article>
 
         <article className="report-panel">
           <header>
             <ReceiptText size={20} />
-            <strong>Recent stock activity</strong>
+            <strong>{t("reports.recentStockActivity")}</strong>
           </header>
           <div className="report-list">
             {inventoryMovements.slice(0, 5).map((movement) => (
               <div key={movement.id}>
                 <span>{movement.productName}</span>
                 <strong>{movement.quantityChange > 0 ? "+" : ""}{movement.quantityChange}</strong>
-                <small>{movement.reason ?? movement.movementType} · {formatDateTime(movement.createdAt)}</small>
+                <small>{movement.reason ?? movementTypeLabel(movement.movementType, t)} · {formatDateTime(movement.createdAt)}</small>
               </div>
             ))}
-            {!inventoryMovements.length && <p className="empty-note">No stock movements yet.</p>}
+            {!inventoryMovements.length && <p className="empty-note">{t("reports.noStockMovements")}</p>}
           </div>
         </article>
       </div>
