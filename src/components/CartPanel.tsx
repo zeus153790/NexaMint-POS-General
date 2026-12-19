@@ -53,13 +53,14 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <ReceiptText size={20} />
           <strong>{activeOrderId ? t("cart.openOrder") : t("cart.currentSale")}</strong>
         </div>
-        <button type="button" onClick={clearCart} disabled={cart.length === 0} title={t("cart.clearCart")} aria-label={t("cart.clearCart")}>
+        <button type="button" onClick={clearCart} disabled={cart.length === 0} title={`${t("cart.clearCart")} (F8)`} aria-label={t("cart.clearCart")}>
           <Trash2 size={17} />
         </button>
         {onHoldOrder && enabledModules.includes("open_orders") && (
-          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title={t("cart.holdOrderTitle")}>
+          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title={`${t("cart.holdOrderTitle")} (F4)`}>
             <Save size={17} />
             <span>{t("cart.holdOrder")}</span>
+            <kbd aria-hidden="true">F4</kbd>
           </button>
         )}
       </header>
@@ -122,6 +123,15 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <span>{t("cart.tax")}</span>
           <strong>{formatMoney(totals.tax)}</strong>
         </div>
+        {totals.roundingAdjustment !== 0 && (
+          <div>
+            <span>{t("cart.rounding")}</span>
+            <strong>
+              {totals.roundingAdjustment > 0 ? "+" : ""}
+              {totals.roundingAdjustment.toFixed(2)}
+            </strong>
+          </div>
+        )}
         <div className="grand-total">
           <span>{t("cart.total")}</span>
           <strong>{formatMoney(totals.total)}</strong>

@@ -39,11 +39,32 @@ interface CreateClientInput {
   notes?: string;
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
-};
+/**
+ * CORS is an explicit allowlist, never "*".
+ *
+ * Set the ALLOWED_ORIGIN secret on this Edge Function to the deployed POS
+ * origin (comma-separated for more than one, e.g. production + preview):
+ *   supabase secrets set ALLOWED_ORIGIN=https://your-pos-domain.example
+ * Until it is set, no Access-Control-Allow-Origin header is emitted, so
+ * browsers block cross-origin calls (fail closed). This does not replace
+ * authentication: every request still requires a super_admin JWT below.
+ */
+function corsHeadersFor(req: Request): Record<string, string> {
+  const allowedOrigins = (Deno.env.get("ALLOWED_ORIGIN") ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const requestOrigin = req.headers.get("Origin") ?? "";
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin"
+  };
+  if (requestOrigin && allowedOrigins.includes(requestOrigin)) {
+    headers["Access-Control-Allow-Origin"] = requestOrigin;
+  }
+  return headers;
+}
 
 const sellableModules = new Set<PosModule>([
   "manual_sales",
@@ -67,11 +88,11 @@ function supportedModules(modules: PosModule[]) {
   return supported.length ? supported : ["manual_sales", "browser_print"];
 }
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status: number, req: Request) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...corsHeaders,
+      ...corsHeadersFor(req),
       "Content-Type": "application/json"
     }
   });
@@ -118,12 +139,14 @@ function readInjectedApiKey(modernName: string, legacyName: string) {
 }
 
 Deno.serve(async (req) => {
+  const respond = (body: unknown, status = 200) => jsonResponse(body, status, req);
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { headers: corsHeadersFor(req) });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return respond({ error: "Method not allowed" }, 405);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -131,7 +154,7 @@ Deno.serve(async (req) => {
   const serviceRoleKey = readInjectedApiKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
 
   if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-    return jsonResponse({ error: "Supabase function env is not configured" }, 500);
+    return respond({ error: "Supabase function env is not configured" }, 500);
   }
 
   const authHeader = req.headers.get("Authorization") ?? "";
@@ -146,22 +169,22 @@ Deno.serve(async (req) => {
   } = await callerClient.auth.getUser();
 
   if (userError || !user) {
-    return jsonResponse({ error: "Not authenticated" }, 401);
+    return respond({ error: "Not authenticated" }, 401);
   }
 
   if (user.app_metadata?.role !== "super_admin") {
-    return jsonResponse({ error: "Super admin access required" }, 403);
+    return respond({ error: "Super admin access required" }, 403);
   }
 
   let rawInput: unknown;
   try {
     rawInput = await req.json();
   } catch {
-    return jsonResponse({ error: "Request body must be valid JSON" }, 400);
+    return respond({ error: "Request body must be valid JSON" }, 400);
   }
 
   if (!rawInput || typeof rawInput !== "object") {
-    return jsonResponse({ error: "Request body must be an object" }, 400);
+    return respond({ error: "Request body must be an object" }, 400);
   }
 
   const input = rawInput as Partial<CreateClientInput>;
@@ -172,7 +195,7 @@ Deno.serve(async (req) => {
     typeof input.cashierPin !== "string" ||
     typeof input.presetId !== "string"
   ) {
-    return jsonResponse({ error: "businessName, ownerEmail, ownerPassword, cashierPin, and presetId are required" }, 400);
+    return respond({ error: "businessName, ownerEmail, ownerPassword, cashierPin, and presetId are required" }, 400);
   }
 
   const businessName = input.businessName.trim();
@@ -192,33 +215,33 @@ Deno.serve(async (req) => {
     : [];
 
   if (!businessName || !ownerEmail || !ownerPassword || !cashierPin) {
-    return jsonResponse({ error: "businessName, ownerEmail, ownerPassword, and cashierPin are required" }, 400);
+    return respond({ error: "businessName, ownerEmail, ownerPassword, and cashierPin are required" }, 400);
   }
 
   if (businessName.length > 120 || ownerName.length > 120) {
-    return jsonResponse({ error: "Business and owner names can be up to 120 characters" }, 400);
+    return respond({ error: "Business and owner names can be up to 120 characters" }, 400);
   }
 
   if (!isValidEmail(ownerEmail)) {
-    return jsonResponse({ error: "Owner email is not valid" }, 400);
+    return respond({ error: "Owner email is not valid" }, 400);
   }
 
   if (ownerPassword.length < 8) {
-    return jsonResponse({ error: "Owner password must have at least eight characters" }, 400);
+    return respond({ error: "Owner password must have at least eight characters" }, 400);
   }
 
   if (!/^\d{4,12}$/.test(cashierPin)) {
-    return jsonResponse({ error: "Cashier PIN must be 4 to 12 digits" }, 400);
+    return respond({ error: "Cashier PIN must be 4 to 12 digits" }, 400);
   }
 
   if (!["starter", "growth", "pro", "enterprise"].includes(plan ?? "")) {
-    return jsonResponse({ error: "Plan must be starter, growth, pro, or enterprise" }, 400);
+    return respond({ error: "Plan must be starter, growth, pro, or enterprise" }, 400);
   }
 
   const selectedPlan = plan as CreateClientInput["plan"];
 
   if (monthlyPrice === null || setupFee === null || trialDays === null) {
-    return jsonResponse({ error: "Price, setup fee, and trial days must be valid non-negative values" }, 400);
+    return respond({ error: "Price, setup fee, and trial days must be valid non-negative values" }, 400);
   }
 
   const { data: preset, error: presetError } = await adminClient
@@ -228,10 +251,10 @@ Deno.serve(async (req) => {
     .maybeSingle();
 
   if (presetError) {
-    return jsonResponse({ error: "Could not validate the selected shop preset" }, 500);
+    return respond({ error: "Could not validate the selected shop preset" }, 500);
   }
   if (!preset) {
-    return jsonResponse({ error: "Selected shop preset was not found" }, 400);
+    return respond({ error: "Selected shop preset was not found" }, 400);
   }
 
   const trialEndsAt = trialEndFromDays(trialDays);
@@ -253,7 +276,7 @@ Deno.serve(async (req) => {
   });
 
   if (createUserError || !authUser.user) {
-    return jsonResponse({ error: createUserError?.message ?? "Failed to create auth user" }, 400);
+    return respond({ error: createUserError?.message ?? "Failed to create auth user" }, 400);
   }
 
   const { data: store, error: storeError } = await adminClient
@@ -270,7 +293,7 @@ Deno.serve(async (req) => {
 
   if (storeError || !store) {
     await adminClient.auth.admin.deleteUser(authUser.user.id);
-    return jsonResponse({ error: storeError?.message ?? "Failed to create store" }, 400);
+    return respond({ error: storeError?.message ?? "Failed to create store" }, 400);
   }
 
   const counters = Array.isArray(preset.default_counters)
@@ -352,7 +375,7 @@ Deno.serve(async (req) => {
       await adminClient.from("platform_clients").delete().eq("id", platformClient.id);
     }
     await adminClient.auth.admin.deleteUser(authUser.user.id);
-    return jsonResponse(
+    return respond(
       {
         error: firstError.message,
         warning: "Provisioning was rolled back where possible. Review Supabase if this repeats."
@@ -363,10 +386,10 @@ Deno.serve(async (req) => {
 
   if (!platformClient) {
     await adminClient.auth.admin.deleteUser(authUser.user.id);
-    return jsonResponse({ error: "Failed to read created platform client" }, 500);
+    return respond({ error: "Failed to read created platform client" }, 500);
   }
 
-  return jsonResponse({
+  return respond({
     client: {
       id: platformClient.id,
       storeId: store.id,

@@ -41,7 +41,7 @@ import type {
   RecurringExpenseTemplate,
   StorePaymentAccount
 } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatMoney, yangonBusinessDate } from "../utils/currency";
 
 type Tab = "overview" | "expenses" | "recurring" | "history";
 type Range = "daily" | "monthly" | "yearly" | "custom";
@@ -64,19 +64,8 @@ const frequencyOptions: Array<{ value: RecurrenceFrequency; label: string }> = [
   { value: "yearly", label: "Yearly" }
 ];
 
-function yangonDate(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Yangon",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
-}
-
 function dateRange(range: Range, from: string, to: string) {
-  const today = yangonDate();
+  const today = yangonBusinessDate();
   if (range === "daily") return { start: today, end: today };
   const monthStart = `${today.slice(0, 7)}-01`;
   if (range === "monthly") {
@@ -123,8 +112,8 @@ export function FinancialManagementPanel() {
   const configured = isSupabaseConfigured && isSupabaseUuid(storeId);
   const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>("monthly");
-  const [customFrom, setCustomFrom] = useState(yangonDate());
-  const [customTo, setCustomTo] = useState(yangonDate());
+  const [customFrom, setCustomFrom] = useState(yangonBusinessDate());
+  const [customTo, setCustomTo] = useState(yangonBusinessDate());
   const [branchFilter, setBranchFilter] = useState(activeBranchId || "all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [profitLoss, setProfitLoss] = useState<FinancialProfitLoss>();
@@ -142,7 +131,7 @@ export function FinancialManagementPanel() {
     categoryId: "",
     title: "",
     amount: "",
-    incurredOn: yangonDate(),
+    incurredOn: yangonBusinessDate(),
     dueDate: "",
     recipient: "",
     referenceNumber: "",
@@ -161,7 +150,7 @@ export function FinancialManagementPanel() {
     title: "",
     amount: "",
     frequency: "monthly" as RecurrenceFrequency,
-    startDate: yangonDate(),
+    startDate: yangonBusinessDate(),
     endDate: ""
   });
   const dates = useMemo(() => dateRange(range, customFrom, customTo), [customFrom, customTo, range]);
@@ -379,7 +368,7 @@ export function FinancialManagementPanel() {
   const generateDue = async () => {
     setSaving(true);
     try {
-      const result = await generateRecurringExpenses(storeId, yangonDate());
+      const result = await generateRecurringExpenses(storeId, yangonBusinessDate());
       if (result.error || result.skippedReason) {
         setNotice(errorText(result));
         return;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, Copy, CreditCard, Printer, QrCode, Settings2, UserRound, WalletCards, X } from "lucide-react";
+import { useCashierShortcuts } from "../hooks/useCashierShortcuts";
 import { listTerminalCustomers } from "../services/customerService";
 import { deleteTransaction, getQueuedOpenOrders, queueTransaction } from "../services/offlineQueue";
 import { markOpenOrderCheckoutPending, saveOpenOrder } from "../services/openOrderService";
@@ -277,6 +278,33 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     }
   };
 
+  // Payment-context shortcuts: F2 exact cash, F9 / Ctrl+Enter confirm,
+  // Esc close. Exact cash is already the default on open, so the fast
+  // exact-cash flow is F9 (open) then F9 (confirm). completePayment is
+  // defined below the closed-modal early return, so the confirm handler
+  // goes through a ref that is refreshed on every open render.
+  const completePaymentRef = useRef<() => void>(() => undefined);
+  useCashierShortcuts({
+    enabled: open,
+    context: "payment",
+    handlers: {
+      "exact-cash": () => {
+        if (!isCompleting) {
+          setMethod("cash");
+          setCashMode("exact");
+          setAmountReceived("");
+          setStatus("");
+        }
+      },
+      "confirm-payment": () => completePaymentRef.current(),
+      "close-payment": () => {
+        if (!isCompleting) {
+          onClose();
+        }
+      }
+    }
+  });
+
   if (!open) {
     return null;
   }
@@ -474,6 +502,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     }, 1800);
   };
 
+  completePaymentRef.current = () => void completePayment();
+
   return (
     <div className="modal-backdrop">
       <section className="payment-modal" role="dialog" aria-modal="true" aria-label={t("pay.title")}>
@@ -481,8 +511,15 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           <div>
             <strong>{t("pay.title")}</strong>
             <span>{formatMoney(totals.total)}</span>
+            {totals.roundingAdjustment !== 0 && (
+              <small>
+                {t("pay.roundingNote", {
+                  amount: `${totals.roundingAdjustment > 0 ? "+" : ""}${totals.roundingAdjustment.toFixed(2)}`,
+                })}
+              </small>
+            )}
           </div>
-          <button type="button" onClick={onClose} title={t("common.close")} aria-label={t("common.close")} disabled={isCompleting}>
+          <button type="button" onClick={onClose} title={`${t("common.close")} (Esc)`} aria-label={t("common.close")} disabled={isCompleting}>
             <X size={18} />
           </button>
         </header>
@@ -542,7 +579,10 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                     }}
                     disabled={isCompleting}
                   >
-                    <span>{isExact ? t("pay.exact") : t("pay.received")}</span>
+                    <span>
+                      {isExact ? t("pay.exact") : t("pay.received")}
+                      {isExact && <kbd aria-hidden="true">F2</kbd>}
+                    </span>
                     <strong>{formatMoney(amount)}</strong>
                   </button>
                 );
@@ -755,8 +795,15 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           )}
         </section>
 
-        <button className="complete-payment" type="button" onClick={() => void completePayment()} disabled={isCompleting}>
+        <button
+          className="complete-payment"
+          type="button"
+          onClick={() => void completePayment()}
+          disabled={isCompleting}
+          title={`${t("pay.confirmPaymentAndPrint")} (F9)`}
+        >
           {isCompleting ? t("pay.savingSale") : method === "cash" ? t("pay.confirmCashAndPrint") : t("pay.confirmPaymentAndPrint")}
+          {!isCompleting && <kbd aria-hidden="true">F9</kbd>}
         </button>
         {status && <p className="payment-status">{status}</p>}
       </section>

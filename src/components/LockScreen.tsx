@@ -13,6 +13,7 @@ import { listStoreBranches } from "../services/branchService";
 import { listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "../services/catalogService";
 import { getStoreCheckoutSettings } from "../services/storeSettingsService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { IS_DEMO_MODE } from "../config/appMode";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { clearRememberedOwnerWorkspace, getRememberedOwnerWorkspace, rememberOwnerWorkspace } from "../services/ownerWorkspaceSession";
 import {
@@ -55,6 +56,7 @@ export function LockScreen() {
   const unlockVerifiedClientSession = usePOSStore((state) => state.unlockVerifiedClientSession);
   const unlockShopOwnerSession = usePOSStore((state) => state.unlockShopOwnerSession);
   const unlockAdmin = usePOSStore((state) => state.unlockAdmin);
+  const demoAdminPin = usePOSStore((state) => state.demoAdminPin);
   const unlockAdminSession = usePOSStore((state) => state.unlockAdminSession);
 
   const [draftCashierName, setDraftCashierName] = useState(cashierName);
@@ -71,10 +73,10 @@ export function LockScreen() {
   const activeClient = clients.find((client) => client.id === activeClientId) ?? clients[0];
   const rememberedProvisionedClient = Boolean(isSupabaseConfigured && activeClientId && activeClient?.storeId);
   const terminalDevice = getCashierTerminalDevice(activeClient?.storeId);
-  const terminalReady = !isSupabaseConfigured || !activeClient?.storeId || Boolean(terminalDevice?.branchId);
+  const terminalReady = IS_DEMO_MODE || !activeClient?.storeId || Boolean(terminalDevice?.branchId);
   const [showOwnerLogin, setShowOwnerLogin] = useState(!rememberedProvisionedClient);
   const clientAccountLoaded = Boolean(
-    !isSupabaseConfigured ||
+    IS_DEMO_MODE ||
       (loadedClientId && activeClient?.id === loadedClientId) ||
       rememberedProvisionedClient
   );
@@ -441,6 +443,11 @@ export function LockScreen() {
       return;
     }
 
+    if (!IS_DEMO_MODE) {
+      setError("Platform admin sign-in requires Supabase configuration.");
+      return;
+    }
+
     const isValid = unlockAdmin(pin);
     if (isValid) {
       setError("");
@@ -481,7 +488,7 @@ export function LockScreen() {
 
         {mode === "client" && (
           <>
-            {!isSupabaseConfigured && (
+            {IS_DEMO_MODE && (
               <label className="lock-field">
                 <Building2 size={18} />
                 <select value={activeClientId} onChange={(event) => setActiveClient(event.target.value)}>
@@ -679,7 +686,7 @@ export function LockScreen() {
           </>
         )}
 
-        {mode === "super_admin" && !isSupabaseConfigured && (
+        {mode === "super_admin" && IS_DEMO_MODE && (
           <label className="lock-field">
             <LockKeyhole size={18} />
             <input
@@ -706,9 +713,16 @@ export function LockScreen() {
         )}
         {accountNote && <p className="lock-demo">{accountNote}</p>}
         {error && <p className="lock-error">{error}</p>}
-        {!isSupabaseConfigured && (
+        {IS_DEMO_MODE && (
           <p className="lock-demo">
-            {mode === "super_admin" ? "Admin PIN: 9999" : `Client PIN: ${activeClient?.cashierPin ?? "1234"}`}
+            Demo mode — local data only, never use for a real shop.{" "}
+            {mode === "super_admin"
+              ? demoAdminPin
+                ? `Admin PIN: ${demoAdminPin}`
+                : ""
+              : activeClient?.cashierPin
+                ? `Client PIN: ${activeClient.cashierPin}`
+                : ""}
           </p>
         )}
       </section>

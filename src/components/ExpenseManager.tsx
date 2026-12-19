@@ -15,7 +15,7 @@ import type {
   OperatingExpensePaymentMethod,
   StorePaymentAccount
 } from "../types/pos";
-import { formatDateTime, formatMoney } from "../utils/currency";
+import { formatDateTime, formatMoney, yangonBusinessDate } from "../utils/currency";
 
 const categoryOptions: Array<{ id: OperatingExpenseCategory; label: string }> = [
   { id: "rent", label: "Rent" },
@@ -40,24 +40,12 @@ const methodOptions: Array<{ id: OperatingExpensePaymentMethod; label: string }>
   { id: "external", label: "External / personal funds" }
 ];
 
-function yangonBusinessDate() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Yangon",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-  const valueFor = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${valueFor("year")}-${valueFor("month")}-${valueFor("day")}`;
-}
-
 function dateOffset(value: string, days: number) {
-  const date = new Date(`${value}T00:00:00`);
-  date.setDate(date.getDate() + days);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  // UTC arithmetic on a YYYY-MM-DD business date: device timezone/DST must
+  // not shift the result.
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 function methodLabel(method: OperatingExpensePaymentMethod) {
