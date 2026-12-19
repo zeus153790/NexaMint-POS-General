@@ -1,3 +1,13 @@
+/**
+ * DEMO-ONLY seed data.
+ *
+ * This module (and demoProducts.ts) must only ever be loaded through the
+ * dynamic import in main.tsx, which runs solely when VITE_DEMO_MODE=true and
+ * Supabase is not configured. Never import it statically from application
+ * code: that would compile the demo clients and their PINs into production
+ * bundles. Demo PINs are shown on the lock screen in demo mode only; they
+ * must never be reused for a real shop.
+ */
 import { defaultPreset, shopPresets } from "./presets";
 import type { ClientAccount } from "../types/pos";
 
@@ -69,3 +79,6 @@ export const defaultClients: ClientAccount[] = [
     updatedAt: new Date().toISOString()
   }
 ];
+
+/** Demo-only platform admin PIN. See the warning at the top of this file. */
+export const demoAdminPin = "9999";
