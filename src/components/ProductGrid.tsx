@@ -4,12 +4,14 @@ import { usePOSStore } from "../stores/posStore";
 import type { Product } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { normalizeScannedCode } from "../utils/scanner";
+import { useT } from "../i18n/language";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
 }
 
 function ProductTile({ product }: { product: Product }) {
+  const t = useT();
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
   const outOfStock = product.stock <= 0;
   const initials = product.name
@@ -32,7 +34,7 @@ function ProductTile({ product }: { product: Product }) {
         <span className="product-card-top">
           <span className="product-swatch" />
           <span className={product.stock <= product.lowStockThreshold ? "stock-badge low" : "stock-badge"}>
-            {outOfStock ? "Out" : product.stock}
+            {outOfStock ? t("sell.out") : product.stock}
           </span>
         </span>
         <span className="product-visual" aria-hidden="true">
@@ -43,11 +45,11 @@ function ProductTile({ product }: { product: Product }) {
         <span className="product-meta">{product.sku}</span>
         <strong>{formatMoney(product.price)}</strong>
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
-          {outOfStock ? "Out of stock" : `Stock ${product.stock} ${product.unitLabel ?? "pcs"}`}
+          {outOfStock ? t("sell.outOfStock") : t("sell.stockLeft", { count: product.stock, unit: product.unitLabel ?? "pcs" })}
         </span>
         <span className="product-add-cta">
           <Plus size={15} />
-          Add
+          {t("sell.add")}
         </span>
       </button>
     </article>
@@ -55,6 +57,7 @@ function ProductTile({ product }: { product: Product }) {
 }
 
 export function ProductGrid({ onScan }: ProductGridProps) {
+  const t = useT();
   const [manualName, setManualName] = useState("");
   const [manualPrice, setManualPrice] = useState("");
   const [code, setCode] = useState("");
@@ -111,7 +114,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, SKU, barcode, or QR"
+            placeholder={t("sell.searchPlaceholder")}
           />
         </label>
 
@@ -126,10 +129,10 @@ export function ProductGrid({ onScan }: ProductGridProps) {
                   submitCode();
                 }
               }}
-              placeholder="Scan or type code"
+              placeholder={t("sell.scanOrTypeCode")}
             />
             <button type="button" onClick={submitCode}>
-              Add
+              {t("sell.add")}
             </button>
           </label>
         )}
@@ -142,7 +145,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             type="button"
             onClick={() => setActiveCounter("all")}
           >
-            All
+            {t("sell.all")}
           </button>
           {counters.map((counter) => (
             <button
@@ -162,9 +165,9 @@ export function ProductGrid({ onScan }: ProductGridProps) {
         <section className="manual-sale">
           <div>
             <SlidersHorizontal size={18} />
-            <strong>Manual item</strong>
+            <strong>{t("sell.manualItem")}</strong>
           </div>
-          <input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder="Item name" />
+          <input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder={t("sell.itemName")} />
           <input
             value={manualPrice}
             onChange={(event) => setManualPrice(event.target.value)}
@@ -174,18 +177,18 @@ export function ProductGrid({ onScan }: ProductGridProps) {
               }
             }}
             inputMode="numeric"
-            placeholder="Price"
+            placeholder={t("sell.price")}
           />
           <button type="button" onClick={submitManualItem}>
             <Plus size={18} />
-            Add
+            {t("sell.add")}
           </button>
         </section>
       )}
 
       <div className="product-count">
         <Tag size={16} />
-        {filteredProducts.length} products
+        {t("sell.productCount", { count: filteredProducts.length })}
       </div>
 
       <div className="product-grid">

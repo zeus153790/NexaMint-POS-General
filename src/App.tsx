@@ -41,6 +41,9 @@ import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
+import { useLanguageStore, useT } from "./i18n/language";
+import { createTranslator, type StringKey } from "./i18n/strings";
+import { LanguageToggle } from "./components/LanguageToggle";
 
 const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components/OwnerAdminPanel")).OwnerAdminPanel }));
 const ProductManager = lazy(async () => ({ default: (await import("./components/ProductManager")).ProductManager }));
@@ -60,33 +63,33 @@ const PaymentModal = lazy(async () => ({ default: (await import("./components/Pa
 const QuickCalculator = lazy(async () => ({ default: (await import("./components/QuickCalculator")).QuickCalculator }));
 
 type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders" | "shifts";
-type NavItem = { id: View; label: string; icon: typeof ShoppingCart; module?: PosModule };
+type NavItem = { id: View; labelKey: StringKey; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
-  { id: "products", label: "Products", icon: PackageSearch },
-  { id: "inventory", label: "Stock", icon: Boxes },
-  { id: "reports", label: "Reports", icon: BarChart3, module: "reports" },
-  { id: "shifts", label: "Cash shifts", icon: Banknote },
-  { id: "financial", label: "Finances", icon: CircleDollarSign, module: "profit_loss_reports" },
-  { id: "tools", label: "Business tools", icon: Calculator, module: "business_calculator" },
-  { id: "team", label: "Team", icon: UsersRound },
-  { id: "branches", label: "Branches", icon: Building2, module: "multi_branch" },
-  { id: "settings", label: "Settings", icon: SlidersHorizontal },
-  { id: "sync", label: "Offline", icon: CloudOff }
+  { id: "products", labelKey: "nav.products", icon: PackageSearch },
+  { id: "inventory", labelKey: "nav.stock", icon: Boxes },
+  { id: "reports", labelKey: "nav.reports", icon: BarChart3, module: "reports" },
+  { id: "shifts", labelKey: "nav.cashShifts", icon: Banknote },
+  { id: "financial", labelKey: "nav.finances", icon: CircleDollarSign, module: "profit_loss_reports" },
+  { id: "tools", labelKey: "nav.businessTools", icon: Calculator, module: "business_calculator" },
+  { id: "team", labelKey: "nav.team", icon: UsersRound },
+  { id: "branches", labelKey: "nav.branches", icon: Building2, module: "multi_branch" },
+  { id: "settings", labelKey: "nav.settings", icon: SlidersHorizontal },
+  { id: "sync", labelKey: "nav.offline", icon: CloudOff }
 ];
 
 const cashierNavItems: NavItem[] = [
-  { id: "pos", label: "Sell", icon: ShoppingCart },
-  { id: "orders", label: "Held orders", icon: ReceiptText, module: "open_orders" },
-  { id: "sync", label: "Offline", icon: CloudOff }
+  { id: "pos", labelKey: "nav.sell", icon: ShoppingCart },
+  { id: "orders", labelKey: "nav.heldOrders", icon: ReceiptText, module: "open_orders" },
+  { id: "sync", labelKey: "nav.offline", icon: CloudOff }
 ];
 
-const managerReturnNavItem: NavItem = { id: "returns", label: "Returns", icon: RotateCcw };
-const managerShiftsNavItem: NavItem = { id: "shifts", label: "Cash shifts", icon: Banknote };
+const managerReturnNavItem: NavItem = { id: "returns", labelKey: "nav.returns", icon: RotateCcw };
+const managerShiftsNavItem: NavItem = { id: "shifts", labelKey: "nav.cashShifts", icon: Banknote };
 
 const adminNavItem: NavItem = {
   id: "admin",
-  label: "Platform Admin",
+  labelKey: "nav.platformAdmin",
   icon: ShieldCheck
 };
 
@@ -171,6 +174,16 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
   }
 };
 
+// Cashier-facing view headers come from the dictionary; owner/admin view
+// headers above stay English until those panels are translated.
+const cashierViewMetaKeys: Partial<Record<View, { eyebrow: StringKey; title: StringKey; description: StringKey }>> = {
+  pos: { eyebrow: "view.posEyebrow", title: "view.posTitle", description: "view.posDescription" },
+  orders: { eyebrow: "view.ordersEyebrow", title: "view.ordersTitle", description: "view.ordersDescription" },
+  returns: { eyebrow: "view.returnsEyebrow", title: "view.returnsTitle", description: "view.returnsDescription" },
+  sync: { eyebrow: "view.syncEyebrow", title: "view.syncTitle", description: "view.syncDescription" },
+  shifts: { eyebrow: "view.shiftsEyebrow", title: "view.shiftsTitle", description: "view.shiftsDescription" }
+};
+
 function cartChanged(before: CartItem[], after: CartItem[]) {
   if (before.length !== after.length) {
     return true;
@@ -181,6 +194,7 @@ function cartChanged(before: CartItem[], after: CartItem[]) {
 }
 
 function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
+  const t = useT();
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
   useEffect(() => {
@@ -199,17 +213,18 @@ function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
   return (
     <span className={`status-pill ${effectiveOnline ? "online" : "offline"}`}>
       <Icon size={16} />
-      {effectiveOnline ? "Online" : "Offline"}
+      {effectiveOnline ? t("common.online") : t("common.offline")}
     </span>
   );
 }
 
 function ModuleStrip() {
+  const t = useT();
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const modules = enabledModules.filter(isSellableModule).slice(0, 8);
 
   return (
-    <div className="module-strip" aria-label="Enabled modules">
+    <div className="module-strip" aria-label={t("app.enabledWorkflows")}>
       {modules.map((module) => (
         <span key={module}>{moduleNames[module]}</span>
       ))}
@@ -259,12 +274,13 @@ function CheckoutActions({
   onOpenScanner,
   onOpenPayment
 }: CheckoutActionsProps) {
+  const t = useT();
   return (
-    <div className={`checkout-actions ${className}`} aria-label="Primary actions">
+    <div className={`checkout-actions ${className}`} aria-label={t("checkout.pay")}>
       {canQueue && (
-        <button className="queue-action" type="button" onClick={onOpenQueue} title="Open held orders">
+        <button className="queue-action" type="button" onClick={onOpenQueue} title={t("checkout.openHeldOrders")}>
           <ReceiptText size={19} />
-          <span>Order queue</span>
+          <span>{t("checkout.orderQueue")}</span>
         </button>
       )}
       {canScan && (
@@ -272,10 +288,10 @@ function CheckoutActions({
           className="scan-action"
           type="button"
           onClick={onOpenScanner}
-          title="Open camera scanner"
+          title={t("checkout.openScanner")}
         >
           <Camera size={20} />
-          Scan
+          {t("checkout.scan")}
         </button>
       )}
       <button
@@ -283,12 +299,12 @@ function CheckoutActions({
         type="button"
         onClick={onOpenPayment}
         disabled={cartCount === 0}
-        title="Take payment and print receipt"
-        aria-label={`Pay ${formatMoney(total)}`}
+        title={t("checkout.payTitle")}
+        aria-label={t("checkout.payAmount", { amount: formatMoney(total) })}
       >
         <BadgeDollarSign size={20} />
         <span className="primary-action-copy">
-          <span>Pay</span>
+          <span>{t("checkout.pay")}</span>
           <strong>{formatMoney(total)}</strong>
         </span>
       </button>
@@ -297,6 +313,7 @@ function CheckoutActions({
 }
 
 function App() {
+  const t = useT();
   const [activeView, setActiveView] = useState<View>("pos");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -390,13 +407,13 @@ function App() {
     void playScanSound(wasAdded ? "success" : "error");
     setToast(
       wasAdded
-        ? `${product?.name ?? "Item"} added`
+        ? t("toast.itemAdded", { name: product?.name ?? t("toast.item") })
         : product
-          ? `${product.name} stock is not available`
-          : `No product for ${code}`
+          ? t("toast.stockUnavailable", { name: product.name })
+          : t("toast.noProductForCode", { code })
     );
     window.setTimeout(() => setToast(""), 2200);
-  }, [addByScannedCode]);
+  }, [addByScannedCode, t]);
 
   const holdCurrentOrder = useCallback(async () => {
     const state = usePOSStore.getState();
@@ -435,13 +452,13 @@ function App() {
       const saved = await saveOpenOrder(order, access);
       clearCart();
       setActiveView("orders");
-      setToast(saved.error ? "Order saved on this device. Sync needs attention." : "Order held for this branch.");
+      setToast(saved.error ? t("toast.orderHeldLocalOnly") : t("toast.orderHeld"));
       window.setTimeout(() => setToast(""), 2600);
     } catch (error) {
-      setToast(error instanceof Error ? `Order was not held: ${error.message}` : "Order could not be held. Your cart is unchanged.");
+      setToast(error instanceof Error ? t("toast.orderHoldFailed", { message: error.message }) : t("toast.orderHoldFailedCartKept"));
       window.setTimeout(() => setToast(""), 3200);
     }
-  }, [activeBranch, activeStoreId, clearCart, sessionRole, terminalSession]);
+  }, [activeBranch, activeStoreId, clearCart, sessionRole, t, terminalSession]);
 
   useHardwareScanner({
     enabled: scanEnabled,
@@ -601,10 +618,14 @@ function App() {
           }
         }
         if (!disposed && (result.synced > 0 || result.catalogSynced > 0)) {
+          // Read the language at toast time so toggling it does not re-run sync.
+          const translate = createTranslator(useLanguageStore.getState().language);
           setToast(
-            `${result.synced ? `${result.synced} sale${result.synced === 1 ? "" : "s"}` : ""}${
-              result.synced && result.catalogSynced ? " and " : ""
-            }${result.catalogSynced ? `${result.catalogSynced} catalog change${result.catalogSynced === 1 ? "" : "s"}` : ""} synced.`
+            result.synced && result.catalogSynced
+              ? translate("toast.salesAndCatalogSynced", { sales: result.synced, catalog: result.catalogSynced })
+              : result.synced
+                ? translate("toast.salesSynced", { count: result.synced })
+                : translate("toast.catalogSynced", { count: result.catalogSynced })
           );
           window.setTimeout(() => setToast(""), 2200);
         }
@@ -709,12 +730,15 @@ function App() {
     (item) => item.id === "admin" || !item.module || enabledModules.includes(item.module)
   );
   const selectedPreset = shopPresets.find((preset) => preset.id === selectedPresetId);
-  const currentMeta = viewMeta[visibleView];
+  const metaKeys = cashierViewMetaKeys[visibleView];
+  const currentMeta = metaKeys
+    ? { eyebrow: t(metaKeys.eyebrow), title: t(metaKeys.title), description: t(metaKeys.description) }
+    : viewMeta[visibleView];
   const changeOwnerBranch = (branchId: string) => {
     if (branchId === activeBranchId) {
       return;
     }
-    if (cart.length && !window.confirm("Switching branches clears the current cart. Continue?")) {
+    if (cart.length && !window.confirm(t("app.switchBranchConfirm"))) {
       return;
     }
     setActiveBranch(branchId);
@@ -752,9 +776,9 @@ function App() {
 
         <div className="topbar-actions">
           {sessionRole === "super_admin" ? (
-            <span className="preset-select" aria-label="Platform administration">
+            <span className="preset-select" aria-label={t("app.platformAdmin")}>
               <ShieldCheck size={16} />
-              <span>Platform admin</span>
+              <span>{t("app.platformAdmin")}</span>
             </span>
           ) : sessionRole === "shop_owner" ? (
             <label className="preset-select branch-select">
@@ -768,46 +792,47 @@ function App() {
               </select>
             </label>
           ) : (
-            <span className="preset-select" aria-label="Shop preset">
+            <span className="preset-select" aria-label={t("app.assignedBranch")}>
               <Building2 size={16} />
-              <span>{terminalSession?.branchName ?? selectedPreset?.name ?? "Assigned branch"}</span>
+              <span>{terminalSession?.branchName ?? selectedPreset?.name ?? t("app.assignedBranch")}</span>
             </span>
           )}
 
+          <LanguageToggle />
           <OnlineStatus forceOffline={forceOffline} />
 
-          <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label="Open calculator" title="Calculator">
+          <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>
             <Calculator size={18} />
-            <span>Calculator</span>
+            <span>{t("app.calculator")}</span>
           </button>
 
           <button
             className={`icon-toggle ${forceOffline ? "active" : ""}`}
             type="button"
             onClick={() => setForceOffline(!forceOffline)}
-            title="Toggle offline selling mode"
+            title={t("app.toggleOfflineMode")} aria-label={t("app.toggleOfflineMode")}
           >
             <CloudOff size={18} />
           </button>
-          <button className="icon-toggle" type="button" onClick={() => void lockAndSignOut()} title="Lock terminal">
+          <button className="icon-toggle" type="button" onClick={() => void lockAndSignOut()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
             <LockKeyhole size={18} />
           </button>
         </div>
       </header>
 
       <div className="app-frame">
-        <aside className="side-nav" aria-label="Workspace navigation">
+        <aside className="side-nav" aria-label={t("common.workspaceNavigation")}>
           <div className="side-card">
-            <span>Active shop</span>
+            <span>{t("app.activeShop")}</span>
             <strong>{storeName}</strong>
             <small>
               {sessionRole === "super_admin"
-                ? "Platform admin"
-                : `${activeBranch?.name ?? "Main branch"} · ${sessionRole === "shop_owner" ? "Shop owner" : terminalSession?.cashierRole === "manager" ? "Manager terminal" : "Cashier terminal"}`}
+                ? t("app.platformAdmin")
+                : `${activeBranch?.name ?? t("app.mainBranch")} · ${sessionRole === "shop_owner" ? t("app.shopOwner") : terminalSession?.cashierRole === "manager" ? t("app.managerTerminal") : t("app.cashierTerminal")}`}
             </small>
           </div>
 
-          <nav className="nav-tabs" aria-label="Main navigation">
+          <nav className="nav-tabs" aria-label={t("common.mainNavigation")}>
             {navItems.map((item) => {
               const Icon = item.icon;
               return (
@@ -818,7 +843,7 @@ function App() {
                   onClick={() => setActiveView(item.id)}
                 >
                   <Icon size={18} />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </button>
               );
             })}
@@ -826,7 +851,7 @@ function App() {
 
           {sessionRole === "super_admin" && (
             <div className="side-modules">
-              <span>Enabled workflows</span>
+              <span>{t("app.enabledWorkflows")}</span>
               <ModuleStrip />
             </div>
           )}
@@ -839,17 +864,17 @@ function App() {
               <h1>{currentMeta.title}</h1>
               <span>{currentMeta.description}</span>
             </div>
-            <div className="workspace-metrics" aria-label="Current sale totals">
+            <div className="workspace-metrics" aria-label={t("app.total")}>
               <div>
-                <span>Cart</span>
+                <span>{t("app.cart")}</span>
                 <strong>{cart.length}</strong>
               </div>
               <div>
-                <span>Total</span>
+                <span>{t("app.total")}</span>
                 <strong>{formatMoney(totals.total)}</strong>
               </div>
               <div>
-                <span>{sessionRole === "super_admin" ? "Clients" : "Products"}</span>
+                <span>{sessionRole === "super_admin" ? t("app.clients") : t("app.products")}</span>
                 <strong>{sessionRole === "super_admin" ? clients.length : productCount}</strong>
               </div>
             </div>
@@ -887,7 +912,7 @@ function App() {
           )}
 
           <div className="workspace-content">
-            <Suspense fallback={<div className="view-loading">Loading workspace…</div>}>
+            <Suspense fallback={<div className="view-loading">{t("common.loadingWorkspace")}</div>}>
               {sessionRole === "super_admin" && visibleView === "admin" && (
                 <OwnerAdminPanel />
               )}
