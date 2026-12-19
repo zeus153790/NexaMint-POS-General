@@ -479,6 +479,12 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           <div>
             <strong>Payment</strong>
             <span>{formatMoney(totals.total)}</span>
+            {totals.roundingAdjustment !== 0 && (
+              <small>
+                Includes {totals.roundingAdjustment > 0 ? "+" : ""}
+                {totals.roundingAdjustment.toFixed(2)} whole-kyat rounding
+              </small>
+            )}
           </div>
           <button type="button" onClick={onClose} title="Close" disabled={isCompleting}>
             <X size={18} />

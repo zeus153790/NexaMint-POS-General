@@ -59,12 +59,31 @@ function readablePaymentMethod(method: string) {
   return labels[method] ?? method;
 }
 
+function paymentLabel(payment: POSTransaction["payments"][number]) {
+  return `${payment.paymentAccountLabel || readablePaymentMethod(payment.method)}${payment.reference ? ` · ${payment.reference}` : ""}`;
+}
+
+function receiptPaymentRows(transaction: POSTransaction) {
+  // Split payments must list every tender, not just the first one.
+  return transaction.payments
+    .map((payment) => {
+      const rows = [
+        `<div><span>${escapeHtml(paymentLabel(payment))}</span><strong>${formatMoney(payment.amount)}</strong></div>`
+      ];
+      if (payment.receivedAmount !== undefined && payment.receivedAmount !== payment.amount) {
+        rows.push(`<div><span>Received</span><strong>${formatMoney(payment.receivedAmount)}</strong></div>`);
+      }
+      if (payment.changeAmount) {
+        rows.push(`<div><span>Change</span><strong>${formatMoney(payment.changeAmount)}</strong></div>`);
+      }
+      return rows.join("");
+    })
+    .join("");
+}
+
 export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterSettings) {
   const width = settings.paperWidth === "80mm" ? "302px" : "220px";
-  const payment = transaction.payments[0];
-  const paymentLabel = payment
-    ? `${payment.paymentAccountLabel || readablePaymentMethod(payment.method)}${payment.reference ? ` · ${payment.reference}` : ""}`
-    : "";
+  const roundingAdjustment = transaction.totals.roundingAdjustment ?? 0;
 
   return `<!doctype html>
 <html>
@@ -99,10 +118,9 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
         <div><span>Subtotal</span><strong>${formatMoney(transaction.totals.subtotal)}</strong></div>
         <div><span>Discount</span><strong>${formatMoney(transaction.totals.discount)}</strong></div>
         <div><span>Tax</span><strong>${formatMoney(transaction.totals.tax)}</strong></div>
+        ${roundingAdjustment ? `<div><span>Rounding</span><strong>${roundingAdjustment > 0 ? "+" : ""}${roundingAdjustment.toFixed(2)}</strong></div>` : ""}
         <div class="grand"><span>Total</span><strong>${formatMoney(transaction.totals.total)}</strong></div>
-        ${paymentLabel ? `<div><span>Payment</span><strong>${escapeHtml(paymentLabel)}</strong></div>` : ""}
-        ${payment?.receivedAmount !== undefined ? `<div><span>Received</span><strong>${formatMoney(payment.receivedAmount)}</strong></div>` : ""}
-        ${payment?.changeAmount ? `<div><span>Change</span><strong>${formatMoney(payment.changeAmount)}</strong></div>` : ""}
+        ${receiptPaymentRows(transaction)}
       </section>
       <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
     </main>
@@ -297,7 +315,20 @@ export function printBrowserCashShiftSummary(
   window.setTimeout(print, 300);
 }
 
-function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
+function escPosPaymentLines(transaction: POSTransaction) {
+  return transaction.payments.flatMap((payment) => {
+    const lines = [`${paymentLabel(payment).replace(/[\r\n]+/g, " ")} ${payment.amount}`];
+    if (payment.receivedAmount !== undefined && payment.receivedAmount !== payment.amount) {
+      lines.push(`Received ${payment.receivedAmount}`);
+    }
+    if (payment.changeAmount) {
+      lines.push(`Change ${payment.changeAmount}`);
+    }
+    return lines;
+  });
+}
+
+export function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
   const lines = [
     "\x1b@",
     "\x1ba\x01",
@@ -318,7 +349,11 @@ function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
     `Subtotal ${transaction.totals.subtotal}`,
     `Discount ${transaction.totals.discount}`,
     `Tax ${transaction.totals.tax}`,
+    ...((transaction.totals.roundingAdjustment ?? 0)
+      ? [`Rounding ${transaction.totals.roundingAdjustment}`]
+      : []),
     `TOTAL ${transaction.totals.total}`,
+    ...escPosPaymentLines(transaction),
     "",
     settings.receiptFooter,
     "\n\n\n",

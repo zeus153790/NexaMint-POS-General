@@ -11,7 +11,7 @@ import {
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import type { DigitalPaymentMethod, StorePaymentAccount, WalletReconciliation } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatMoney, yangonBusinessDate } from "../utils/currency";
 
 const paymentMethodOptions: Array<{ id: DigitalPaymentMethod; label: string }> = [
   { id: "mmqr", label: "MMQR" },
@@ -21,17 +21,6 @@ const paymentMethodOptions: Array<{ id: DigitalPaymentMethod; label: string }> =
   { id: "cb_pay", label: "CB Pay" },
   { id: "bank_transfer", label: "Bank transfer" }
 ];
-
-function yangonBusinessDate() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Yangon",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-  const valueFor = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${valueFor("year")}-${valueFor("month")}-${valueFor("day")}`;
-}
 
 function emptyAccountForm(branchId = "") {
   return {
