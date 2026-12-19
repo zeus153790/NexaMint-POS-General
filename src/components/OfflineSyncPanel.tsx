@@ -12,8 +12,14 @@ import { syncQueuedTransactions, type SyncResult } from "../services/syncService
 import { usePOSStore } from "../stores/posStore";
 import type { OpenOrder, POSTransaction } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
+import { useT, type Translator } from "../i18n/language";
+
+function syncStatusLabel(status: string, t: Translator) {
+  return status === "queued" ? t("sync.statusQueued") : status === "synced" ? t("sync.statusSynced") : status === "failed" ? t("sync.statusFailed") : status === "local" ? t("sync.statusLocal") : status;
+}
 
 export function OfflineSyncPanel() {
+  const t = useT();
   const [transactions, setTransactions] = useState<POSTransaction[]>([]);
   const [catalogOperations, setCatalogOperations] = useState<CatalogOperation[]>([]);
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
@@ -77,39 +83,39 @@ export function OfflineSyncPanel() {
       <div className="offline-summary">
         <div>
           <CloudOff size={20} />
-          <span>Queued sales</span>
+          <span>{t("sync.queuedSales")}</span>
           <strong>{transactions.filter((transaction) => transaction.syncStatus !== "synced").length}</strong>
         </div>
         <div>
           <CheckCircle2 size={20} />
-          <span>Synced</span>
+          <span>{t("sync.synced")}</span>
           <strong>{transactions.filter((transaction) => transaction.syncStatus === "synced").length}</strong>
         </div>
         <div>
           <RotateCw size={20} />
-          <span>Catalog changes</span>
+          <span>{t("sync.catalogChanges")}</span>
           <strong>{catalogOperations.length}</strong>
         </div>
         <div>
           <RotateCw size={20} />
-          <span>Held orders</span>
+          <span>{t("sync.heldOrders")}</span>
           <strong>{openOrders.filter((order) => order.status !== "completed" && order.status !== "cancelled" && order.syncStatus !== "synced").length}</strong>
         </div>
         <div>
           <Cloud size={20} />
-          <span>Backend</span>
-          <strong>{isSupabaseConfigured ? "Ready" : "Local"}</strong>
+          <span>{t("sync.backend")}</span>
+          <strong>{isSupabaseConfigured ? t("sync.ready") : t("sync.local")}</strong>
         </div>
       </div>
 
       <div className="sync-actions">
         <button type="button" onClick={sync} disabled={loading}>
           <RotateCw size={18} />
-          Sync now
+          {t("sync.syncNow")}
         </button>
         <button type="button" onClick={clearSynced}>
           <Trash2 size={18} />
-          Clear synced
+          {t("sync.clearSynced")}
         </button>
       </div>
 
@@ -117,11 +123,9 @@ export function OfflineSyncPanel() {
         <div className={`offline-attention ${failedItems > 0 ? "danger" : "info"}`}>
           <CircleAlert size={19} />
           <div>
-            <strong>{failedItems > 0 ? "Sync needs attention" : "Work is safely stored on this device"}</strong>
+            <strong>{failedItems > 0 ? t("sync.needsAttention") : t("sync.safelyStored")}</strong>
             <span>
-              {failedItems > 0
-                ? "Review failed rows below, then use Sync now after the connection or account issue is fixed."
-                : "Keep this device available until the queue is synced. Cash shifts cannot close while their sales remain queued."}
+              {failedItems > 0 ? t("sync.needsAttentionHint") : t("sync.safelyStoredHint")}
             </span>
           </div>
         </div>
@@ -129,17 +133,17 @@ export function OfflineSyncPanel() {
 
       {syncResult && (
         <p className="sync-note">
-          Sales: attempted {syncResult.attempted}, synced {syncResult.synced}, failed {syncResult.failed}
-          {syncResult.deferred ? `, deferred ${syncResult.deferred}` : ""}
-          {` · Catalog: attempted ${syncResult.catalogAttempted}, synced ${syncResult.catalogSynced}, failed ${syncResult.catalogFailed}`}
-          {syncResult.openOrdersAttempted ? ` · Held orders: synced ${syncResult.openOrdersSynced ?? 0}, failed ${syncResult.openOrdersFailed ?? 0}` : ""}
+          {t("sync.result", { attempted: syncResult.attempted, synced: syncResult.synced, failed: syncResult.failed })}
+          {syncResult.deferred ? t("sync.resultDeferred", { count: syncResult.deferred }) : ""}
+          {t("sync.resultCatalog", { attempted: syncResult.catalogAttempted, synced: syncResult.catalogSynced, failed: syncResult.catalogFailed })}
+          {syncResult.openOrdersAttempted ? t("sync.resultHeld", { synced: syncResult.openOrdersSynced ?? 0, failed: syncResult.openOrdersFailed ?? 0 }) : ""}
           {syncResult.skippedReason ? ` · ${syncResult.skippedReason}` : ""}
           {syncResult.lastError ? ` · ${syncResult.lastError}` : ""}
         </p>
       )}
 
       <div className="sync-list">
-        {transactions.length === 0 && <p className="empty-state">No offline sales yet.</p>}
+        {transactions.length === 0 && <p className="empty-state">{t("sync.noOfflineSales")}</p>}
         {transactions.map((transaction) => (
           <article key={transaction.localId} className="sync-row">
             <div>
@@ -147,16 +151,16 @@ export function OfflineSyncPanel() {
               <span>{formatDateTime(transaction.createdAt)}</span>
             </div>
             <div>
-              <span>{transaction.items.length} items</span>
+              <span>{t("sync.items", { count: transaction.items.length })}</span>
               <strong>{formatMoney(transaction.totals.total)}</strong>
             </div>
-            <span className={`sync-status ${transaction.syncStatus}`}>{transaction.syncStatus}</span>
+            <span className={`sync-status ${transaction.syncStatus}`}>{syncStatusLabel(transaction.syncStatus, t)}</span>
           </article>
         ))}
       </div>
 
       {catalogOperations.length > 0 && (
-        <div className="sync-list" aria-label="Queued catalog changes">
+        <div className="sync-list" aria-label={t("sync.catalogChanges")}>
           {catalogOperations.map((operation) => (
             <article key={operation.localId} className="sync-row">
               <div>
@@ -164,24 +168,24 @@ export function OfflineSyncPanel() {
                 <span>{formatDateTime(operation.createdAt)}</span>
               </div>
               <div>
-                <span>{operation.error ?? "Waiting to sync"}</span>
+                <span>{operation.error ?? t("sync.waiting")}</span>
               </div>
-              <span className={`sync-status ${operation.syncStatus}`}>{operation.syncStatus}</span>
+              <span className={`sync-status ${operation.syncStatus}`}>{syncStatusLabel(operation.syncStatus, t)}</span>
             </article>
           ))}
         </div>
       )}
 
       {openOrders.some((order) => order.syncStatus !== "synced" && order.status !== "cancelled" && order.status !== "completed") && (
-        <div className="sync-list" aria-label="Held orders waiting to sync">
+        <div className="sync-list" aria-label={t("sync.heldOrders")}>
           {openOrders.filter((order) => order.syncStatus !== "synced" && order.status !== "cancelled" && order.status !== "completed").map((order) => (
             <article key={order.localId} className="sync-row">
               <div>
                 <strong>{order.orderNumber}</strong>
-                <span>{order.items.length} lines · {formatMoney(order.total)}</span>
+                <span>{t("sync.linesTotal", { count: order.items.length, total: formatMoney(order.total) })}</span>
               </div>
-              <div><span>{order.syncError ?? "Waiting to sync"}</span></div>
-              <span className={`sync-status ${order.syncStatus === "failed" ? "failed" : "queued"}`}>{order.syncStatus}</span>
+              <div><span>{order.syncError ?? t("sync.waiting")}</span></div>
+              <span className={`sync-status ${order.syncStatus === "failed" ? "failed" : "queued"}`}>{syncStatusLabel(order.syncStatus, t)}</span>
             </article>
           ))}
         </div>
