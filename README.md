@@ -40,12 +40,17 @@ The frontend intentionally does not use any service role key.
 For production setup, follow [docs/supabase-production-setup.md](docs/supabase-production-setup.md), then complete [docs/launch-readiness.md](docs/launch-readiness.md) before a shop goes live.
 After Supabase is configured, `npm run smoke:supabase` verifies the backend grants/RLS and can optionally run a full provisioning + sale sync smoke test.
 
-## Local Demo Access
+## Local Demo Mode (explicit opt-in, fail-closed otherwise)
 
-- Owner admin PIN: `9999`
-- Demo client PINs: `1234`, `2468`, `1357`
+Demo mode is **off by default**. If `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are missing and demo mode was not explicitly requested, the app shows a setup-error screen instead of silently falling back to local demo data — a misconfigured deployment must look broken, not "working" with demo shops.
 
-These values exist only when Supabase environment variables are absent. They are not production credentials and must never be reused for a real shop.
+To run the local demo, set this in `.env.local` (and leave the Supabase vars unset), then restart the dev server:
+
+```bash
+VITE_DEMO_MODE=true
+```
+
+In demo mode the lock screen shows the demo PINs for the seeded demo shops and platform admin. Demo data and PINs are loaded only in this mode and are compiled out of normal production builds. They are not production credentials, must never be reused for a real shop, and `VITE_DEMO_MODE` must never be set on a deployed shop environment. If Supabase is configured, the demo flag is ignored.
 
 From the owner admin screen:
 
@@ -74,4 +79,3 @@ The local owner admin can save client drafts immediately. When Supabase is confi
 The Edge Function uses Supabase's injected server key only inside its runtime. Do not put any secret or service-role key in frontend env files.
 
 After provisioning, the shop owner opens **Team** and creates at least one manager PIN, then creates individual cashier PINs. Cashier and manager sales use `public.record_offline_transaction(jsonb, text)` so queued IndexedDB sales become real Supabase `transactions`, `transaction_items`, `payments`, and `offline_sync_events` rows. A shop-owner browser session cannot sync or create a sale directly; catalog and stock-management changes still require that owner session. Cashier sessions deliberately keep no unit-cost or profit data in browser state; the server calculates those values when it syncs the queued sale.
-# NexaMint-POS-General

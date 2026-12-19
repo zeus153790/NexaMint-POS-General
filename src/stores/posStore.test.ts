@@ -124,7 +124,8 @@ describe("POS store behavior", () => {
       storeName: "NexaMint POS",
       cashierName: "Cashier 01",
       isUnlocked: false,
-      sessionRole: "client"
+      sessionRole: "client",
+      demoAdminPin: ""
     });
   });
 
@@ -148,13 +149,45 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "browser_print"]);
   });
 
-  it("owner admin unlock uses the super admin role", () => {
-    expect(usePOSStore.getState().unlockAdmin("1111")).toBe(false);
+  it("owner admin PIN unlock fails closed until demo data is seeded", () => {
+    // No hardcoded admin PIN exists in the store: without demo seeding
+    // (production / setup-error builds) every PIN is rejected.
+    expect(usePOSStore.getState().unlockAdmin("test-admin-pin")).toBe(false);
+    expect(usePOSStore.getState().unlockAdmin("")).toBe(false);
     expect(usePOSStore.getState().sessionRole).not.toBe("super_admin");
 
-    expect(usePOSStore.getState().unlockAdmin("9999")).toBe(true);
+    usePOSStore.getState().seedDemoData([], [], "test-admin-pin");
+    expect(usePOSStore.getState().unlockAdmin("wrong-pin")).toBe(false);
+    expect(usePOSStore.getState().unlockAdmin("test-admin-pin")).toBe(true);
     expect(usePOSStore.getState().sessionRole).toBe("super_admin");
     expect(usePOSStore.getState().isUnlocked).toBe(true);
+  });
+
+  it("seeds demo clients and products only through seedDemoData", () => {
+    expect(usePOSStore.getState().clients).toEqual([]);
+    const demoClient = usePOSStore.getState().createClient({
+      businessName: "Seeded Demo Shop",
+      ownerName: "Demo Owner",
+      ownerEmail: "demo@seeded.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 150000,
+      trialDays: 30,
+      cashierPin: "test-cashier-pin",
+      notes: ""
+    });
+    usePOSStore.setState({ clients: [], activeClientId: "", products: [], tenantInventory: {} });
+
+    usePOSStore.getState().seedDemoData([demoClient], demoProducts, "test-admin-pin");
+
+    const state = usePOSStore.getState();
+    expect(state.clients.map((client) => client.id)).toEqual([demoClient.id]);
+    expect(state.activeClientId).toBe(demoClient.id);
+    expect(state.products.length).toBe(demoProducts.length);
+    expect(state.unlockClientSession(demoClient.id, "")).toBe(false);
+    expect(state.unlockClientSession(demoClient.id, "test-cashier-pin")).toBe(true);
   });
 
   it("can unlock owner admin from a verified Supabase admin session", () => {

@@ -2,8 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { defaultPreset, shopPresets } from "../data/presets";
 import { supportedModules } from "../data/capabilities";
-import { defaultClients } from "../data/defaultClients";
-import { demoProducts } from "../data/demoProducts";
+import { IS_DEMO_MODE } from "../config/appMode";
 import type {
   Branch,
   CartItem,
@@ -57,12 +56,15 @@ interface POSState {
   discount: number;
   taxRate: number;
   forceOffline: boolean;
+  /** Demo-only admin PIN, seeded at startup in demo mode. Never persisted. */
+  demoAdminPin: string;
   setStoreProfile: (storeName: string, cashierName: string) => void;
   unlockWithPin: (pin: string) => boolean;
   unlockClientSession: (clientId: string, pin: string) => boolean;
   unlockVerifiedClientSession: (clientId: string) => boolean;
   unlockShopOwnerSession: (clientId: string) => boolean;
   unlockAdmin: (pin: string) => boolean;
+  seedDemoData: (clients: ClientAccount[], products: Product[], adminPin: string) => void;
   unlockAdminSession: () => void;
   lockTerminal: () => void;
   setPreset: (presetId: string) => void;
@@ -218,8 +220,8 @@ function cashierSafeClient(client: ClientAccount): ClientAccount {
     ownerName: "",
     ownerEmail: "",
     notes: undefined,
-    // A real terminal PIN never lives in browser storage. The local-only fallback
-    // keeps its demo PIN so the project remains usable without Supabase.
+    // A real terminal PIN never lives in browser storage. Only a local demo
+    // client (explicit VITE_DEMO_MODE=true) keeps its demo PIN.
     cashierPin: client.storeId || client.provisionStatus === "provisioned" ? "" : client.cashierPin
   };
 }
@@ -230,11 +232,11 @@ function cashierTenantInventory(tenantId: string, snapshot: TenantInventorySnaps
   };
 }
 
-function seededTenantInventory(client: ClientAccount): TenantInventorySnapshot {
+function seededTenantInventory(client: ClientAccount, seedProducts: Product[]): TenantInventorySnapshot {
   const tenantId = tenantKeyForClient(client);
   const branch = localMainBranch(client);
   return {
-    products: withTenant(demoProducts, tenantId, client.storeId, branch.id),
+    products: withTenant(seedProducts, tenantId, client.storeId, branch.id),
     inventoryMovements: [],
     salesLedger: []
   };
@@ -405,28 +407,66 @@ export function canClientOpen(client: ClientAccount | undefined) {
   return true;
 }
 
-const initialClient = cashierSafeClient(defaultClients[0]);
-const initialTenantSnapshot = cashierSafeInventory(seededTenantInventory(initialClient));
-const initialBranch = localMainBranch(initialClient);
+/**
+ * A persisted local-only client is demo residue. Outside explicit demo mode
+ * it must not be restored onto a production terminal (fail closed); only a
+ * provisioned shop client is restorable there.
+ */
+function restorablePersistedClient(clients: ClientAccount[], activeClientId: string | undefined) {
+  const candidate = clients.find((client) => client.id === activeClientId) ?? clients[0];
+  if (!candidate) {
+    return undefined;
+  }
+  if (!IS_DEMO_MODE && !candidate.storeId && candidate.provisionStatus !== "provisioned") {
+    return undefined;
+  }
+  return candidate;
+}
+
+function emptyPersistedSession(previous: Partial<POSState>) {
+  return {
+    selectedPresetId: defaultPreset.id,
+    storeName: "NexaMint POS",
+    cashierName: previous.cashierName ?? "Cashier 01",
+    activeClientId: "",
+    clients: [] as ClientAccount[],
+    enabledModules: defaultPreset.modules,
+    counters: defaultPreset.counters,
+    branches: [] as Branch[],
+    activeBranchId: "",
+    products: [] as Product[],
+    inventoryMovements: [],
+    salesLedger: [],
+    tenantInventory: {},
+    activeCounterId: "all",
+    cart: [],
+    activeOrderId: "",
+    activeOrderRound: 1,
+    discount: 0,
+    taxRate: 0,
+    forceOffline: previous.forceOffline ?? false,
+    demoAdminPin: "",
+    isUnlocked: false,
+    sessionRole: "client" as SessionRole
+  };
+}
 
 export const usePOSStore = create<POSState>()(
   persist(
     (set, get) => ({
-      tenantInventory: {
-        [tenantKeyForClient(initialClient)]: initialTenantSnapshot
-      },
-      storeName: initialClient.businessName,
+      tenantInventory: {},
+      storeName: "NexaMint POS",
       cashierName: "Cashier 01",
       isUnlocked: false,
       sessionRole: "client",
-      activeClientId: initialClient.id,
-      clients: [initialClient],
-      selectedPresetId: initialClient.presetId,
-      enabledModules: initialClient.modules,
-      counters: initialClient.counters,
-      branches: [initialBranch],
-      activeBranchId: initialBranch.id,
-      products: initialTenantSnapshot.products,
+      activeClientId: "",
+      clients: [],
+      selectedPresetId: defaultPreset.id,
+      enabledModules: defaultPreset.modules,
+      counters: defaultPreset.counters,
+      branches: [],
+      activeBranchId: "",
+      products: [],
       inventoryMovements: [],
       salesLedger: [],
       activeCounterId: "all",
@@ -437,6 +477,7 @@ export const usePOSStore = create<POSState>()(
       discount: 0,
       taxRate: 0,
       forceOffline: false,
+      demoAdminPin: "",
       setStoreProfile: (storeName, cashierName) =>
         set({
           storeName: storeName.trim() || "NexaMint POS Store",
@@ -446,7 +487,9 @@ export const usePOSStore = create<POSState>()(
         const state = get();
         const client = state.clients.find((item) => item.id === state.activeClientId);
         const isRemoteClient = Boolean(client?.storeId && client.provisionStatus === "provisioned");
-        const isValid = Boolean(!isRemoteClient && canClientOpen(client) && pin === client?.cashierPin);
+        const isValid = Boolean(
+          IS_DEMO_MODE && !isRemoteClient && canClientOpen(client) && pin !== "" && client?.cashierPin !== "" && pin === client?.cashierPin
+        );
         if (isValid) {
           const saved = currentTenantInventory(state);
           const tenantId = tenantKeyForClient(client);
@@ -468,7 +511,9 @@ export const usePOSStore = create<POSState>()(
         const state = get();
         const client = state.clients.find((item) => item.id === clientId);
         const isRemoteClient = Boolean(client?.storeId && client.provisionStatus === "provisioned");
-        const isValid = Boolean(!isRemoteClient && canClientOpen(client) && pin === client?.cashierPin);
+        const isValid = Boolean(
+          IS_DEMO_MODE && !isRemoteClient && canClientOpen(client) && pin !== "" && client?.cashierPin !== "" && pin === client?.cashierPin
+        );
         if (isValid && client) {
           const saved = currentTenantInventory(state);
           const tenantId = tenantKeyForClient(client);
@@ -523,7 +568,7 @@ export const usePOSStore = create<POSState>()(
         return true;
       },
       unlockAdmin: (pin) => {
-        const isValid = pin === "9999";
+        const isValid = IS_DEMO_MODE && get().demoAdminPin !== "" && pin === get().demoAdminPin;
         if (isValid) {
           set((state) => {
             const activeClient = state.clients.find((client) => client.id === state.activeClientId);
@@ -555,6 +600,47 @@ export const usePOSStore = create<POSState>()(
             sessionRole: "super_admin"
           };
         }),
+      seedDemoData: (demoClients, demoProducts, adminPin) => {
+        // Demo seed data is dynamically imported by main.tsx only when
+        // VITE_DEMO_MODE=true and Supabase is not configured, so demo clients,
+        // products, and PINs are compiled out of normal production builds.
+        if (!IS_DEMO_MODE) {
+          return;
+        }
+        set((state) => {
+          // Never overwrite a real provisioned shop that happens to be cached
+          // on this browser; demo seeding is for local evaluation only.
+          if (state.clients.some((client) => client.storeId || client.provisionStatus === "provisioned")) {
+            return { demoAdminPin: adminPin };
+          }
+          const existingIds = new Set(state.clients.map((client) => client.id));
+          const clients = [
+            ...state.clients,
+            ...demoClients.filter((client) => !existingIds.has(client.id)).map(cashierSafeClient)
+          ];
+          const tenantInventory = { ...state.tenantInventory };
+          for (const client of clients) {
+            const tenantId = tenantKeyForClient(client);
+            if (!tenantInventory[tenantId]) {
+              tenantInventory[tenantId] = cashierSafeInventory(seededTenantInventory(client, demoProducts));
+            }
+          }
+          const activeClient = clients.find((client) => client.id === state.activeClientId) ?? clients[0];
+          if (!activeClient) {
+            return { demoAdminPin: adminPin, clients, tenantInventory };
+          }
+          const tenantData = tenantInventory[tenantKeyForClient(activeClient)] ?? emptyTenantInventory();
+          const keepPersistedCatalog = state.activeClientId === activeClient.id && state.products.length > 0;
+          return {
+            demoAdminPin: adminPin,
+            clients,
+            tenantInventory,
+            ...(keepPersistedCatalog
+              ? {}
+              : applyClient(activeClient, state.cashierName, tenantData, state))
+          };
+        });
+      },
       lockTerminal: () =>
         set((state) => {
           const activeTenant = currentTenantInventory(state);
@@ -680,7 +766,7 @@ export const usePOSStore = create<POSState>()(
           setupFee: input.setupFee,
           trialEndsAt: trialEndFromDays(input.trialDays),
           isActive: true,
-          cashierPin: input.cashierPin || "1234",
+          cashierPin: input.cashierPin,
           provisionStatus: "local",
           notes: input.notes?.trim(),
           createdAt: now,
@@ -1490,16 +1576,17 @@ export const usePOSStore = create<POSState>()(
     }),
     {
       name: "general-pos-store",
-      version: 9,
+      version: 10,
       migrate: (persistedState) => {
         const previous = persistedState as Partial<POSState>;
-        const previousActiveClient = (previous.clients ?? []).find(
-          (client) => client.id === previous.activeClientId
-        ) ?? previous.clients?.[0];
-        const activeClient = cashierSafeClient(previousActiveClient ?? defaultClients[0]);
+        const previousActiveClient = restorablePersistedClient(previous.clients ?? [], previous.activeClientId);
+        if (!previousActiveClient) {
+          return { ...previous, ...emptyPersistedSession(previous) };
+        }
+        const activeClient = cashierSafeClient(previousActiveClient);
         const branch = localMainBranch(activeClient);
         const safeInventory = cashierSafeInventory({
-          products: previousActiveClient ? previous.products ?? [] : seededTenantInventory(activeClient).products,
+          products: previous.products ?? [],
           inventoryMovements: [],
           salesLedger: []
         });
@@ -1526,6 +1613,7 @@ export const usePOSStore = create<POSState>()(
           discount: 0,
           taxRate: 0,
           forceOffline: previous.forceOffline ?? false,
+          demoAdminPin: "",
           isUnlocked: false,
           sessionRole: "client"
         };
@@ -1535,11 +1623,14 @@ export const usePOSStore = create<POSState>()(
           ...currentState,
           ...(persistedState as Partial<POSState>)
         } as POSState;
-        const previousActiveClient = merged.clients.find((client) => client.id === merged.activeClientId) ?? merged.clients[0];
-        const activeClient = cashierSafeClient(previousActiveClient ?? defaultClients[0]);
+        const previousActiveClient = restorablePersistedClient(merged.clients, merged.activeClientId);
+        if (!previousActiveClient) {
+          return { ...merged, ...emptyPersistedSession(merged) };
+        }
+        const activeClient = cashierSafeClient(previousActiveClient);
         const branch = localMainBranch(activeClient);
         const safeInventory = cashierSafeInventory({
-          products: previousActiveClient ? merged.products ?? [] : seededTenantInventory(activeClient).products,
+          products: merged.products ?? [],
           inventoryMovements: [],
           salesLedger: []
         });
@@ -1558,6 +1649,7 @@ export const usePOSStore = create<POSState>()(
           salesLedger: [],
           tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
+          demoAdminPin: "",
           // A restored browser tab must always pass the lock screen again.
           isUnlocked: false,
           sessionRole: "client",
@@ -1591,7 +1683,7 @@ export const usePOSStore = create<POSState>()(
           counters: clientScopedState ? state.counters : defaultPreset.counters,
           branches: clientScopedState && branch ? [branch] : [],
           activeBranchId: clientScopedState ? branch?.id ?? "" : "",
-          products: clientScopedState ? activeTenantInventory.products : demoProducts,
+          products: clientScopedState ? activeTenantInventory.products : [],
           inventoryMovements: clientScopedState ? activeTenantInventory.inventoryMovements : [],
           salesLedger: clientScopedState ? activeTenantInventory.salesLedger : [],
           tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
