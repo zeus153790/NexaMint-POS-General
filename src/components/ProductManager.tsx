@@ -5,6 +5,7 @@ import { isSupabaseUuid } from "../services/catalogService";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
+import { ProductCsvPanel } from "./ProductCsvPanel";
 import { ScannerModal } from "./ScannerModal";
 import { usePOSStore } from "../stores/posStore";
 import type { Product, TrackingMode } from "../types/pos";
@@ -500,6 +501,8 @@ export function ProductManager() {
         </div>
         {formNote && <p className="admin-provision-note">{formNote}</p>}
       </article>
+
+      <ProductCsvPanel />
 
       <div className="terminal-toolbar">
         <label className="search-field">
