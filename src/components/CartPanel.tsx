@@ -51,13 +51,14 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <ReceiptText size={20} />
           <strong>{activeOrderId ? "Open order" : "Current Sale"}</strong>
         </div>
-        <button type="button" onClick={clearCart} disabled={cart.length === 0} title="Clear cart">
+        <button type="button" onClick={clearCart} disabled={cart.length === 0} title="Clear cart (F8)">
           <Trash2 size={17} />
         </button>
         {onHoldOrder && enabledModules.includes("open_orders") && (
-          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Save this order to the queue">
+          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Save this order to the queue (F4)">
             <Save size={17} />
             <span>Hold order</span>
+            <kbd aria-hidden="true">F4</kbd>
           </button>
         )}
       </header>
@@ -120,6 +121,15 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <span>Tax</span>
           <strong>{formatMoney(totals.tax)}</strong>
         </div>
+        {totals.roundingAdjustment !== 0 && (
+          <div>
+            <span>Rounding</span>
+            <strong>
+              {totals.roundingAdjustment > 0 ? "+" : ""}
+              {totals.roundingAdjustment.toFixed(2)}
+            </strong>
+          </div>
+        )}
         <div className="grand-total">
           <span>Total</span>
           <strong>{formatMoney(totals.total)}</strong>

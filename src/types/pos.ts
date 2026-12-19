@@ -449,6 +449,15 @@ export interface CartTotals {
   subtotal: number;
   discount: number;
   tax: number;
+  /**
+   * Whole-kyat rounding adjustment in [-0.5, 0.5]:
+   * total = subtotal - discount + tax + roundingAdjustment, and total is
+   * always a whole number of kyat (nearest kyat, half up). Kept explicit
+   * instead of being folded into discount/tax so the manager-discount gate
+   * and server tax recomputation are not distorted. Legacy queued sales
+   * created before this field existed may not carry it at runtime.
+   */
+  roundingAdjustment: number;
   total: number;
 }
 

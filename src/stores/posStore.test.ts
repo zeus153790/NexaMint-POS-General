@@ -36,6 +36,7 @@ describe("calculateCartTotals", () => {
       subtotal: 2500,
       discount: 300,
       tax: 110,
+      roundingAdjustment: 0,
       total: 2310
     });
   });
@@ -60,6 +61,68 @@ describe("calculateCartTotals", () => {
     expect(totals.discount).toBe(1000);
     expect(totals.tax).toBe(0);
     expect(totals.total).toBe(0);
+  });
+
+  it("rounds the final total to whole kyat for weighed goods, exposing the adjustment", () => {
+    const totals = calculateCartTotals(
+      [
+        {
+          lineId: "a",
+          productId: "p-a",
+          productName: "Weighed item",
+          sku: "W",
+          counterId: "food",
+          unitPrice: 3333,
+          quantity: 0.5
+        }
+      ],
+      0,
+      0
+    );
+
+    expect(totals.subtotal).toBe(1666.5);
+    expect(totals.total).toBe(1667);
+    expect(totals.roundingAdjustment).toBe(0.5);
+    expect(totals.subtotal - totals.discount + totals.tax + totals.roundingAdjustment).toBe(totals.total);
+  });
+
+  it("rounds down below half a kyat and keeps discount/tax untouched", () => {
+    const totals = calculateCartTotals(
+      [
+        {
+          lineId: "a",
+          productId: "p-a",
+          productName: "A",
+          sku: "A",
+          counterId: "food",
+          unitPrice: 1000,
+          quantity: 1
+        }
+      ],
+      0.4,
+      0.05
+    );
+
+    // taxable 999.6, tax rounds to 50, unrounded total 1049.6 -> 1050.
+    expect(totals.discount).toBe(0.4);
+    expect(totals.tax).toBe(50);
+    expect(totals.total).toBe(1050);
+    expect(totals.roundingAdjustment).toBe(0.4);
+    expect(Number.isInteger(totals.total)).toBe(true);
+  });
+
+  it("always produces a whole-kyat total with |adjustment| <= 0.5", () => {
+    for (const unitPrice of [1, 99.99, 333.33, 1234.56, 9999.99]) {
+      for (const quantity of [1, 0.333, 2.5]) {
+        const totals = calculateCartTotals(
+          [{ lineId: "a", productId: "p-a", productName: "A", sku: "A", counterId: "food", unitPrice, quantity }],
+          10.25,
+          0.05
+        );
+        expect(Number.isInteger(totals.total)).toBe(true);
+        expect(Math.abs(totals.roundingAdjustment)).toBeLessThanOrEqual(0.5);
+      }
+    }
   });
 });
 
@@ -124,7 +187,8 @@ describe("POS store behavior", () => {
       storeName: "NexaMint POS",
       cashierName: "Cashier 01",
       isUnlocked: false,
-      sessionRole: "client"
+      sessionRole: "client",
+      demoAdminPin: ""
     });
   });
 
@@ -148,13 +212,45 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "browser_print"]);
   });
 
-  it("owner admin unlock uses the super admin role", () => {
-    expect(usePOSStore.getState().unlockAdmin("1111")).toBe(false);
+  it("owner admin PIN unlock fails closed until demo data is seeded", () => {
+    // No hardcoded admin PIN exists in the store: without demo seeding
+    // (production / setup-error builds) every PIN is rejected.
+    expect(usePOSStore.getState().unlockAdmin("test-admin-pin")).toBe(false);
+    expect(usePOSStore.getState().unlockAdmin("")).toBe(false);
     expect(usePOSStore.getState().sessionRole).not.toBe("super_admin");
 
-    expect(usePOSStore.getState().unlockAdmin("9999")).toBe(true);
+    usePOSStore.getState().seedDemoData([], [], "test-admin-pin");
+    expect(usePOSStore.getState().unlockAdmin("wrong-pin")).toBe(false);
+    expect(usePOSStore.getState().unlockAdmin("test-admin-pin")).toBe(true);
     expect(usePOSStore.getState().sessionRole).toBe("super_admin");
     expect(usePOSStore.getState().isUnlocked).toBe(true);
+  });
+
+  it("seeds demo clients and products only through seedDemoData", () => {
+    expect(usePOSStore.getState().clients).toEqual([]);
+    const demoClient = usePOSStore.getState().createClient({
+      businessName: "Seeded Demo Shop",
+      ownerName: "Demo Owner",
+      ownerEmail: "demo@seeded.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 150000,
+      trialDays: 30,
+      cashierPin: "test-cashier-pin",
+      notes: ""
+    });
+    usePOSStore.setState({ clients: [], activeClientId: "", products: [], tenantInventory: {} });
+
+    usePOSStore.getState().seedDemoData([demoClient], demoProducts, "test-admin-pin");
+
+    const state = usePOSStore.getState();
+    expect(state.clients.map((client) => client.id)).toEqual([demoClient.id]);
+    expect(state.activeClientId).toBe(demoClient.id);
+    expect(state.products.length).toBe(demoProducts.length);
+    expect(state.unlockClientSession(demoClient.id, "")).toBe(false);
+    expect(state.unlockClientSession(demoClient.id, "test-cashier-pin")).toBe(true);
   });
 
   it("can unlock owner admin from a verified Supabase admin session", () => {

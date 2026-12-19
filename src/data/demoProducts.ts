@@ -1,3 +1,8 @@
+/**
+ * DEMO-ONLY seed products. Loaded only via the dynamic import in main.tsx
+ * when VITE_DEMO_MODE=true; never import statically from application code,
+ * or demo data will be compiled into production bundles.
+ */
 import type { Product } from "../types/pos";
 
 export const demoProducts: Product[] = [
