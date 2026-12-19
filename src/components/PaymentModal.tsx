@@ -19,7 +19,6 @@ import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { OpenOrder, PaymentMethod, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
-import { useT } from "../i18n/language";
 
 interface PaymentModalProps {
   open: boolean;
@@ -52,7 +51,6 @@ function getCashTenderOptions(total: number) {
 }
 
 export function PaymentModal({ open, onClose }: PaymentModalProps) {
-  const t = useT();
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [cashMode, setCashMode] = useState<"exact" | "custom">("exact");
   const [amountReceived, setAmountReceived] = useState("");
@@ -101,7 +99,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const cashTenderOptions = useMemo(() => getCashTenderOptions(totals.total), [totals.total]);
   const cashReceived = method === "cash" && cashMode === "custom" ? Number(amountReceived || totals.total) : totals.total;
   const change = method === "cash" ? Math.max(0, cashReceived - totals.total) : 0;
-  const printerLabel = printerSettings.printerType === "escpos_serial" ? t("pay.thermalPrint") : t("pay.browserPrint");
+  const printerLabel = printerSettings.printerType === "escpos_serial" ? "ESC/POS thermal" : "Browser print";
   const matchingPaymentAccounts = useMemo(() => {
     if (method === "cash" || method === "split") {
       return [];
@@ -173,7 +171,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       .catch(() => {
         if (!cancelled) {
           setPaymentAccounts([]);
-          setPaymentAccountNote(t("pay.merchantAccountsLoadFailed"));
+          setPaymentAccountNote("Could not load merchant payment accounts. You can still confirm a manually verified payment.");
         }
       })
       .finally(() => {
@@ -199,7 +197,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !terminalSession?.token) {
       setTerminalCustomers([]);
       setCustomersLoading(false);
-      setCustomerLookupNote(t("pay.customerLookupLiveOnly"));
+      setCustomerLookupNote("Customer lookup is available on a registered live terminal.");
       return;
     }
     if (!customerSearchActive) {
@@ -224,7 +222,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         .catch(() => {
           if (!cancelled) {
             setTerminalCustomers([]);
-            setCustomerLookupNote(t("pay.customerLookupFailed"));
+            setCustomerLookupNote("Could not look up customers right now.");
           }
         })
         .finally(() => {
@@ -272,9 +270,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         throw new Error("Clipboard is unavailable.");
       }
       await navigator.clipboard.writeText(selectedPaymentAccount.qrPayload);
-      setStatus(t("pay.payloadCopied", { label: selectedPaymentAccount.label }));
+      setStatus(`${selectedPaymentAccount.label} payment payload copied.`);
     } catch {
-      setStatus(t("pay.payloadCopyFailed"));
+      setStatus("Could not copy the payment payload on this device.");
     }
   };
 
@@ -315,19 +313,19 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     }
 
     if (method === "cash" && (!Number.isFinite(cashReceived) || cashReceived < totals.total)) {
-      setStatus(t("pay.cashLessThanTotal"));
+      setStatus("Cash received is less than the sale total.");
       return;
     }
 
     if (method !== "cash" && method !== "split" && selectedPaymentAccountId && !selectedPaymentAccount) {
-      setStatus(t("pay.merchantAccountGone"));
+      setStatus("The selected merchant account is no longer available. Choose the payment method again.");
       return;
     }
 
     const saleCart = cart.map((item) => ({ ...item }));
     const saleTotals = { ...totals };
     if (!canCompleteSale(saleCart)) {
-      setStatus(t("pay.stockChanged"));
+      setStatus("Stock changed before checkout. Review the cart and try again.");
       return;
     }
 
@@ -341,7 +339,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     );
 
     if (requiresCashShift && !terminalSession?.activeShiftId) {
-      setStatus(t("pay.openShiftFirst"));
+      setStatus("Open a cash shift before completing a cashier sale.");
       return;
     }
 
@@ -355,7 +353,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     completionInFlightRef.current = true;
 
     setIsCompleting(true);
-    setStatus(t("pay.preparingCheckout"));
+    setStatus("Preparing checkout...");
     let checkoutOpenOrderId: string | undefined;
     let checkoutOpenOrder: OpenOrder | undefined;
     if (activeOrderId && enabledModules.includes("open_orders")) {
@@ -366,7 +364,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           browserReceiptWindow?.close();
           completionInFlightRef.current = false;
           setIsCompleting(false);
-          setStatus(t("pay.heldOrderGone"));
+          setStatus("This held order is no longer available. Reopen it from Held orders.");
           return;
         }
         const heldTotals = calculateCartTotals(saleCart, saleTotals.discount, taxRate);
@@ -386,7 +384,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           browserReceiptWindow?.close();
           completionInFlightRef.current = false;
           setIsCompleting(false);
-          setStatus(t("pay.heldOrderSaveFailed", { message: savedOrder.error }));
+          setStatus(`Held order could not be saved before payment: ${savedOrder.error}`);
           return;
         }
         checkoutOpenOrderId = savedOrder.order.syncStatus === "synced"
@@ -397,7 +395,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         browserReceiptWindow?.close();
         completionInFlightRef.current = false;
         setIsCompleting(false);
-        setStatus(error instanceof Error ? error.message : t("pay.heldOrderPrepareFailed"));
+        setStatus(error instanceof Error ? error.message : "Held order could not be prepared for checkout.");
         return;
       }
     }
@@ -434,7 +432,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       syncStatus: "queued" as const
     };
 
-    setStatus(t("pay.savingSale"));
+    setStatus("Saving sale...");
 
     let saleSaved = false;
     try {
@@ -443,7 +441,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       if (!saleEntries.length) {
         await deleteTransaction(transaction.localId);
         browserReceiptWindow?.close();
-        setStatus(t("pay.stockChanged"));
+        setStatus("Stock changed before checkout. Review the cart and try again.");
         return;
       }
 
@@ -453,7 +451,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         try {
           await markOpenOrderCheckoutPending(checkoutOpenOrder, transaction.localId);
         } catch {
-          orderArchiveWarning = t("pay.heldOrderArchiveFailed");
+          orderArchiveWarning = "The held order could not be archived on this device.";
         }
       }
       clearCart();
@@ -471,25 +469,25 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         void syncQueuedTransactions(transaction.storeId).catch(() => undefined);
       }
 
-      let printMessage = `${t("pay.saleSaved")}${orderArchiveWarning ? ` ${orderArchiveWarning}` : ""}`;
+      let printMessage = `Sale saved.${orderArchiveWarning ? ` ${orderArchiveWarning}` : ""}`;
       if (shouldUseSerialPrinter) {
         const port = await serialPortRequest;
         if (!port) {
-          throw new Error(t("pay.thermalNotStarted"));
+          throw new Error("Thermal printer connection was not started.");
         }
         await printEscPosSerialReceipt(transaction, printerSettings, port);
-        printMessage = t("pay.saleSavedThermal");
+        printMessage = "Sale saved and sent to thermal printer.";
       } else if (shouldBrowserPrint && browserReceiptWindow) {
         printBrowserReceipt(transaction, printerSettings, browserReceiptWindow);
-        printMessage = t("pay.saleSavedReceiptOpened");
+        printMessage = "Sale saved and opened the receipt.";
       } else if (shouldBrowserPrint) {
-        printMessage = t("pay.saleSavedReceiptBlocked");
+        printMessage = "Sale saved. Browser blocked the receipt window.";
       }
       setStatus(printMessage);
     } catch (error) {
       browserReceiptWindow?.close();
-      const message = error instanceof Error ? error.message : t("pay.printFailed");
-      setStatus(saleSaved ? t("pay.saleSavedPrintFailed", { message }) : t("pay.saleNotCompleted", { message }));
+      const message = error instanceof Error ? error.message : "Receipt print failed.";
+      setStatus(saleSaved ? `Sale saved. Receipt could not print: ${message}` : `Sale was not completed. ${message}`);
       return;
     } finally {
       completionInFlightRef.current = false;
@@ -506,20 +504,19 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
   return (
     <div className="modal-backdrop">
-      <section className="payment-modal" role="dialog" aria-modal="true" aria-label={t("pay.title")}>
+      <section className="payment-modal" role="dialog" aria-modal="true" aria-label="Payment">
         <header>
           <div>
-            <strong>{t("pay.title")}</strong>
+            <strong>Payment</strong>
             <span>{formatMoney(totals.total)}</span>
             {totals.roundingAdjustment !== 0 && (
               <small>
-                {t("pay.roundingNote", {
-                  amount: `${totals.roundingAdjustment > 0 ? "+" : ""}${totals.roundingAdjustment.toFixed(2)}`,
-                })}
+                Includes {totals.roundingAdjustment > 0 ? "+" : ""}
+                {totals.roundingAdjustment.toFixed(2)} whole-kyat rounding
               </small>
             )}
           </div>
-          <button type="button" onClick={onClose} title={`${t("common.close")} (Esc)`} aria-label={t("common.close")} disabled={isCompleting}>
+          <button type="button" onClick={onClose} title="Close (Esc)" disabled={isCompleting}>
             <X size={18} />
           </button>
         </header>
@@ -540,21 +537,21 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 disabled={isCompleting}
               >
                 <Icon size={18} />
-                {item.id === "cash" ? t("pay.cash") : item.id === "bank_transfer" ? t("pay.bank") : item.label}
+                {item.label}
               </button>
             );
           })}
         </div>
 
         {method === "cash" ? (
-          <section className="cash-tender-panel" aria-label={t("pay.cash")}>
+          <section className="cash-tender-panel" aria-label="Cash tender">
             <div className="cash-summary">
               <div>
-                <span>{t("pay.cashReceived")}</span>
+                <span>Cash received</span>
                 <strong>{formatMoney(cashReceived)}</strong>
               </div>
               <div>
-                <span>{t("pay.change")}</span>
+                <span>Change</span>
                 <strong>{formatMoney(change)}</strong>
               </div>
             </div>
@@ -580,7 +577,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                     disabled={isCompleting}
                   >
                     <span>
-                      {isExact ? t("pay.exact") : t("pay.received")}
+                      {isExact ? "Exact" : "Received"}
                       {isExact && <kbd aria-hidden="true">F2</kbd>}
                     </span>
                     <strong>{formatMoney(amount)}</strong>
@@ -590,7 +587,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
             </div>
 
             <label className="field-block compact">
-              {t("pay.customReceived")}
+              Custom received
               <input
                 inputMode="numeric"
                 value={cashMode === "custom" ? amountReceived : ""}
@@ -605,16 +602,16 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                     void completePayment();
                   }
                 }}
-                placeholder={t("pay.customReceivedPlaceholder")}
+                placeholder="Optional larger cash amount"
               />
             </label>
           </section>
         ) : (
-          <section className="wallet-payment-panel" aria-label={t("pay.title")}>
-            {paymentAccountsLoading && <p className="wallet-payment-note">{t("pay.loadingMerchantAccounts")}</p>}
+          <section className="wallet-payment-panel" aria-label="Digital payment confirmation">
+            {paymentAccountsLoading && <p className="wallet-payment-note">Loading this terminal's merchant accounts...</p>}
             {!paymentAccountsLoading && matchingPaymentAccounts.length > 1 && (
               <label className="field-block compact">
-                {t("pay.merchantAccount")}
+                Merchant account
                 <select
                   value={selectedPaymentAccount?.id ?? ""}
                   onChange={(event) => setSelectedPaymentAccountId(event.target.value)}
@@ -622,7 +619,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 >
                   {matchingPaymentAccounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.label}{account.branchId ? ` - ${t("pay.thisBranch")}` : ` - ${t("pay.allBranches")}`}
+                      {account.label}{account.branchId ? " - This branch" : " - All branches"}
                     </option>
                   ))}
                 </select>
@@ -632,41 +629,41 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
               <div className="wallet-account-summary">
                 <div>
                   <strong>{selectedPaymentAccount.label}</strong>
-                  <span>{selectedPaymentAccount.accountReference ?? t("pay.merchantAccountConfigured")}</span>
+                  <span>{selectedPaymentAccount.accountReference ?? "Merchant account configured for this shop."}</span>
                 </div>
                 {selectedPaymentAccount.qrPayload && (
-                  <button type="button" onClick={() => void copyPaymentPayload()} disabled={isCompleting} title={t("pay.copyPaymentPayload")}>
+                  <button type="button" onClick={() => void copyPaymentPayload()} disabled={isCompleting} title="Copy payment payload">
                     <Copy size={16} />
-                    {t("pay.copyCode")}
+                    Copy code
                   </button>
                 )}
               </div>
             )}
             {!paymentAccountsLoading && !selectedPaymentAccount && (
-              <p className="wallet-payment-note">{t("pay.noMerchantAccount")}</p>
+              <p className="wallet-payment-note">No configured merchant account for this method. An owner can add one in Shop settings.</p>
             )}
             {paymentAccountNote && <p className="wallet-payment-note">{paymentAccountNote}</p>}
             <label className="field-block qr-confirm">
-              {t("pay.referenceNumber")}
+              Reference number
               <input
                 value={reference}
                 onChange={(event) => setReference(event.target.value)}
-                placeholder={t("pay.referencePlaceholder")}
+                placeholder="Optional customer reference"
                 disabled={isCompleting}
               />
-              <span>{t("pay.confirmAfterWalletSuccess")}</span>
+              <span>Confirm only after the payment is successful in the merchant wallet or bank app.</span>
             </label>
           </section>
         )}
 
         {customerDirectoryEnabled && (
-          <section className="customer-assignment" aria-label={t("pay.customer")}>
+          <section className="customer-assignment" aria-label="Customer receipt attribution">
             <div className="customer-assignment-heading">
               <div>
                 <UserRound size={18} />
                 <div>
-                  <strong>{t("pay.customer")}</strong>
-                  <span>{t("pay.customerHint")}</span>
+                  <strong>Customer</strong>
+                  <span>Optional. This appears on the receipt and purchase history.</span>
                 </div>
               </div>
               {selectedCustomer && (
@@ -679,7 +676,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   }}
                   disabled={isCompleting}
                 >
-                  {t("common.clear")}
+                  Clear
                 </button>
               )}
             </div>
@@ -688,22 +685,22 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
               <div className="selected-customer">
                 <div>
                   <strong>{selectedCustomer.name}</strong>
-                  <span>{selectedCustomer.phone ?? t("pay.noPhone")}</span>
+                  <span>{selectedCustomer.phone ?? "No phone number"}</span>
                 </div>
               </div>
             ) : (
               <>
                 <label className="customer-lookup-field">
-                  <span>{t("pay.findCustomer")}</span>
+                  <span>Find saved customer</span>
                   <input
                     value={customerQuery}
                     onChange={(event) => setCustomerQuery(event.target.value)}
-                    placeholder={t("pay.findCustomerPlaceholder")}
+                    placeholder="Search by name or phone"
                     autoComplete="off"
                     disabled={isCompleting}
                   />
                 </label>
-                {customersLoading && <p className="customer-lookup-note">{t("pay.findingCustomers")}</p>}
+                {customersLoading && <p className="customer-lookup-note">Finding customers...</p>}
                 {!customersLoading && terminalCustomers.length > 0 && (
                   <div className="customer-lookup-results">
                     {terminalCustomers.map((customer) => (
@@ -719,13 +716,13 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                         disabled={isCompleting}
                       >
                         <strong>{customer.name}</strong>
-                        <span>{customer.phone ?? t("pay.noPhone")}</span>
+                        <span>{customer.phone ?? "No phone number"}</span>
                       </button>
                     ))}
                   </div>
                 )}
                 {!customersLoading && customerSearchActive && !terminalCustomers.length && !customerLookupNote && (
-                  <p className="customer-lookup-note">{t("pay.noCustomerMatch")}</p>
+                  <p className="customer-lookup-note">No saved customer matches that name or phone number.</p>
                 )}
                 {customerLookupNote && <p className="customer-lookup-note">{customerLookupNote}</p>}
               </>
@@ -738,16 +735,16 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
             <div>
               <Printer size={18} />
               <div>
-                <strong>{t("pay.receipt")}</strong>
+                <strong>Receipt</strong>
                 <span>{printerLabel} · {printerSettings.paperWidth}</span>
               </div>
             </div>
             <button
               type="button"
               className="receipt-settings-toggle"
-              aria-label={t("pay.receiptSettings")}
+              aria-label="Receipt settings"
               aria-expanded={receiptOptionsOpen}
-              title={t("pay.receiptSettings")}
+              title="Receipt settings"
               onClick={() => setReceiptOptionsOpen((isOpen) => !isOpen)}
               disabled={isCompleting}
             >
@@ -757,7 +754,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           {receiptOptionsOpen && (
             <div className="receipt-options">
               <label>
-                {t("pay.printer")}
+                Printer
                 <select
                   value={printerSettings.printerType}
                   onChange={(event) =>
@@ -765,12 +762,12 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   }
                   disabled={isCompleting}
                 >
-                  {enabledModules.includes("browser_print") && <option value="browser">{t("pay.browserPrint")}</option>}
+                  {enabledModules.includes("browser_print") && <option value="browser">Browser print</option>}
                   {enabledModules.includes("escpos_print") && <option value="escpos_serial">ESC/POS WebSerial</option>}
                 </select>
               </label>
               <label>
-                {t("pay.paper")}
+                Paper
                 <select
                   value={printerSettings.paperWidth}
                   onChange={(event) =>
@@ -783,11 +780,11 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 </select>
               </label>
               <label className="receipt-footer-field">
-                {t("pay.footer")}
+                Footer
                 <input
                   value={printerSettings.receiptFooter}
                   onChange={(event) => updatePrinterSettings({ receiptFooter: event.target.value.slice(0, 180) })}
-                  placeholder={t("pay.footerPlaceholder")}
+                  placeholder="Thank you. Please come again."
                   disabled={isCompleting}
                 />
               </label>
@@ -800,9 +797,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           type="button"
           onClick={() => void completePayment()}
           disabled={isCompleting}
-          title={`${t("pay.confirmPaymentAndPrint")} (F9)`}
+          title="Confirm payment (F9)"
         >
-          {isCompleting ? t("pay.savingSale") : method === "cash" ? t("pay.confirmCashAndPrint") : t("pay.confirmPaymentAndPrint")}
+          {isCompleting ? "Saving sale..." : method === "cash" ? "Confirm cash sale + print" : "Confirm payment + print"}
           {!isCompleting && <kbd aria-hidden="true">F9</kbd>}
         </button>
         {status && <p className="payment-status">{status}</p>}

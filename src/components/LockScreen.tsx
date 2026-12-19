@@ -25,8 +25,6 @@ import {
 } from "../services/terminalSession";
 import { canClientOpen, usePOSStore } from "../stores/posStore";
 import type { Branch, SessionRole } from "../types/pos";
-import { useT } from "../i18n/language";
-import { LanguageToggle } from "./LanguageToggle";
 
 type LockMode = Extract<SessionRole, "client" | "super_admin">;
 
@@ -35,7 +33,6 @@ function readableError(error: unknown, fallback: string) {
 }
 
 export function LockScreen() {
-  const t = useT();
   const ownerRestoreStarted = useRef(false);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
@@ -91,7 +88,7 @@ export function LockScreen() {
 
   const registerTerminalForBranch = async () => {
     if (!activeClient?.storeId || ownerAuthenticatedClientId !== activeClient.id) {
-      setError(t("lock.signInOwnerToRegister"));
+      setError("Sign in with the shop owner account before registering this terminal.");
       return;
     }
 
@@ -101,7 +98,7 @@ export function LockScreen() {
       branches.find((branch) => branch.isDefault && branch.isActive) ??
       branches.find((branch) => branch.isActive);
     if (!selectedBranch) {
-      setError(t("lock.loadBranchesFirst"));
+      setError("Load the shop branches before registering this terminal.");
       return;
     }
 
@@ -110,7 +107,7 @@ export function LockScreen() {
     try {
       const result = await registerCashierTerminalDevice(activeClient.storeId, terminalLabel, selectedBranch.id);
       if (!result.deviceToken || !result.branchId) {
-        setError(result.error ?? result.skippedReason ?? t("lock.couldNotSecureTerminal"));
+        setError(result.error ?? result.skippedReason ?? "Could not secure this terminal.");
         return;
       }
 
@@ -123,7 +120,7 @@ export function LockScreen() {
         label: result.terminalLabel ?? (terminalLabel.trim() || "POS terminal")
       });
       setTerminalBranchId(result.branchId);
-      setAccountNote(t("lock.terminalSecuredFor", { terminal: result.terminalLabel ?? t("lock.thisTerminal"), branch: result.branchName ?? selectedBranch.name }));
+      setAccountNote(`${result.terminalLabel ?? "This terminal"} is secured for ${result.branchName ?? selectedBranch.name}.`);
       setTerminalLabel("POS terminal");
       setPin("");
     } catch (error) {
@@ -135,7 +132,7 @@ export function LockScreen() {
 
   const loadClientOwnerAccount = async (restoreSession = false) => {
     if (!restoreSession && (!ownerEmail.trim() || !ownerPassword.trim())) {
-      setError(t("lock.ownerCredentialsRequired"));
+      setError("Owner email and password are required.");
       return;
     }
 
@@ -150,7 +147,7 @@ export function LockScreen() {
       if (result.client) {
         if (restoreSession && expectedClientId && result.client.id !== expectedClientId) {
           clearRememberedOwnerWorkspace();
-          setError(t("lock.accountMismatch"));
+          setError("The signed-in account does not match the owner workspace remembered in this tab.");
           return;
         }
         replaceClientsForSession([result.client]);
@@ -161,12 +158,12 @@ export function LockScreen() {
         if (result.client.storeId) {
           const branchResult = await listStoreBranches(result.client.storeId).catch(
             (error): Awaited<ReturnType<typeof listStoreBranches>> => ({
-              error: readableError(error, t("lock.couldNotLoadBranches"))
+              error: readableError(error, "Could not load shop branches.")
             })
           );
           if (branchResult.error || !branchResult.branches?.length) {
             setAccountNote(
-              t("lock.ownerLoadedBranchUnavailable", { message: branchResult.error ?? t("lock.applyMigration") })
+              `Owner account loaded, but branch setup is unavailable: ${branchResult.error ?? "Apply the latest Supabase security migration."}`
             );
             setOwnerPassword("");
             return;
@@ -184,7 +181,7 @@ export function LockScreen() {
             branchResult.branches.find((branch) => branch.isActive);
 
           if (!selectedBranch) {
-            setAccountNote(t("lock.ownerLoadedNoBranch"));
+            setAccountNote("Owner account loaded, but this shop has no active branch. Restore or create a branch first.");
             setOwnerPassword("");
             return;
           }
@@ -199,22 +196,22 @@ export function LockScreen() {
             attempted: 0,
             synced: 0,
             failed: 0,
-            lastError: readableError(error, t("lock.offlineQueueUnavailable"))
+            lastError: readableError(error, "Offline catalog queue is unavailable.")
           }));
           const [catalogResult, activityResult, checkoutResult] = await Promise.all([
             listStoreProducts(result.client.storeId, selectedBranch.id).catch(
               (error): Awaited<ReturnType<typeof listStoreProducts>> => ({
-                error: readableError(error, t("lock.couldNotLoadCatalog"))
+                error: readableError(error, "Could not load the product catalog.")
               })
             ),
             listStoreActivity(result.client.storeId, selectedBranch.id).catch(
               (error): Awaited<ReturnType<typeof listStoreActivity>> => ({
-                error: readableError(error, t("lock.couldNotLoadActivity"))
+                error: readableError(error, "Could not load shop activity.")
               })
             ),
             getStoreCheckoutSettings(result.client.storeId).catch(
               (error): Awaited<ReturnType<typeof getStoreCheckoutSettings>> => ({
-                error: readableError(error, t("lock.couldNotLoadCheckoutSettings"))
+                error: readableError(error, "Could not load checkout settings.")
               })
             )
           ]);
@@ -227,20 +224,20 @@ export function LockScreen() {
           setTaxRate(checkoutResult.settings?.taxRate ?? 0);
           setAccountNote(
             catalogResult.error || activityResult.error || checkoutResult.error || catalogSyncResult.failed
-              ? t("lock.ownerLoadedSyncFailed", { message: catalogResult.error ?? activityResult.error ?? checkoutResult.error ?? catalogSyncResult.lastError ?? "" })
+              ? `Owner account loaded. Data sync failed: ${catalogResult.error ?? activityResult.error ?? checkoutResult.error ?? catalogSyncResult.lastError}`
               : deviceBranch
-                ? t("lock.ownerLoadedTerminalStays", { branch: deviceBranch.name })
-                : t("lock.ownerLoadedRegister")
+                ? `Owner account loaded. This terminal remains assigned to ${deviceBranch.name}.`
+                : "Owner account loaded. Choose a branch and register this terminal before cashier PIN sign-in."
           );
         } else {
-          setAccountNote(t("lock.ownerLoadedEnterPin"));
+          setAccountNote("Owner account loaded. Enter cashier PIN to open terminal.");
         }
         setOwnerPassword("");
         setPin("");
         if (restoreSession) {
           if (!unlockShopOwnerSession(result.client.id)) {
             clearRememberedOwnerWorkspace();
-            setError(t("lock.shopCannotOpen"));
+            setError("This shop cannot be opened. Check its active subscription status.");
             return;
           }
           setAccountNote("");
@@ -251,7 +248,7 @@ export function LockScreen() {
       setAccountNote(result.error ?? result.skippedReason ?? "");
     } catch (error) {
       if (restoreSession) clearRememberedOwnerWorkspace();
-      setError(readableError(error, t("lock.couldNotLoadAccount")));
+      setError(readableError(error, "Could not load the shop account. Try again."));
     } finally {
       setLoadingAccount(false);
     }
@@ -259,12 +256,12 @@ export function LockScreen() {
 
   const openOwnerWorkspace = () => {
     if (!activeClient || ownerAuthenticatedClientId !== activeClient.id) {
-      setError(t("lock.signInOwnerForTools"));
+      setError("Sign in with the shop owner's account to open management tools.");
       return;
     }
 
     if (!unlockShopOwnerSession(activeClient.id)) {
-      setError(t("lock.shopCannotOpen"));
+      setError("This shop cannot be opened. Check its active subscription status.");
       return;
     }
 
@@ -275,7 +272,7 @@ export function LockScreen() {
 
   const loadAdminAccount = async () => {
     if (!adminEmail.trim() || !adminPassword.trim()) {
-      setError(t("lock.adminCredentialsRequired"));
+      setError("Admin email and password are required.");
       return;
     }
 
@@ -314,7 +311,7 @@ export function LockScreen() {
           return;
         }
         setShowOwnerLogin(true);
-        setError(t("lock.loadAccountFirst"));
+        setError("Load the provisioned shop account once, then cashier PIN can open this terminal.");
         return;
       }
 
@@ -322,12 +319,12 @@ export function LockScreen() {
       if (isSupabaseConfigured && activeClient?.storeId && clientId) {
         if (!terminalDevice) {
           setShowOwnerLogin(true);
-          setError(t("lock.deviceSetupFirst"));
+          setError("This device needs one shop-owner setup before cashiers can use its PIN.");
           return;
         }
 
         if (!pin.trim()) {
-          setError(t("lock.cashierPinRequired"));
+          setError("Cashier PIN is required.");
           return;
         }
 
@@ -338,10 +335,10 @@ export function LockScreen() {
           if (result.valid && result.sessionToken && result.expiresAt) {
             if (!result.branchId || !result.branchName || !result.deviceId || !result.cashierRole) {
               clearCashierTerminalSession();
-              setError(t("lock.applyBranchMigration"));
+              setError("Apply the latest Supabase branch security migration before opening this terminal.");
               return;
             }
-            const verifiedCashierName = result.cashierName?.trim() || t("lock.cashier");
+            const verifiedCashierName = result.cashierName?.trim() || "Cashier";
             const now = new Date().toISOString();
             const cashierBranch: Branch = {
               id: result.branchId,
@@ -372,7 +369,7 @@ export function LockScreen() {
             const signOutResult = await signOutPlatformSession();
             if (signOutResult.error) {
               clearCashierTerminalSession();
-              setError(t("lock.couldNotSecureSession", { message: signOutResult.error }));
+              setError(`Could not secure the cashier session: ${signOutResult.error}`);
               return;
             }
 
@@ -384,7 +381,9 @@ export function LockScreen() {
               clearCashierTerminalSession();
               setTaxRate(0);
               setError(
-                catalogResult.error ?? checkoutResult.error ?? t("lock.couldNotLoadCashierData")
+                catalogResult.error ??
+                  checkoutResult.error ??
+                  "Could not load the cashier catalog and checkout settings. Try again."
               );
               return;
             }
@@ -408,13 +407,13 @@ export function LockScreen() {
           }
 
           if (result.error?.includes("verify_cashier_pin") || result.error?.includes("get_terminal_catalog")) {
-            setError(t("lock.applyMigration"));
+            setError("Apply the latest Supabase security migration before opening this shop terminal.");
           } else {
             if (result.error?.toLowerCase().includes("terminal device")) {
               clearCashierTerminalDevice(activeClient.storeId);
               setShowOwnerLogin(true);
             }
-            setError(result.error ?? result.skippedReason ?? t("lock.invalidCashierPin"));
+            setError(result.error ?? result.skippedReason ?? "Invalid cashier PIN");
           }
           return;
         } finally {
@@ -430,7 +429,7 @@ export function LockScreen() {
         setError("");
         return;
       }
-      setError(t("lock.invalidCashierPin"));
+      setError("Invalid cashier PIN");
       return;
     }
 
@@ -439,7 +438,7 @@ export function LockScreen() {
         await loadAdminAccount();
         return;
       }
-      setError(t("lock.adminCredentialsRequired"));
+      setError("Admin email and password are required.");
       return;
     }
 
@@ -453,7 +452,7 @@ export function LockScreen() {
       setError("");
       return;
     }
-    setError(t("lock.invalidAdminPin"));
+    setError("Invalid admin PIN");
   };
 
   return (
@@ -465,16 +464,14 @@ export function LockScreen() {
           </div>
           <div>
             <strong>NexaMint POS</strong>
-            <span>{mode === "super_admin" ? t("lock.platformAdmin") : t("lock.clientTerminal")}</span>
+            <span>{mode === "super_admin" ? "Platform admin" : "Client terminal"}</span>
           </div>
         </div>
-
-        <LanguageToggle className="lock-language-toggle" />
 
         <div className="lock-mode-switch">
           <button className={mode === "client" ? "active" : ""} type="button" onClick={() => setMode("client")}>
             <Building2 size={17} />
-            {t("lock.client")}
+            Client
           </button>
           <button
             className={mode === "super_admin" ? "active" : ""}
@@ -482,7 +479,7 @@ export function LockScreen() {
             onClick={() => setMode("super_admin")}
           >
             <ShieldCheck size={17} />
-            {t("nav.platformAdmin")}
+            Platform Admin
           </button>
         </div>
 
@@ -522,7 +519,7 @@ export function LockScreen() {
                   autoFocus
                   inputMode="numeric"
                   type="password"
-                  placeholder={t("lock.cashierPin")}
+                  placeholder="Cashier PIN"
                 />
               </label>
             )}
@@ -533,7 +530,7 @@ export function LockScreen() {
                 <input
                   value={draftCashierName}
                   onChange={(event) => setDraftCashierName(event.target.value)}
-                  placeholder={t("lock.cashierName")}
+                  placeholder="Cashier name"
                 />
               </label>
             )}
@@ -551,7 +548,7 @@ export function LockScreen() {
                 }}
               >
                 <Building2 size={17} />
-                {showOwnerLogin ? t("lock.hideShopAccount") : t("lock.changeShopAccount")}
+                {showOwnerLogin ? "Hide shop account" : "Change shop account"}
               </button>
             )}
 
@@ -563,18 +560,18 @@ export function LockScreen() {
                 disabled={loadingAccount}
               >
                 <ShieldCheck size={17} />
-                {loadingAccount ? t("lock.restoringOwnerSession") : t("lock.continueAsOwner")}
+                {loadingAccount ? "Restoring owner session" : "Continue as shop owner"}
               </button>
             )}
 
             {isSupabaseConfigured && clientAccountLoaded && !terminalReady && (
-              <p className="lock-demo">{t("lock.ownerSetupNeeded")}</p>
+              <p className="lock-demo">A shop owner must set up this device once before cashier PIN sign-in.</p>
             )}
 
             {isSupabaseConfigured && ownerAuthenticatedClientId === activeClient?.id && (
               <button className="account-load-button" type="button" onClick={openOwnerWorkspace}>
                 <ShieldCheck size={17} />
-                {t("lock.openOwnerWorkspace")}
+                Open owner workspace
               </button>
             )}
 
@@ -588,7 +585,7 @@ export function LockScreen() {
                       setOwnerEmail(event.target.value);
                       setLoadedClientId("");
                     }}
-                    placeholder={t("lock.ownerEmail")}
+                    placeholder="Owner email for setup"
                   />
                 </label>
 
@@ -597,7 +594,7 @@ export function LockScreen() {
                   <input
                     value={ownerPassword}
                     onChange={(event) => setOwnerPassword(event.target.value)}
-                    placeholder={t("lock.ownerPassword")}
+                    placeholder="Owner account password"
                     type="password"
                   />
                 </label>
@@ -609,15 +606,15 @@ export function LockScreen() {
                   disabled={loadingAccount}
                 >
                   <Building2 size={17} />
-                  {loadingAccount ? t("lock.loadingAccount") : t("lock.loadShopAccount")}
+                  {loadingAccount ? "Loading account" : "Load shop account"}
                 </button>
               </>
             )}
 
             {isSupabaseConfigured && ownerAuthenticatedClientId === activeClient?.id && !terminalReady && (
-              <section className="terminal-registration" aria-label={t("lock.registerTerminal")}>
-                <strong>{t("lock.registerTerminal")}</strong>
-                <span>{t("lock.registerTerminalHint")}</span>
+              <section className="terminal-registration" aria-label="Register terminal branch">
+                <strong>Register this terminal</strong>
+                <span>Cashier and manager PINs will work only at the selected branch.</span>
                 <label className="lock-field">
                   <Building2 size={18} />
                   <select
@@ -638,13 +635,13 @@ export function LockScreen() {
                     value={terminalLabel}
                     onChange={(event) => setTerminalLabel(event.target.value)}
                     maxLength={120}
-                    placeholder={t("lock.terminalName")}
+                    placeholder="Terminal name"
                     disabled={loadingAccount}
                   />
                 </label>
                 <button className="account-load-button" type="button" onClick={() => void registerTerminalForBranch()} disabled={loadingAccount}>
                   <ReceiptText size={17} />
-                  {loadingAccount ? t("lock.registeringTerminal") : t("lock.registerTerminal")}
+                  {loadingAccount ? "Registering terminal" : "Register terminal"}
                 </button>
               </section>
             )}
@@ -652,7 +649,7 @@ export function LockScreen() {
             {isSupabaseConfigured && terminalReady && terminalDevice?.branchName && (
               <p className="lock-terminal-branch">
                 <ReceiptText size={16} />
-                {t("lock.terminalAssignedTo", { branch: terminalDevice.branchName })}
+                This terminal is assigned to {terminalDevice.branchName}.
               </p>
             )}
           </>
@@ -665,7 +662,7 @@ export function LockScreen() {
               <input
                 value={adminEmail}
                 onChange={(event) => setAdminEmail(event.target.value)}
-                placeholder={t("lock.adminEmail")}
+                placeholder="Platform admin email"
               />
             </label>
 
@@ -674,14 +671,14 @@ export function LockScreen() {
               <input
                 value={adminPassword}
                 onChange={(event) => setAdminPassword(event.target.value)}
-                placeholder={t("lock.adminPassword")}
+                placeholder="Platform admin password"
                 type="password"
               />
             </label>
 
             <button className="account-load-button" type="button" onClick={loadAdminAccount} disabled={loadingAccount}>
               <ShieldCheck size={17} />
-              {loadingAccount ? t("lock.signingIn") : t("lock.signInAdmin")}
+              {loadingAccount ? "Signing in" : "Sign in admin account"}
             </button>
           </>
         )}
@@ -699,17 +696,17 @@ export function LockScreen() {
               }}
               inputMode="numeric"
               type="password"
-              placeholder={t("lock.adminPin")}
+              placeholder="Platform admin PIN"
             />
           </label>
         )}
 
         <button className="unlock-button" type="button" onClick={submit} disabled={loadingAccount}>
-          {mode === "super_admin" ? t("lock.openAdmin") : t("lock.openTerminal")}
+          {mode === "super_admin" ? "Open admin" : "Open terminal"}
         </button>
 
         {mode === "client" && activeClient && !canClientOpen(activeClient) && (
-          <p className="lock-error">{t("lock.clientInactive")}</p>
+          <p className="lock-error">This client is inactive or the trial has ended.</p>
         )}
         {accountNote && <p className="lock-demo">{accountNote}</p>}
         {error && <p className="lock-error">{error}</p>}

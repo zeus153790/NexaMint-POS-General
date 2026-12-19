@@ -10,14 +10,12 @@ import {
   visibleProducts
 } from "../utils/productGridWindow";
 import { normalizeScannedCode } from "../utils/scanner";
-import { useT } from "../i18n/language";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
 }
 
 function ProductTile({ product }: { product: Product }) {
-  const t = useT();
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
   const outOfStock = product.stock <= 0;
   const initials = product.name
@@ -40,7 +38,7 @@ function ProductTile({ product }: { product: Product }) {
         <span className="product-card-top">
           <span className="product-swatch" />
           <span className={product.stock <= product.lowStockThreshold ? "stock-badge low" : "stock-badge"}>
-            {outOfStock ? t("sell.out") : product.stock}
+            {outOfStock ? "Out" : product.stock}
           </span>
         </span>
         <span className="product-visual" aria-hidden="true">
@@ -51,11 +49,11 @@ function ProductTile({ product }: { product: Product }) {
         <span className="product-meta">{product.sku}</span>
         <strong>{formatMoney(product.price)}</strong>
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
-          {outOfStock ? t("sell.outOfStock") : t("sell.stockLeft", { count: product.stock, unit: product.unitLabel ?? "pcs" })}
+          {outOfStock ? "Out of stock" : `Stock ${product.stock} ${product.unitLabel ?? "pcs"}`}
         </span>
         <span className="product-add-cta">
           <Plus size={15} />
-          {t("sell.add")}
+          Add
         </span>
       </button>
     </article>
@@ -63,7 +61,6 @@ function ProductTile({ product }: { product: Product }) {
 }
 
 export function ProductGrid({ onScan }: ProductGridProps) {
-  const t = useT();
   const [manualName, setManualName] = useState("");
   const [manualPrice, setManualPrice] = useState("");
   const [code, setCode] = useState("");
@@ -130,7 +127,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             data-cashier-search
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder={t("sell.searchPlaceholder")}
+            placeholder="Search name, SKU, barcode, or QR"
           />
           <kbd className="search-shortcut-hint" aria-hidden="true">
             F2
@@ -148,10 +145,10 @@ export function ProductGrid({ onScan }: ProductGridProps) {
                   submitCode();
                 }
               }}
-              placeholder={t("sell.scanOrTypeCode")}
+              placeholder="Scan or type code"
             />
             <button type="button" onClick={submitCode}>
-              {t("sell.add")}
+              Add
             </button>
           </label>
         )}
@@ -164,7 +161,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             type="button"
             onClick={() => setActiveCounter("all")}
           >
-            {t("sell.all")}
+            All
           </button>
           {counters.map((counter) => (
             <button
@@ -184,9 +181,9 @@ export function ProductGrid({ onScan }: ProductGridProps) {
         <section className="manual-sale">
           <div>
             <SlidersHorizontal size={18} />
-            <strong>{t("sell.manualItem")}</strong>
+            <strong>Manual item</strong>
           </div>
-          <input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder={t("sell.itemName")} />
+          <input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder="Item name" />
           <input
             value={manualPrice}
             onChange={(event) => setManualPrice(event.target.value)}
@@ -196,11 +193,11 @@ export function ProductGrid({ onScan }: ProductGridProps) {
               }
             }}
             inputMode="numeric"
-            placeholder={t("sell.price")}
+            placeholder="Price"
           />
           <button type="button" onClick={submitManualItem}>
             <Plus size={18} />
-            {t("sell.add")}
+            Add
           </button>
         </section>
       )}
@@ -208,29 +205,29 @@ export function ProductGrid({ onScan }: ProductGridProps) {
       <div className="product-count">
         <Tag size={16} />
         {hasMoreProducts(filteredProducts.length, visibleLimit)
-          ? t("sell.showingProducts", { shown: visibleLimit, count: filteredProducts.length })
-          : t("sell.productCount", { count: filteredProducts.length })}
+          ? `Showing ${visibleLimit} of ${filteredProducts.length} products`
+          : `${filteredProducts.length} products`}
       </div>
 
-      <p className="shortcut-hints" aria-label={t("shortcuts.label")}>
+      <p className="shortcut-hints" aria-label="Keyboard shortcuts">
         <span>
-          <kbd>F2</kbd> {t("shortcuts.or")} <kbd>/</kbd> {t("shortcuts.search")}
+          <kbd>F2</kbd> or <kbd>/</kbd> Search
         </span>
         <span>
-          <kbd>F9</kbd> {t("checkout.pay")}
+          <kbd>F9</kbd> Pay
         </span>
         <span>
-          <kbd>F4</kbd> {t("cart.holdOrder")}
+          <kbd>F4</kbd> Hold order
         </span>
         <span>
           <kbd>+</kbd>
-          <kbd>-</kbd> {t("shortcuts.lastItemQty")}
+          <kbd>-</kbd> Last item qty
         </span>
         <span>
-          <kbd>F8</kbd> {t("cart.clearCart")}
+          <kbd>F8</kbd> Clear cart
         </span>
         <span>
-          <kbd>Esc</kbd> {t("shortcuts.clearSearch")}
+          <kbd>Esc</kbd> Clear search
         </span>
       </p>
 
@@ -248,7 +245,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             setVisibleLimit((limit) => nextProductGridLimit(limit, filteredProducts.length))
           }
         >
-          {t("sell.showMoreProducts", { remaining: filteredProducts.length - visibleLimit })}
+          Show more products ({filteredProducts.length - visibleLimit} remaining)
         </button>
       )}
     </div>

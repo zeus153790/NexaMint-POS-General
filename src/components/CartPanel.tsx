@@ -6,7 +6,6 @@ import { getCashierTerminalSession } from "../services/terminalSession";
 import { usePOSStore } from "../stores/posStore";
 import type { CartTotals } from "../types/pos";
 import { formatMoney } from "../utils/currency";
-import { useT } from "../i18n/language";
 
 interface CartPanelProps {
   totals: CartTotals;
@@ -14,7 +13,6 @@ interface CartPanelProps {
 }
 
 export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
-  const t = useT();
   const cart = usePOSStore((state) => state.cart);
   const updateQuantity = usePOSStore((state) => state.updateQuantity);
   const removeLine = usePOSStore((state) => state.removeLine);
@@ -51,22 +49,22 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
       <header>
         <div>
           <ReceiptText size={20} />
-          <strong>{activeOrderId ? t("cart.openOrder") : t("cart.currentSale")}</strong>
+          <strong>{activeOrderId ? "Open order" : "Current Sale"}</strong>
         </div>
-        <button type="button" onClick={clearCart} disabled={cart.length === 0} title={`${t("cart.clearCart")} (F8)`} aria-label={t("cart.clearCart")}>
+        <button type="button" onClick={clearCart} disabled={cart.length === 0} title="Clear cart (F8)">
           <Trash2 size={17} />
         </button>
         {onHoldOrder && enabledModules.includes("open_orders") && (
-          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title={`${t("cart.holdOrderTitle")} (F4)`}>
+          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title="Save this order to the queue (F4)">
             <Save size={17} />
-            <span>{t("cart.holdOrder")}</span>
+            <span>Hold order</span>
             <kbd aria-hidden="true">F4</kbd>
           </button>
         )}
       </header>
 
       <div className="cart-lines">
-        {cart.length === 0 && <p className="empty-state">{t("cart.empty")}</p>}
+        {cart.length === 0 && <p className="empty-state">No items yet.</p>}
         {cart.map((item) => (
           <article key={item.lineId} className="cart-line">
             <div className="line-copy">
@@ -75,7 +73,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
                 {item.variantLabel ?? item.sku}
                 {item.batchNumber ? ` · ${item.batchNumber}` : ""}
                 {item.serialNumber ? ` · ${item.serialNumber}` : ""}
-                {activeOrderId && item.roundNumber ? ` · ${t("cart.round", { round: item.roundNumber })}` : ""}
+                {activeOrderId && item.roundNumber ? ` · Round ${item.roundNumber}` : ""}
               </span>
             </div>
             <div className="qty-stepper">
@@ -88,7 +86,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
               </button>
             </div>
             <strong>{formatMoney(item.unitPrice * item.quantity)}</strong>
-            <button className="line-remove" type="button" onClick={() => removeLine(item.lineId)} title={t("cart.removeLine")} aria-label={t("cart.removeLine")}>
+            <button className="line-remove" type="button" onClick={() => removeLine(item.lineId)} title="Remove line">
               <Trash2 size={15} />
             </button>
           </article>
@@ -97,8 +95,8 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
 
       <label className="discount-field">
         <span>
-          {t("cart.discount")}
-          {!canApplyDiscount && <ShieldCheck size={15} aria-label={t("cart.managerApprovalRequired")} />}
+          Discount
+          {!canApplyDiscount && <ShieldCheck size={15} aria-label="Manager approval required" />}
         </span>
         <input
           inputMode="numeric"
@@ -107,25 +105,25 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           placeholder="0"
           disabled={!canApplyDiscount}
         />
-        {!canApplyDiscount && <small>{t("cart.managerPinForDiscount")}</small>}
+        {!canApplyDiscount && <small>Manager PIN required for discounts.</small>}
       </label>
 
       <footer className="cart-totals">
         <div>
-          <span>{t("cart.subtotal")}</span>
+          <span>Subtotal</span>
           <strong>{formatMoney(totals.subtotal)}</strong>
         </div>
         <div>
-          <span>{t("cart.discount")}</span>
+          <span>Discount</span>
           <strong>-{formatMoney(totals.discount)}</strong>
         </div>
         <div>
-          <span>{t("cart.tax")}</span>
+          <span>Tax</span>
           <strong>{formatMoney(totals.tax)}</strong>
         </div>
         {totals.roundingAdjustment !== 0 && (
           <div>
-            <span>{t("cart.rounding")}</span>
+            <span>Rounding</span>
             <strong>
               {totals.roundingAdjustment > 0 ? "+" : ""}
               {totals.roundingAdjustment.toFixed(2)}
@@ -133,7 +131,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           </div>
         )}
         <div className="grand-total">
-          <span>{t("cart.total")}</span>
+          <span>Total</span>
           <strong>{formatMoney(totals.total)}</strong>
         </div>
       </footer>

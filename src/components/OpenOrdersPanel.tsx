@@ -5,14 +5,12 @@ import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { CartItem, OpenOrder } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
-import { useT } from "../i18n/language";
 
 interface OpenOrdersPanelProps {
   onResume: () => void;
 }
 
 export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
-  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const activeBranchId = usePOSStore((state) => state.activeBranchId);
@@ -48,13 +46,13 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     try {
       const result = await listOpenOrders(storeId, branch.id, includeHistory, access);
       setOrders(result.orders.filter((order) => order.branchId === branch.id));
-      setNotice(result.error ? t("orders.showingDeviceOrders", { message: result.error }) : "");
+      setNotice(result.error ? `Showing saved orders from this device. ${result.error}` : "");
     } catch (error) {
-      setNotice(error instanceof Error ? t("orders.loadFailedDetail", { message: error.message }) : t("orders.loadFailed"));
+      setNotice(error instanceof Error ? `Held orders could not load: ${error.message}` : "Held orders could not load.");
     } finally {
       setLoading(false);
     }
-  }, [access, branch?.id, includeHistory, storeId, t]);
+  }, [access, branch?.id, includeHistory, storeId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -95,7 +93,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
 
   const resume = async (order: OpenOrder) => {
     if (order.checkoutLocalId) {
-      setNotice(t("orders.paymentWaitingSync"));
+      setNotice("This order has a payment waiting to sync. Check Offline and retry synchronization before taking another payment.");
       return;
     }
     if (busyOrderId) return;
@@ -104,15 +102,13 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     try {
       const refreshed = currentItems(order);
       if (refreshed.missing.length) {
-        setNotice(t("orders.unavailableProducts", { names: refreshed.missing.join(", ") }));
+        setNotice(`Unavailable products need owner review: ${refreshed.missing.join(", ")}.`);
         return;
       }
       const totals = calculateCartTotals(refreshed.items, order.discount, taxRate);
       const orderChanged = refreshed.priceChanges > 0 || Math.abs(order.tax - totals.tax) > 0.01;
       if (orderChanged && !window.confirm(
-        refreshed.priceChanges
-          ? t("orders.pricesChangedConfirm", { count: refreshed.priceChanges, total: formatMoney(totals.total) })
-          : t("orders.totalConfirm", { total: formatMoney(totals.total) })
+        `${refreshed.priceChanges ? `${refreshed.priceChanges} item price(s) changed. ` : ""}The current total is ${formatMoney(totals.total)}. Update this held order and continue?`
       )) return;
 
       let currentOrder = order;
@@ -127,7 +123,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
           branchId: branch?.id ?? order.branchId
         }, access);
         if (saved.error) {
-          setNotice(t("orders.keptLocalUpdateFailed", { message: saved.error }));
+          setNotice(`Order was kept on this device but could not be updated remotely: ${saved.error}`);
           return;
         }
         currentOrder = saved.order;
@@ -135,7 +131,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
       setCartFromOpenOrder(currentOrder, refreshed.items);
       onResume();
     } catch (error) {
-      setNotice(error instanceof Error ? t("orders.openFailedDetail", { message: error.message }) : t("orders.openFailed"));
+      setNotice(error instanceof Error ? `Order could not be opened: ${error.message}` : "Order could not be opened.");
     } finally {
       setBusyOrderId("");
     }
@@ -145,23 +141,23 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   const canViewHistory = sessionRole === "shop_owner" || terminalSession?.cashierRole === "manager";
   const reloadSavedVersion = async (order: OpenOrder) => {
     if (busyOrderId || !window.confirm(
-      t("orders.discardConfirm", { order: order.orderNumber })
+      `Discard unsynced changes on this device and reload the last saved version of ${order.orderNumber}?`
     )) return;
     setBusyOrderId(order.localId);
     setNotice("");
     try {
       const result = await reloadSavedOpenOrder(order, access);
       if (result.error || !result.order) {
-        setNotice(t("orders.reloadFailed", { message: result.error ?? t("orders.savedUnavailable") }));
+        setNotice(`Saved version was not reloaded: ${result.error ?? "The saved order is unavailable."}`);
         return;
       }
       const savedOrder = result.order;
       setOrders((current) => savedOrder.status === "completed" || savedOrder.status === "cancelled"
         ? current.filter((item) => item.localId !== order.localId)
         : current.map((item) => item.localId === order.localId ? savedOrder : item));
-      setNotice(t("orders.reloaded"));
+      setNotice("Saved version reloaded. Unsynced changes from this device were discarded.");
     } catch (error) {
-      setNotice(t("orders.reloadFailed", { message: error instanceof Error ? error.message : t("orders.savedUnavailable") }));
+      setNotice(error instanceof Error ? `Saved version was not reloaded: ${error.message}` : "Saved version was not reloaded.");
     } finally {
       setBusyOrderId("");
     }
@@ -180,26 +176,26 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
       if (result.error) setNotice(result.error);
       else setOrderEvents((current) => ({ ...current, [order.localId]: result.events }));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : t("orders.historyLoadFailed"));
+      setNotice(error instanceof Error ? error.message : "Order history could not be loaded.");
     } finally {
       setBusyOrderId("");
     }
   };
   const cancel = async (order: OpenOrder) => {
     if (!canCancel || busyOrderId) return;
-    const reason = window.prompt(t("orders.cancelReasonPrompt", { order: order.orderNumber }))?.trim();
+    const reason = window.prompt(`Reason for cancelling ${order.orderNumber}:`)?.trim();
     if (!reason) return;
     setBusyOrderId(order.localId);
     setNotice("");
     try {
       const result = await cancelOpenOrder(order, reason, access);
       if (result.error) {
-        setNotice(t("orders.cancelFailedDetail", { message: result.error }));
+        setNotice(`Order was not cancelled: ${result.error}`);
         return;
       }
       setOrders((current) => current.filter((item) => item.localId !== order.localId));
     } catch (error) {
-      setNotice(error instanceof Error ? t("orders.cancelFailedDetail", { message: error.message }) : t("orders.cancelFailed"));
+      setNotice(error instanceof Error ? `Order was not cancelled: ${error.message}` : "Order was not cancelled.");
     } finally {
       setBusyOrderId("");
     }
@@ -209,27 +205,27 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     <section className="open-orders-shell">
       <header className="open-orders-header">
         <div>
-          <p className="section-eyebrow">{branch?.name ?? t("app.assignedBranch")}</p>
-          <h2>{t("orders.title")}</h2>
-          <span>{includeHistory ? t("orders.historyCount", { count: orders.length }) : t("orders.activeCount", { count: orders.length })}</span>
+          <p className="section-eyebrow">{branch?.name ?? "Assigned branch"}</p>
+          <h2>Held orders</h2>
+          <span>{orders.length} {includeHistory ? "historical" : "active"} {orders.length === 1 ? "order" : "orders"}</span>
         </div>
         <div className="open-orders-controls">
-          <div className="order-view-toggle" role="group" aria-label={t("orders.title")}>
-            <button type="button" className={!includeHistory ? "active" : ""} aria-pressed={!includeHistory} onClick={() => setIncludeHistory(false)}>{t("orders.open")}</button>
-            <button type="button" className={includeHistory ? "active" : ""} aria-pressed={includeHistory} onClick={() => setIncludeHistory(true)}>{t("orders.history")}</button>
+          <div className="order-view-toggle" role="group" aria-label="Order view">
+            <button type="button" className={!includeHistory ? "active" : ""} aria-pressed={!includeHistory} onClick={() => setIncludeHistory(false)}>Open</button>
+            <button type="button" className={includeHistory ? "active" : ""} aria-pressed={includeHistory} onClick={() => setIncludeHistory(true)}>History</button>
           </div>
-          <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading} title={t("orders.refreshTitle")}>
-            <RefreshCw size={17} /> {t("common.refresh")}
+          <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading} title="Refresh orders">
+            <RefreshCw size={17} /> Refresh
           </button>
         </div>
       </header>
 
       {notice && <p className="open-orders-notice" role="status"><CircleAlert size={17} />{notice}</p>}
-      {loading ? <p className="empty-state">{t("orders.loading")}</p> : orders.length === 0 ? (
+      {loading ? <p className="empty-state">Loading orders…</p> : orders.length === 0 ? (
         <div className="open-orders-empty">
           <Clock3 size={22} />
-          <strong>{t("orders.empty")}</strong>
-          <span>{t("orders.emptyHint")}</span>
+          <strong>No held orders</strong>
+          <span>Orders saved from the register will appear here for this branch.</span>
         </div>
       ) : (
         <div className="open-orders-list">
@@ -240,43 +236,43 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                   <strong>{order.orderNumber}</strong>
                   <span className={`order-sync-state ${order.syncStatus}`}>
                     {order.checkoutLocalId
-                      ? order.syncStatus === "failed" ? t("orders.paymentSyncNeeded") : t("orders.paymentPending")
-                      : order.syncStatus === "synced" ? t("orders.synced") : order.syncStatus === "failed" ? t("orders.syncNeeded") : t("orders.onThisDevice")}
+                      ? order.syncStatus === "failed" ? "Payment sync needed" : "Payment pending"
+                      : order.syncStatus === "synced" ? "Synced" : order.syncStatus === "failed" ? "Sync needed" : "On this device"}
                   </span>
                 </div>
-                <span>{[order.customerName, order.tableReference, order.customerReference].filter(Boolean).join(" · ") || t("orders.lineItems", { count: order.items.length })}</span>
-                <small>{formatDateTime(order.updatedAt)} · {order.checkoutLocalId ? t("orders.statusPaymentPending") : order.status === "held" ? t("orders.statusHeld") : order.status.replace(/_/g, " ")}</small>
-                {order.cancelledAt && <small>{order.cancelledByName ? t("orders.cancelledBy", { time: formatDateTime(order.cancelledAt), name: order.cancelledByName }) : t("orders.cancelledAt", { time: formatDateTime(order.cancelledAt) })}</small>}
-                {order.cancellationReason && <small>{t("orders.reason", { reason: order.cancellationReason })}</small>}
+                <span>{[order.customerName, order.tableReference, order.customerReference].filter(Boolean).join(" · ") || `${order.items.length} line items`}</span>
+                <small>{formatDateTime(order.updatedAt)} · {order.checkoutLocalId ? "payment pending" : order.status.replace(/_/g, " ")}</small>
+                {order.cancelledAt && <small>Cancelled {formatDateTime(order.cancelledAt)}{order.cancelledByName ? ` by ${order.cancelledByName}` : ""}</small>}
+                {order.cancellationReason && <small>Reason: {order.cancellationReason}</small>}
                 {order.syncError && <small className="open-order-error">{order.syncError}</small>}
               </div>
               <div className="open-order-total">
                 <strong>{formatMoney(order.total)}</strong>
                 <span>
-                  {t("orders.roundsItems", { rounds: new Set(order.items.map((item) => item.roundNumber ?? 1)).size, items: order.items.reduce((sum, item) => sum + item.quantity, 0) })}
+                  {new Set(order.items.map((item) => item.roundNumber ?? 1)).size} rounds · {order.items.reduce((sum, item) => sum + item.quantity, 0)} items
                 </span>
               </div>
               <div className="open-order-actions">
                 {!includeHistory && <button type="button" onClick={() => void resume(order)} disabled={Boolean(busyOrderId) || Boolean(order.checkoutLocalId)}>
-                  <RotateCcw size={16} /> {order.checkoutLocalId ? t("orders.paymentPending") : busyOrderId === order.localId ? t("orders.opening") : t("orders.resume")}
+                  <RotateCcw size={16} /> {order.checkoutLocalId ? "Payment pending" : busyOrderId === order.localId ? "Opening…" : "Resume"}
                 </button>}
                 {!includeHistory && !order.checkoutLocalId && order.syncStatus === "failed" && order.serverId && (
-                  <button type="button" onClick={() => void reloadSavedVersion(order)} disabled={Boolean(busyOrderId)} title={t("orders.reloadSavedTitle")} aria-label={t("orders.reloadSavedLabel", { order: order.orderNumber })}>
+                  <button type="button" onClick={() => void reloadSavedVersion(order)} disabled={Boolean(busyOrderId)} title="Discard local changes and reload saved order" aria-label={`Reload saved version of ${order.orderNumber}`}>
                     <RefreshCw size={16} />
                   </button>
                 )}
-                {canCancel && !order.checkoutLocalId && <button className="order-cancel" type="button" onClick={() => void cancel(order)} disabled={Boolean(busyOrderId)} title={t("orders.cancelTitle")} aria-label={t("orders.cancelTitle")}><Trash2 size={16} /></button>}
+                {canCancel && !order.checkoutLocalId && <button className="order-cancel" type="button" onClick={() => void cancel(order)} disabled={Boolean(busyOrderId)} title="Cancel held order"><Trash2 size={16} /></button>}
                 {canViewHistory && (order.serverId || (order.id !== order.localId && order.syncStatus === "synced")) && (
-                  <button type="button" onClick={() => void toggleOrderHistory(order)} disabled={Boolean(busyOrderId)} title={t("orders.viewActivity")} aria-label={t("orders.viewActivity")} aria-expanded={expandedOrderId === order.localId}>
+                  <button type="button" onClick={() => void toggleOrderHistory(order)} disabled={Boolean(busyOrderId)} title="View order activity" aria-expanded={expandedOrderId === order.localId}>
                     <Clock3 size={16} />
                   </button>
                 )}
-                {includeHistory && <span className="order-history-status">{order.status === "completed" ? t("orders.completed") : t("orders.cancelled")}</span>}
+                {includeHistory && <span className="order-history-status">{order.status === "completed" ? "Completed" : "Cancelled"}</span>}
                 {!includeHistory && !canCancel && <ArrowRight size={17} aria-hidden="true" />}
               </div>
               {expandedOrderId === order.localId && (
                 <div className="order-event-list">
-                  {busyOrderId === order.localId ? <span>{t("orders.loadingActivity")}</span> : (orderEvents[order.localId] ?? []).length === 0 ? <span>{t("orders.noActivity")}</span> : (orderEvents[order.localId] ?? []).map((event) => {
+                  {busyOrderId === order.localId ? <span>Loading order activity…</span> : (orderEvents[order.localId] ?? []).length === 0 ? <span>No synced activity is available.</span> : (orderEvents[order.localId] ?? []).map((event) => {
                     const after = event.eventData.after && typeof event.eventData.after === "object"
                       ? event.eventData.after as Record<string, unknown>
                       : event.eventData;
@@ -286,7 +282,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                       <div className="order-event-row" key={event.id}>
                         <strong>{event.eventType}</strong>
                         <span>{event.actorName} · {formatDateTime(event.createdAt)} · v{event.version}</span>
-                        <small>{[total, lineCount === undefined ? "" : t("orders.lines", { count: lineCount })].filter(Boolean).join(" · ")}</small>
+                        <small>{[total, lineCount === undefined ? "" : `${lineCount} lines`].filter(Boolean).join(" · ")}</small>
                       </div>
                     );
                   })}

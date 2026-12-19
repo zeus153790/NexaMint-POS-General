@@ -15,7 +15,6 @@ import { getCashierTerminalSession } from "../services/terminalSession";
 import { usePOSStore } from "../stores/posStore";
 import type { PaymentMethod } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
-import { useT } from "../i18n/language";
 
 const refundMethods: Array<{ id: Exclude<PaymentMethod, "split">; label: string }> = [
   { id: "cash", label: "Cash" },
@@ -37,7 +36,6 @@ function parseQuantity(value: string) {
 }
 
 export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
-  const t = useT();
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
   const cart = usePOSStore((state) => state.cart);
@@ -100,15 +98,15 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
 
   const findReceipt = async () => {
     if (!isSupported || !terminalSession) {
-      setStatus(t("returns.signInManagerFirst"));
+      setStatus("Sign in with a manager PIN and open a manager cash shift before processing returns.");
       return;
     }
     if (!receiptNumber.trim()) {
-      setStatus(t("returns.enterReceiptNumber"));
+      setStatus("Enter the receipt number to find the completed sale.");
       return;
     }
     if (cart.length) {
-      setStatus(t("returns.finishSaleFirst"));
+      setStatus("Finish or clear the active sale before processing a return.");
       return;
     }
 
@@ -126,12 +124,12 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
         setReason("");
         setStatus(
           result.sale.items.some((item) => item.availableQuantity > 0)
-            ? t("returns.receiptFound")
-            : t("returns.allReturned")
+            ? "Receipt found. Select only the quantities the customer is returning."
+            : "Every item on this receipt has already been returned."
         );
       } else {
         setSale(undefined);
-        setStatus(result.error ?? result.skippedReason ?? t("returns.receiptNotFound"));
+        setStatus(result.error ?? result.skippedReason ?? "Receipt could not be found.");
       }
     } finally {
       setLoading(false);
@@ -143,15 +141,15 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
       return;
     }
     if (!selectedLines.length) {
-      setStatus(t("returns.selectQuantity"));
+      setStatus("Select at least one quantity to return.");
       return;
     }
     if (!reason.trim()) {
-      setStatus(t("returns.enterReason"));
+      setStatus("Enter a short return reason for the audit trail.");
       return;
     }
     if (cart.length) {
-      setStatus(t("returns.finishSaleFirst"));
+      setStatus("Finish or clear the active sale before processing a return.");
       return;
     }
 
@@ -190,28 +188,28 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
               : [];
           })
         };
-        let receiptMessage = t("returns.saved");
+        let receiptMessage = "Return saved.";
         try {
           if (shouldUseSerialPrinter) {
             const port = await serialPortRequest;
             if (!port) {
-              throw new Error(t("pay.thermalNotStarted"));
+              throw new Error("Thermal printer connection was not started.");
             }
             await printEscPosSerialReturnReceipt(receipt, printerSettings, port);
-            receiptMessage = t("returns.savedThermal");
+            receiptMessage = "Return saved and sent to thermal printer.";
           } else if (shouldBrowserPrint && browserReceiptWindow) {
             printBrowserReturnReceipt(receipt, printerSettings, browserReceiptWindow);
-            receiptMessage = t("returns.savedReceiptOpened");
+            receiptMessage = "Return saved and opened the refund receipt.";
           } else if (shouldBrowserPrint) {
-            receiptMessage = t("returns.savedReceiptBlocked");
+            receiptMessage = "Return saved. Browser blocked the refund receipt.";
           }
         } catch (error) {
           browserReceiptWindow?.close();
-          const message = error instanceof Error ? error.message : t("returns.printFailed");
-          receiptMessage = t("returns.savedPrintFailed", { message });
+          const message = error instanceof Error ? error.message : "Refund receipt could not print.";
+          receiptMessage = `Return saved. Refund receipt could not print: ${message}`;
         }
         window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
-        setStatus(t("returns.savedWithRefund", { message: receiptMessage, amount: formatMoney(result.refundAmount ?? 0) }));
+        setStatus(`${receiptMessage} Refund ${formatMoney(result.refundAmount ?? 0)}.`);
         setSale(undefined);
         setLineQuantities({});
         setRestockLines({});
@@ -220,11 +218,11 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
         onCompleted?.();
       } else {
         browserReceiptWindow?.close();
-        setStatus(result.error ?? result.skippedReason ?? t("returns.failed"));
+        setStatus(result.error ?? result.skippedReason ?? "The return could not be completed.");
       }
     } catch (error) {
       browserReceiptWindow?.close();
-      setStatus(error instanceof Error ? error.message : t("returns.failed"));
+      setStatus(error instanceof Error ? error.message : "The return could not be completed.");
     } finally {
       setLoading(false);
     }
@@ -232,11 +230,11 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
 
   if (!isManagerTerminal) {
     return (
-      <section className="return-access-note" aria-label={t("returns.managerRequiredTitle")}>
+      <section className="return-access-note" aria-label="Returns access">
         <ShieldCheck size={22} />
         <div>
-          <strong>{t("returns.managerRequiredTitle")}</strong>
-          <span>{t("returns.managerRequiredHint")}</span>
+          <strong>Manager approval required</strong>
+          <span>Returns are available only after a manager signs into this POS terminal with a manager PIN.</span>
         </div>
       </section>
     );
@@ -251,20 +249,22 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
           <div>
             <RotateCcw size={21} />
             <div>
-              <strong>{t("returns.title")}</strong>
-              <span>{t("returns.hint")}</span>
+              <strong>Receipt return</strong>
+              <span>Find a completed receipt, refund only the approved lines, and return sellable stock to this shop.</span>
             </div>
           </div>
-          <span className="return-guard"><ShieldCheck size={15} /> {t("returns.managerOpenShift")}</span>
+          <span className="return-guard"><ShieldCheck size={15} /> Manager + open shift</span>
         </header>
 
         {!isSupported && (
-          <p className="return-status error">{t("returns.connectFirst")}</p>
+          <p className="return-status error">
+            Connect this terminal to Supabase before processing manager returns.
+          </p>
         )}
 
         <div className="return-search-row">
           <label>
-            {t("returns.receiptNumber")}
+            Receipt number
             <input
               value={receiptNumber}
               onChange={(event) => setReceiptNumber(event.target.value)}
@@ -273,13 +273,13 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                   void findReceipt();
                 }
               }}
-              placeholder={t("returns.receiptPlaceholder")}
+              placeholder="Example: POS-1234567890-ABC123"
               disabled={loading}
             />
           </label>
           <button type="button" onClick={() => void findReceipt()} disabled={loading || !isSupported}>
             <Search size={18} />
-            {t("returns.findReceipt")}
+            Find receipt
           </button>
         </div>
 
@@ -287,21 +287,21 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
           <div className="return-workspace">
             <section className="return-receipt-summary">
               <div>
-                <span>{t("returns.sourceReceipt")}</span>
+                <span>Source receipt</span>
                 <strong>{sale.transactionNumber}</strong>
               </div>
               <div>
-                <span>{t("returns.originalSale")}</span>
+                <span>Original sale</span>
                 <strong>{formatMoney(sale.total)}</strong>
               </div>
               <div>
-                <span>{t("returns.soldBy")}</span>
+                <span>Sold by</span>
                 <strong>{sale.cashierName}</strong>
                 <small>{formatDateTime(sale.createdAt)}</small>
               </div>
             </section>
 
-            <section className="return-lines" aria-label={t("returns.title")}>
+            <section className="return-lines" aria-label="Return items">
               {sale.items.map((item) => {
                 const quantity = lineQuantities[item.id] ?? "";
                 const isFullyReturned = item.availableQuantity <= 0;
@@ -309,13 +309,13 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                   <article key={item.id} className={isFullyReturned ? "returned" : ""}>
                     <div className="return-line-copy">
                       <strong>{item.productName}</strong>
-                      <span>{item.sku || t("returns.noSku")}</span>
+                      <span>{item.sku || "No SKU"}</span>
                       <small>
-                        {t("returns.soldAvailable", { sold: item.quantity, available: item.availableQuantity, price: formatMoney(item.unitPrice) })}
+                        Sold {item.quantity} · available to return {item.availableQuantity} · {formatMoney(item.unitPrice)} each
                       </small>
                     </div>
                     <label>
-                      {t("returns.returnQty")}
+                      Return qty
                       <input
                         type="number"
                         inputMode="decimal"
@@ -339,10 +339,10 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                           }
                           disabled={loading || isFullyReturned}
                         />
-                        {t("returns.restock")}
+                        Restock
                       </label>
                     ) : (
-                      <span className="return-no-restock">{t("returns.manualItem")}</span>
+                      <span className="return-no-restock">Manual item</span>
                     )}
                   </article>
                 );
@@ -351,15 +351,15 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
 
             <section className="return-payment-panel">
               <div className="return-estimate">
-                <span>{t("returns.estimatedRefund")}</span>
+                <span>Estimated merchandise refund</span>
                 <strong>{formatMoney(estimatedRefund)}</strong>
                 <small>
                   {estimatedTaxRefund > 0
-                    ? t("returns.refundBreakdown", { merchandise: formatMoney(estimatedMerchandiseRefund), tax: formatMoney(estimatedTaxRefund) })
-                    : t("returns.noTaxRefund")}
+                    ? `${formatMoney(estimatedMerchandiseRefund)} merchandise + ${formatMoney(estimatedTaxRefund)} tax.`
+                    : "No refundable tax is included on this selection."}
                 </small>
               </div>
-              <div className="return-methods" aria-label={t("returns.title")}>
+              <div className="return-methods" aria-label="Refund method">
                 {refundMethods.map((item) => (
                   <button
                     key={item.id}
@@ -368,16 +368,16 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                     onClick={() => setRefundMethod(item.id)}
                     disabled={loading}
                   >
-                    {item.id === "cash" ? t("pay.cash") : item.id === "bank_transfer" ? t("pay.bank") : item.label}
+                    {item.label}
                   </button>
                 ))}
               </div>
               <label className="return-reason-field">
-                {t("returns.reason")}
+                Return reason
                 <input
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
-                  placeholder={t("returns.reasonPlaceholder")}
+                  placeholder="Damaged, wrong item, customer changed mind..."
                   disabled={loading}
                 />
               </label>
@@ -388,15 +388,15 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                 disabled={loading || !selectedLines.length}
               >
                 <RotateCcw size={18} />
-                {loading ? t("returns.saving") : t("returns.confirmReturn", { amount: formatMoney(estimatedRefund) })}
+                {loading ? "Saving return..." : `Confirm ${formatMoney(estimatedRefund)} return`}
               </button>
             </section>
           </div>
         )}
 
         {status && (
-          <p className={`return-status ${/could not|not found|required|မရပါ|ရှာမတွေ့ပါ|လိုသည်/.test(status) ? "error" : ""}`}>
-            {/required|လိုသည်/.test(status) && <CircleAlert size={16} />}
+          <p className={`return-status ${status.includes("could not") || status.includes("not found") || status.includes("required") ? "error" : ""}`}>
+            {status.includes("required") && <CircleAlert size={16} />}
             {status}
           </p>
         )}

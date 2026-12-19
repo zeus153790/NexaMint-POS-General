@@ -1,7 +1,6 @@
 import { Calculator, Delete, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatMoney } from "../utils/currency";
-import { useT } from "../i18n/language";
 
 type Operation = "+" | "−" | "×" | "÷";
 
@@ -18,7 +17,6 @@ function applyOperation(left: number, right: number, operation: Operation) {
 }
 
 export function QuickCalculator({ open, onClose }: QuickCalculatorProps) {
-  const t = useT();
   const [display, setDisplay] = useState("0");
   const [accumulator, setAccumulator] = useState<number | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
@@ -83,7 +81,7 @@ export function QuickCalculator({ open, onClose }: QuickCalculatorProps) {
     const result = applyOperation(accumulator, Number(display), operation);
     if (!Number.isFinite(result)) {
       setDisplay("Error");
-      setExpression(t("calc.divideByZero"));
+      setExpression("Cannot divide by zero");
     } else {
       setDisplay(String(Number(result.toPrecision(12))));
       setExpression(`${formatMoney(accumulator)} ${operation} ${formatMoney(Number(display))} =`);
@@ -138,14 +136,14 @@ export function QuickCalculator({ open, onClose }: QuickCalculatorProps) {
 
   return (
     <div className="modal-backdrop calculator-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quick-calculator" role="dialog" aria-modal="true" aria-label={t("calc.title")}>
+      <section className="quick-calculator" role="dialog" aria-modal="true" aria-label="Quick calculator">
         <header>
-          <div><Calculator size={19} /><strong>{t("calc.title")}</strong></div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t("common.close")}><X size={18} /></button>
+          <div><Calculator size={19} /><strong>Calculator</strong></div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Close calculator"><X size={18} /></button>
         </header>
         <div className="calculator-display" aria-live="polite">
-          <span>{expression || t("calc.ready")}</span>
-          <strong>{display === "Error" ? t("calc.error") : display}</strong>
+          <span>{expression || "Ready"}</span>
+          <strong>{display}</strong>
           {display !== "Error" && <small>{formatMoney(Number(display) || 0)}</small>}
         </div>
         <div className="calculator-keypad">

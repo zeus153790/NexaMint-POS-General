@@ -1,8 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Keyboard, ScanLine, X } from "lucide-react";
 import { normalizeScannedCode } from "../utils/scanner";
-import { createTranslator, type Translator } from "../i18n/strings";
-import { useLanguageStore, useT } from "../i18n/language";
 
 interface ScannerModalProps {
   open: boolean;
@@ -58,31 +56,31 @@ const cameraScanConfig = {
   })
 };
 
-function cameraErrorMessage(caught: unknown, t: Translator) {
+function cameraErrorMessage(caught: unknown) {
   const message = caught instanceof Error ? caught.message : String(caught || "");
   const lower = message.toLowerCase();
 
   if (lower.includes("permission") || lower.includes("notallowed")) {
-    return t("scanner.permissionBlocked");
+    return "Camera permission is blocked. Allow camera access in the browser, then try Scan again.";
   }
 
   if (lower.includes("notfound") || lower.includes("no camera")) {
-    return t("scanner.noCamera");
+    return "No camera was found on this device. Use hardware scanner or manual code.";
   }
 
   if (lower.includes("notreadable") || lower.includes("track start")) {
-    return t("scanner.cameraBusy");
+    return "Camera is already being used by another app or browser tab. Close the other camera app, then try again.";
   }
 
   if (lower.includes("secure") || lower.includes("insecure")) {
-    return t("scanner.needsHttps");
+    return "Camera needs localhost or HTTPS. Open the POS from localhost/HTTPS, then try again.";
   }
 
   if (lower.includes("overconstrained") || lower.includes("constraint")) {
-    return t("scanner.unsupportedSettings");
+    return "This camera does not support the requested scan settings. Try again or use hardware scanner/manual code.";
   }
 
-  return t("scanner.couldNotStart", { message: message || t("scanner.useManualCode") });
+  return `Camera scanner could not start. ${message || "Use hardware scanner/manual code."}`;
 }
 
 function stopMediaStream(stream: MediaStream | null) {
@@ -93,15 +91,11 @@ export function ScannerModal({
   open,
   onClose,
   onScan,
-  title,
-  manualPlaceholder,
-  manualActionLabel,
+  title = "Scan item",
+  manualPlaceholder = "Type SKU, QR, or barcode",
+  manualActionLabel = "Add",
   continuous = false
 }: ScannerModalProps) {
-  const t = useT();
-  const heading = title ?? t("scanner.title");
-  const placeholder = manualPlaceholder ?? t("scanner.manualPlaceholder");
-  const actionLabel = manualActionLabel ?? t("sell.add");
   const readerId = useId().replace(/:/g, "");
   const html5ReaderId = `${readerId}-html5`;
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -386,7 +380,7 @@ export function ScannerModal({
 
       if (!cancelled) {
         setCameraMode("idle");
-        setError(cameraErrorMessage(lastError, createTranslator(useLanguageStore.getState().language)));
+        setError(cameraErrorMessage(lastError));
       }
     };
 
@@ -422,13 +416,13 @@ export function ScannerModal({
 
   return (
     <div className="modal-backdrop">
-      <section className="scanner-modal" role="dialog" aria-modal="true" aria-label={t("scanner.cameraScanner")}>
+      <section className="scanner-modal" role="dialog" aria-modal="true" aria-label="Camera scanner">
         <header>
           <div>
             <ScanLine size={20} />
-            <strong>{heading}</strong>
+            <strong>{title}</strong>
           </div>
-          <button type="button" onClick={onClose} title={t("scanner.close")} aria-label={t("scanner.close")}>
+          <button type="button" onClick={onClose} title="Close scanner">
             <X size={18} />
           </button>
         </header>
@@ -443,16 +437,16 @@ export function ScannerModal({
           <div id={html5ReaderId} className={`scanner-html5 ${cameraMode === "native" ? "scanner-hidden" : ""}`} />
         </div>
         {error && <p className="scanner-error">{error}</p>}
-        {continuous && !error && <p className="scanner-error scanner-live">{t("scanner.staysOpen")}</p>}
+        {continuous && !error && <p className="scanner-error scanner-live">Scanner stays open. Keep scanning items, then close when finished.</p>}
         <label className="manual-code">
           <Keyboard size={18} />
           <input
             value={manualCode}
             onChange={(event) => setManualCode(event.target.value)}
-            placeholder={placeholder}
+            placeholder={manualPlaceholder}
           />
           <button type="button" onClick={submitManualCode}>
-            {actionLabel}
+            {manualActionLabel}
           </button>
         </label>
       </section>
