@@ -36,6 +36,7 @@ describe("calculateCartTotals", () => {
       subtotal: 2500,
       discount: 300,
       tax: 110,
+      roundingAdjustment: 0,
       total: 2310
     });
   });
@@ -60,6 +61,68 @@ describe("calculateCartTotals", () => {
     expect(totals.discount).toBe(1000);
     expect(totals.tax).toBe(0);
     expect(totals.total).toBe(0);
+  });
+
+  it("rounds the final total to whole kyat for weighed goods, exposing the adjustment", () => {
+    const totals = calculateCartTotals(
+      [
+        {
+          lineId: "a",
+          productId: "p-a",
+          productName: "Weighed item",
+          sku: "W",
+          counterId: "food",
+          unitPrice: 3333,
+          quantity: 0.5
+        }
+      ],
+      0,
+      0
+    );
+
+    expect(totals.subtotal).toBe(1666.5);
+    expect(totals.total).toBe(1667);
+    expect(totals.roundingAdjustment).toBe(0.5);
+    expect(totals.subtotal - totals.discount + totals.tax + totals.roundingAdjustment).toBe(totals.total);
+  });
+
+  it("rounds down below half a kyat and keeps discount/tax untouched", () => {
+    const totals = calculateCartTotals(
+      [
+        {
+          lineId: "a",
+          productId: "p-a",
+          productName: "A",
+          sku: "A",
+          counterId: "food",
+          unitPrice: 1000,
+          quantity: 1
+        }
+      ],
+      0.4,
+      0.05
+    );
+
+    // taxable 999.6, tax rounds to 50, unrounded total 1049.6 -> 1050.
+    expect(totals.discount).toBe(0.4);
+    expect(totals.tax).toBe(50);
+    expect(totals.total).toBe(1050);
+    expect(totals.roundingAdjustment).toBe(0.4);
+    expect(Number.isInteger(totals.total)).toBe(true);
+  });
+
+  it("always produces a whole-kyat total with |adjustment| <= 0.5", () => {
+    for (const unitPrice of [1, 99.99, 333.33, 1234.56, 9999.99]) {
+      for (const quantity of [1, 0.333, 2.5]) {
+        const totals = calculateCartTotals(
+          [{ lineId: "a", productId: "p-a", productName: "A", sku: "A", counterId: "food", unitPrice, quantity }],
+          10.25,
+          0.05
+        );
+        expect(Number.isInteger(totals.total)).toBe(true);
+        expect(Math.abs(totals.roundingAdjustment)).toBeLessThanOrEqual(0.5);
+      }
+    }
   });
 });
 

@@ -120,6 +120,15 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <span>Tax</span>
           <strong>{formatMoney(totals.tax)}</strong>
         </div>
+        {totals.roundingAdjustment !== 0 && (
+          <div>
+            <span>Rounding</span>
+            <strong>
+              {totals.roundingAdjustment > 0 ? "+" : ""}
+              {totals.roundingAdjustment.toFixed(2)}
+            </strong>
+          </div>
+        )}
         <div className="grand-total">
           <span>Total</span>
           <strong>{formatMoney(totals.total)}</strong>

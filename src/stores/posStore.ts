@@ -23,12 +23,15 @@ import type {
   TrackingMode,
   UpdateProductInput
 } from "../types/pos";
+import { roundToTwoDecimals, roundToWholeKyat } from "../utils/currency";
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 
 interface TenantInventorySnapshot {
   products: Product[];
   inventoryMovements: InventoryMovement[];
   salesLedger: SalesLedgerEntry[];
+  /** True when the last activity load hit the row cap; reports may be incomplete. */
+  activityTruncated?: boolean;
 }
 
 type CatalogVisibility = "owner" | "cashier";
@@ -48,6 +51,7 @@ interface POSState {
   products: Product[];
   inventoryMovements: InventoryMovement[];
   salesLedger: SalesLedgerEntry[];
+  activityTruncated: boolean;
   tenantInventory: Record<string, TenantInventorySnapshot>;
   activeCounterId: string;
   search: string;
@@ -103,7 +107,9 @@ interface POSState {
   ) => InventoryMovement | undefined;
   countStock: (productId: string, countedQuantity: number, reason?: string) => InventoryMovement | undefined;
   setProductsForActiveTenant: (products: Product[], visibility?: CatalogVisibility) => void;
-  setActivityForActiveTenant: (activity: Pick<TenantInventorySnapshot, "inventoryMovements" | "salesLedger">) => void;
+  setActivityForActiveTenant: (
+    activity: Pick<TenantInventorySnapshot, "inventoryMovements" | "salesLedger"> & { truncated?: boolean }
+  ) => void;
   addProductToCart: (product: Product, variant?: ProductVariant) => void;
   addManualItem: (name: string, price: number, counterId: string) => void;
   addByScannedCode: (code: string) => Product | undefined;
@@ -128,15 +134,23 @@ function uniqueLineId(product: Product, variant?: ProductVariant, roundNumber = 
 }
 
 export function calculateCartTotals(cart: CartItem[], discount: number, taxRate: number): CartTotals {
-  const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-  const boundedDiscount = Math.max(0, Math.min(discount, subtotal));
+  // Whole-kyat rule: subtotal/discount keep 2dp (weighed goods and amount
+  // discounts can be fractional), tax is whole kyat, and the final total
+  // rounds to the nearest kyat (half up) because fractional kyat cannot be
+  // settled in cash. The difference is exposed as roundingAdjustment
+  // (|adjustment| <= 0.5) rather than hidden in discount or tax.
+  const subtotal = roundToTwoDecimals(cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0));
+  const boundedDiscount = roundToTwoDecimals(Math.max(0, Math.min(discount, subtotal)));
   const taxable = Math.max(0, subtotal - boundedDiscount);
-  const tax = Math.round(taxable * taxRate);
+  const tax = roundToWholeKyat(taxable * taxRate);
+  const unroundedTotal = roundToTwoDecimals(taxable + tax);
+  const total = roundToWholeKyat(unroundedTotal);
   return {
     subtotal,
     discount: boundedDiscount,
     tax,
-    total: taxable + tax
+    roundingAdjustment: roundToTwoDecimals(total - unroundedTotal),
+    total
   };
 }
 
@@ -247,7 +261,8 @@ function currentTenantInventory(state: POSState) {
   const visibleSnapshot: TenantInventorySnapshot = {
     products: state.products,
     inventoryMovements: state.inventoryMovements,
-    salesLedger: state.salesLedger
+    salesLedger: state.salesLedger,
+    activityTruncated: state.activityTruncated
   };
 
   return {
@@ -297,6 +312,7 @@ function applyClient(
     products: tenantData.products,
     inventoryMovements: tenantData.inventoryMovements,
     salesLedger: tenantData.salesLedger,
+    activityTruncated: tenantData.activityTruncated ?? false,
     cart: [],
     activeOrderId: "",
     activeOrderRound: 1,
@@ -429,6 +445,7 @@ export const usePOSStore = create<POSState>()(
       products: initialTenantSnapshot.products,
       inventoryMovements: [],
       salesLedger: [],
+      activityTruncated: false,
       activeCounterId: "all",
       search: "",
       cart: [],
@@ -1177,15 +1194,18 @@ export const usePOSStore = create<POSState>()(
           );
           const inventoryMovements = activity.inventoryMovements;
           const salesLedger = [...activity.salesLedger, ...localUnsyncedSales];
+          const activityTruncated = activity.truncated ?? false;
           return {
             inventoryMovements,
             salesLedger,
+            activityTruncated,
             tenantInventory: {
               ...activeTenant.tenantInventory,
               [activeTenant.tenantId]: {
                 products: state.products,
                 inventoryMovements,
-                salesLedger
+                salesLedger,
+                activityTruncated
               }
             }
           };
