@@ -45,6 +45,7 @@ import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
 import { createTranslator, type StringKey } from "./i18n/strings";
 import { LanguageToggle } from "./components/LanguageToggle";
+import { PanelErrorBoundary } from "./components/PanelErrorBoundary";
 
 const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components/OwnerAdminPanel")).OwnerAdminPanel }));
 const ProductManager = lazy(async () => ({ default: (await import("./components/ProductManager")).ProductManager }));
@@ -970,6 +971,7 @@ function App() {
           )}
 
           <div className="workspace-content">
+            <PanelErrorBoundary resetKey={visibleView}>
             <Suspense fallback={<div className="view-loading">{t("common.loadingWorkspace")}</div>}>
               {sessionRole === "super_admin" && visibleView === "admin" && (
                 <OwnerAdminPanel />
@@ -994,6 +996,7 @@ function App() {
               {visibleView === "settings" && <ShopSettingsPanel />}
               {visibleView === "sync" && <OfflineSyncPanel />}
             </Suspense>
+            </PanelErrorBoundary>
           </div>
         </section>
       </div>
