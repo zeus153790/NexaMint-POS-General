@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Banknote, Copy, CreditCard, Printer, QrCode, Settings2, UserRound, WalletCards, X } from "lucide-react";
+import { Banknote, Copy, CreditCard, Layers3, Plus, Printer, QrCode, Settings2, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { useCashierShortcuts } from "../hooks/useCashierShortcuts";
 import { listTerminalCustomers } from "../services/customerService";
 import { deleteTransaction, getQueuedOpenOrders, queueTransaction } from "../services/offlineQueue";
@@ -17,8 +17,15 @@ import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions } from "../services/syncService";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
-import type { OpenOrder, PaymentMethod, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
+import type { OpenOrder, PaymentMethod, PaymentRecord, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import {
+  buildSplitPayments,
+  remainingForTender,
+  validateSplitTenders,
+  type SplitTenderInput,
+  type TenderMethod
+} from "../utils/splitPayment";
 import { useT } from "../i18n/language";
 
 interface PaymentModalProps {
@@ -33,8 +40,29 @@ const paymentMethods: Array<{ id: PaymentMethod; label: string; icon: typeof Ban
   { id: "wavepay", label: "WavePay", icon: QrCode },
   { id: "aya_pay", label: "AYA Pay", icon: WalletCards },
   { id: "cb_pay", label: "CB Pay", icon: WalletCards },
-  { id: "bank_transfer", label: "Bank", icon: CreditCard }
+  { id: "bank_transfer", label: "Bank", icon: CreditCard },
+  { id: "split", label: "Split", icon: Layers3 }
 ];
+
+const tenderMethods = paymentMethods.filter(
+  (item): item is { id: TenderMethod; label: string; icon: typeof Banknote } => item.id !== "split"
+);
+
+const MAX_SPLIT_TENDERS = 6;
+
+interface SplitTenderRow {
+  id: string;
+  method: TenderMethod;
+  amount: string;
+  reference: string;
+}
+
+function defaultSplitTenders(): SplitTenderRow[] {
+  return [
+    { id: crypto.randomUUID(), method: "cash", amount: "", reference: "" },
+    { id: crypto.randomUUID(), method: "kbzpay", amount: "", reference: "" }
+  ];
+}
 
 function getCashTenderOptions(total: number) {
   if (total <= 0) {
@@ -57,6 +85,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [cashMode, setCashMode] = useState<"exact" | "custom">("exact");
   const [amountReceived, setAmountReceived] = useState("");
   const [reference, setReference] = useState("");
+  const [splitTenders, setSplitTenders] = useState<SplitTenderRow[]>(defaultSplitTenders);
   const [status, setStatus] = useState("");
   const [isCompleting, setIsCompleting] = useState(false);
   const [receiptOptionsOpen, setReceiptOptionsOpen] = useState(false);
@@ -112,6 +141,33 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     matchingPaymentAccounts.find((account) => account.id === selectedPaymentAccountId) ??
     matchingPaymentAccounts.find((account) => account.isDefault) ??
     matchingPaymentAccounts[0];
+  // Split wallet rows take the shop's default account for their method,
+  // the same fallback the single-wallet flow uses, so wallet
+  // reconciliation still sees split tenders. No per-row account picker.
+  const accountForMethod = (tenderMethod: TenderMethod) => {
+    if (tenderMethod === "cash") {
+      return undefined;
+    }
+    const accounts = paymentAccounts.filter((account) => account.method === tenderMethod && account.isActive);
+    return accounts.find((account) => account.isDefault) ?? accounts[0];
+  };
+  const splitTenderInputs: SplitTenderInput[] = splitTenders.map((row) => {
+    const account = accountForMethod(row.method);
+    return {
+      method: row.method,
+      amount: row.amount,
+      reference: row.reference,
+      paymentAccountId: account?.id,
+      paymentAccountLabel: account?.label
+    };
+  });
+  const splitValidation = validateSplitTenders(splitTenderInputs, totals.total);
+  const paymentMethodLabel = (id: PaymentMethod) => {
+    if (id === "cash") return t("pay.cash");
+    if (id === "bank_transfer") return t("pay.bank");
+    if (id === "split") return t("pay.split");
+    return paymentMethods.find((item) => item.id === id)?.label ?? id;
+  };
 
   useEffect(() => {
     if (!open) {
@@ -122,6 +178,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setCashMode("exact");
     setAmountReceived("");
     setReference("");
+    setSplitTenders(defaultSplitTenders());
     setStatus("");
     setIsCompleting(false);
     setReceiptOptionsOpen(false);
@@ -324,6 +381,22 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       return;
     }
 
+    if (method === "split" && !splitValidation.ok) {
+      const excess = splitValidation.tenderedTotal - totals.total;
+      setStatus(
+        splitValidation.error === "too-few-tenders"
+          ? t("pay.splitTooFew")
+          : splitValidation.error === "multiple-cash"
+            ? t("pay.splitMultipleCash")
+            : splitValidation.error === "invalid-amount"
+              ? t("pay.splitInvalidAmount")
+              : splitValidation.error === "under-total"
+                ? t("pay.splitUnder", { amount: formatMoney(splitValidation.remaining) })
+                : t("pay.splitOver", { amount: formatMoney(Math.max(0, excess)) })
+      );
+      return;
+    }
+
     const saleCart = cart.map((item) => ({ ...item }));
     const saleTotals = { ...totals };
     if (!canCompleteSale(saleCart)) {
@@ -420,17 +493,20 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       createdAt,
       items: saleCart,
       totals: saleTotals,
-      payments: [
-        {
-          method,
-          amount: saleTotals.total,
-          reference: reference.trim() || undefined,
-          paymentAccountId: method === "cash" ? undefined : selectedPaymentAccount?.id,
-          paymentAccountLabel: method === "cash" ? undefined : selectedPaymentAccount?.label,
-          receivedAmount: method === "cash" ? cashReceived : undefined,
-          changeAmount: method === "cash" ? change : undefined
-        }
-      ],
+      payments:
+        method === "split"
+          ? buildSplitPayments(splitTenderInputs, saleTotals.total)
+          : [
+              {
+                method,
+                amount: saleTotals.total,
+                reference: reference.trim() || undefined,
+                paymentAccountId: method === "cash" ? undefined : selectedPaymentAccount?.id,
+                paymentAccountLabel: method === "cash" ? undefined : selectedPaymentAccount?.label,
+                receivedAmount: method === "cash" ? cashReceived : undefined,
+                changeAmount: method === "cash" ? change : undefined
+              } satisfies PaymentRecord
+            ],
       syncStatus: "queued" as const
     };
 
@@ -540,7 +616,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 disabled={isCompleting}
               >
                 <Icon size={18} />
-                {item.id === "cash" ? t("pay.cash") : item.id === "bank_transfer" ? t("pay.bank") : item.label}
+                {paymentMethodLabel(item.id)}
               </button>
             );
           })}
@@ -608,6 +684,118 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 placeholder={t("pay.customReceivedPlaceholder")}
               />
             </label>
+          </section>
+        ) : method === "split" ? (
+          <section className="split-tender-panel" aria-label={t("pay.split")}>
+            <p className="split-tender-hint">{t("pay.splitHint")}</p>
+            <div className="cash-summary">
+              <div>
+                <span>{t("pay.tendered")}</span>
+                <strong>{formatMoney(splitValidation.tenderedTotal)}</strong>
+              </div>
+              <div>
+                <span>{splitValidation.change > 0 ? t("pay.change") : t("pay.remaining")}</span>
+                <strong>
+                  {formatMoney(
+                    splitValidation.change > 0 ? splitValidation.change : totals.total - splitValidation.tenderedTotal
+                  )}
+                </strong>
+              </div>
+            </div>
+
+            {splitTenders.map((row, index) => {
+              const account = accountForMethod(row.method);
+              const fillAmount = remainingForTender(splitTenderInputs, index, totals.total);
+              const anotherCashRow = splitTenders.some((other) => other.id !== row.id && other.method === "cash");
+              const updateRow = (next: Partial<SplitTenderRow>) =>
+                setSplitTenders((current) =>
+                  current.map((currentRow) => (currentRow.id === row.id ? { ...currentRow, ...next } : currentRow))
+                );
+              return (
+                <div className="split-tender-row" key={row.id}>
+                  <label className="split-tender-method">
+                    {t("pay.tenderMethod")}
+                    <select
+                      value={row.method}
+                      onChange={(event) => updateRow({ method: event.target.value as TenderMethod, reference: "" })}
+                      disabled={isCompleting}
+                    >
+                      {tenderMethods.map((item) => (
+                        <option key={item.id} value={item.id} disabled={item.id === "cash" && anotherCashRow}>
+                          {paymentMethodLabel(item.id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="split-tender-amount">
+                    {t("pay.tenderAmount")}
+                    <input
+                      inputMode="numeric"
+                      value={row.amount}
+                      onChange={(event) => updateRow({ amount: event.target.value })}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          void completePayment();
+                        }
+                      }}
+                      placeholder="0"
+                      disabled={isCompleting}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="split-fill-remaining"
+                    onClick={() => fillAmount !== null && updateRow({ amount: String(fillAmount) })}
+                    disabled={isCompleting || fillAmount === null}
+                  >
+                    {t("pay.fillRemaining")}
+                  </button>
+                  <button
+                    type="button"
+                    className="split-remove-tender"
+                    title={t("pay.removeTender")}
+                    aria-label={t("pay.removeTender")}
+                    onClick={() => setSplitTenders((current) => current.filter((currentRow) => currentRow.id !== row.id))}
+                    disabled={isCompleting || splitTenders.length <= 2}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                  {row.method !== "cash" && (
+                    <label className="split-tender-reference">
+                      {t("pay.referenceNumber")}
+                      <input
+                        value={row.reference}
+                        onChange={(event) => updateRow({ reference: event.target.value })}
+                        placeholder={t("pay.referencePlaceholder")}
+                        disabled={isCompleting}
+                      />
+                      {account && <span>{account.label}</span>}
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              className="split-add-tender"
+              onClick={() =>
+                setSplitTenders((current) => [
+                  ...current,
+                  {
+                    id: crypto.randomUUID(),
+                    method: current.some((row) => row.method === "cash") ? "kbzpay" : "cash",
+                    amount: "",
+                    reference: ""
+                  }
+                ])
+              }
+              disabled={isCompleting || splitTenders.length >= MAX_SPLIT_TENDERS}
+            >
+              <Plus size={16} />
+              {t("pay.addTender")}
+            </button>
+            {paymentAccountNote && <p className="wallet-payment-note">{paymentAccountNote}</p>}
           </section>
         ) : (
           <section className="wallet-payment-panel" aria-label={t("pay.title")}>

@@ -2453,6 +2453,105 @@ body {
   background: #ffffff;
 }
 
+.split-tender-panel {
+  display: grid;
+  gap: 12px;
+  margin: 0 20px 16px;
+  border: 1px solid #dfe7f0;
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 14px;
+}
+
+.split-tender-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.split-tender-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: end;
+  border: 1px solid #e5ebf3;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 10px;
+}
+
+.split-tender-row label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.split-tender-row select,
+.split-tender-row input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  padding: 0 10px;
+}
+
+.split-tender-reference {
+  grid-column: 1 / -1;
+}
+
+.split-tender-reference span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.split-fill-remaining,
+.split-add-tender {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  border: 1px solid rgba(15, 118, 110, 0.36);
+  border-radius: 8px;
+  background: #f0fdfa;
+  color: var(--teal);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 850;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.split-remove-tender {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  min-height: 40px;
+  border: 1px solid #e5ebf3;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.split-fill-remaining:disabled,
+.split-add-tender:disabled,
+.split-remove-tender:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .customer-assignment {
   display: grid;
   gap: 10px;
@@ -3563,9 +3662,38 @@ body {
   }
 
   .cash-tender-panel,
+  .split-tender-panel,
   .printer-box,
   .qr-confirm {
     margin-inline: 14px;
+  }
+
+  .split-tender-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "method amount remove"
+      "fill fill fill"
+      "reference reference reference";
+  }
+
+  .split-tender-method {
+    grid-area: method;
+  }
+
+  .split-tender-amount {
+    grid-area: amount;
+  }
+
+  .split-fill-remaining {
+    grid-area: fill;
+  }
+
+  .split-remove-tender {
+    grid-area: remove;
+  }
+
+  .split-tender-reference {
+    grid-area: reference;
   }
 
   .cash-summary,
