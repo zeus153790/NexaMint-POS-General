@@ -1,7 +1,11 @@
 -- Whole-kyat rounding acceptance test.
 --
 -- Run in the Supabase SQL editor on STAGING after applying
--- 20261219000000_add_whole_kyat_rounding.sql. Everything runs inside one
+-- 20261219000000_add_whole_kyat_rounding.sql and the save_open_order
+-- hotfix 20261219000001_fix_save_open_order_ambiguous_columns.sql
+-- (without the hotfix, case 12 fails with ERROR 42702: the function's
+-- OUT parameters collide with open_orders columns in its RETURNING
+-- clauses -- a pre-existing bug from 20261212000000). Everything runs inside one
 -- transaction that is rolled back at the end, so no fixture or sale survives.
 -- It borrows the first active shop (its tax rate is changed mid-test and
 -- restored by the rollback) and builds its own cashier/manager terminals,
@@ -12,7 +16,8 @@
 -- roundingAdjustment field, idempotent retry, adjustment > 0.5 rejected,
 -- shaved total rejected, payment mismatch rejected, cashier discount gate,
 -- manager discount with rounding, trusted-tax rounding, wrong tax rejected,
--- held order at rounded and legacy totals, held-order checkout, full return
+-- held order at rounded and legacy totals, held-order update (the
+-- UPDATE ... RETURNING path), held-order checkout, full return
 -- refunding exactly the paid whole-kyat total, and partial returns
 -- allocating the adjustment cumulatively.
 
@@ -272,6 +277,29 @@ begin
     'subtotal', 1000.40, 'discount', 0, 'tax', 0, 'total', 1000
   ), cashier_token) saved;
   raise notice 'PASS 12a held order at rounded total';
+
+  -- 12c. Update the same held order (exercises UPDATE ... version =
+  --      version + 1 ... where id = ... returning id, order_number,
+  --      version, status -- the other ambiguous-column site fixed by
+  --      20261219000001). Same items/totals, new customer name.
+  select saved.version into observed
+  from public.save_open_order(test_store_id, held_order_id, 1, jsonb_build_object(
+    'localId', 'wkrt-held-1',
+    'branchId', test_branch_id,
+    'status', 'held',
+    'customerName', 'Whole Kyat Test Customer',
+    'items', jsonb_build_array(jsonb_build_object(
+      'lineId', product_down_id::text || ':base',
+      'productId', product_down_id,
+      'quantity', 1,
+      'unitPrice', 1000.40
+    )),
+    'subtotal', 1000.40, 'discount', 0, 'tax', 0, 'total', 1000
+  ), cashier_token) saved;
+  if observed <> 2 then
+    raise exception 'FAIL 12c: updated held order version %, expected 2', observed;
+  end if;
+  raise notice 'PASS 12c held order update returns version 2';
 
   perform public.record_offline_transaction(
     pg_temp.wkrt_sale(test_store_id, test_branch_id, cashier_shift_id, 'wkrt-12',

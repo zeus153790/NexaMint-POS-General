@@ -11,6 +11,9 @@
 -- is intentionally left in place: old code ignores it, and dropping it would
 -- destroy the audit trail for sales already recorded with an adjustment.
 -- The optional drop at the end is commented out for that reason.
+-- save_open_order additionally carries the 20261219000001
+-- #variable_conflict hotfix (see inline comment); everything else is the
+-- pre-migration definition.
 
 create or replace function public.record_offline_transaction_base(
   transaction_payload jsonb,
@@ -487,6 +490,12 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
+-- Hotfix 20261219000001 also applies to this restored definition: without
+-- it, the OUT parameters (id, order_number, version, status) make the
+-- INSERT/UPDATE ... RETURNING clauses fail with ERROR 42702 (pre-existing
+-- bug from 20261212000000, unrelated to rounding). Rolling back rounding
+-- must not re-break held orders.
 declare
   terminal_identity record;
   owner_access boolean := false;
