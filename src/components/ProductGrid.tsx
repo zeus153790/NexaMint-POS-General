@@ -1,8 +1,14 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Camera, Plus, Search, SlidersHorizontal, Tag } from "lucide-react";
 import { usePOSStore } from "../stores/posStore";
 import type { Product } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import {
+  hasMoreProducts,
+  nextProductGridLimit,
+  PRODUCT_GRID_PAGE_SIZE,
+  visibleProducts
+} from "../utils/productGridWindow";
 import { normalizeScannedCode } from "../utils/scanner";
 
 interface ProductGridProps {
@@ -68,6 +74,15 @@ export function ProductGrid({ onScan }: ProductGridProps) {
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const activeCounter = activeCounterId === "all" ? counters[0]?.id ?? "general" : activeCounterId;
 
+  // Render cap: only the first page of tiles becomes DOM nodes so a
+  // multi-thousand-SKU catalog stays smooth on low-end tablets. Filtering is
+  // unchanged; "Show more" reveals another page of the same filtered list.
+  const [visibleLimit, setVisibleLimit] = useState(PRODUCT_GRID_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleLimit(PRODUCT_GRID_PAGE_SIZE);
+  }, [activeCounterId, search]);
+
   const filteredProducts = useMemo(() => {
     const normalized = search.trim().toLowerCase();
     return products.filter((product) => {
@@ -109,10 +124,14 @@ export function ProductGrid({ onScan }: ProductGridProps) {
         <label className="search-field">
           <Search size={18} />
           <input
+            data-cashier-search
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search name, SKU, barcode, or QR"
           />
+          <kbd className="search-shortcut-hint" aria-hidden="true">
+            F2
+          </kbd>
         </label>
 
         {enabledModules.includes("hardware_scan") && (
@@ -185,14 +204,50 @@ export function ProductGrid({ onScan }: ProductGridProps) {
 
       <div className="product-count">
         <Tag size={16} />
-        {filteredProducts.length} products
+        {hasMoreProducts(filteredProducts.length, visibleLimit)
+          ? `Showing ${visibleLimit} of ${filteredProducts.length} products`
+          : `${filteredProducts.length} products`}
       </div>
 
+      <p className="shortcut-hints" aria-label="Keyboard shortcuts">
+        <span>
+          <kbd>F2</kbd> or <kbd>/</kbd> Search
+        </span>
+        <span>
+          <kbd>F9</kbd> Pay
+        </span>
+        <span>
+          <kbd>F4</kbd> Hold order
+        </span>
+        <span>
+          <kbd>+</kbd>
+          <kbd>-</kbd> Last item qty
+        </span>
+        <span>
+          <kbd>F8</kbd> Clear cart
+        </span>
+        <span>
+          <kbd>Esc</kbd> Clear search
+        </span>
+      </p>
+
       <div className="product-grid">
-        {filteredProducts.map((product) => (
+        {visibleProducts(filteredProducts, visibleLimit).map((product) => (
           <ProductTile key={product.id} product={product} />
         ))}
       </div>
+
+      {hasMoreProducts(filteredProducts.length, visibleLimit) && (
+        <button
+          className="product-grid-more"
+          type="button"
+          onClick={() =>
+            setVisibleLimit((limit) => nextProductGridLimit(limit, filteredProducts.length))
+          }
+        >
+          Show more products ({filteredProducts.length - visibleLimit} remaining)
+        </button>
+      )}
     </div>
   );
 }

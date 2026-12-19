@@ -28,6 +28,7 @@ import { ProductGrid } from "./components/ProductGrid";
 import { isSellableModule } from "./data/capabilities";
 import { moduleNames } from "./data/moduleLabels";
 import { shopPresets } from "./data/presets";
+import { useCashierShortcuts } from "./hooks/useCashierShortcuts";
 import { useHardwareScanner } from "./hooks/useHardwareScanner";
 import { isSupabaseUuid, listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "./services/catalogService";
 import { signOutPlatformSession } from "./services/platformClientService";
@@ -283,12 +284,14 @@ function CheckoutActions({
         type="button"
         onClick={onOpenPayment}
         disabled={cartCount === 0}
-        title="Take payment and print receipt"
+        title="Take payment and print receipt (F9)"
         aria-label={`Pay ${formatMoney(total)}`}
       >
         <BadgeDollarSign size={20} />
         <span className="primary-action-copy">
-          <span>Pay</span>
+          <span>
+            Pay <kbd aria-hidden="true">F9</kbd>
+          </span>
           <strong>{formatMoney(total)}</strong>
         </span>
       </button>
@@ -446,6 +449,61 @@ function App() {
   useHardwareScanner({
     enabled: scanEnabled,
     onScan: handleScan
+  });
+
+  // Till keyboard shortcuts (see utils/cashierShortcuts). Disabled while any
+  // modal owns the keyboard; PaymentModal registers its own payment-context
+  // shortcuts. Handlers read fresh store state so they never act on a stale
+  // cart.
+  useCashierShortcuts({
+    enabled: visibleView === "pos" && isUnlocked && !paymentOpen && !scannerOpen && !calculatorOpen,
+    context: "till",
+    handlers: {
+      "focus-search": () => {
+        const searchInput = document.querySelector<HTMLInputElement>("[data-cashier-search]");
+        searchInput?.focus();
+        searchInput?.select();
+      },
+      pay: () => {
+        if (usePOSStore.getState().cart.length > 0) {
+          setPaymentOpen(true);
+        }
+      },
+      "hold-order": () => {
+        if (enabledModules.includes("open_orders") && usePOSStore.getState().cart.length > 0) {
+          void holdCurrentOrder();
+        }
+      },
+      "clear-cart": () => {
+        const state = usePOSStore.getState();
+        if (state.cart.length > 0 && window.confirm("Clear the current cart?")) {
+          state.clearCart();
+        }
+      },
+      "qty-increase": () => {
+        const state = usePOSStore.getState();
+        const lastLine = state.cart[state.cart.length - 1];
+        if (lastLine) {
+          state.updateQuantity(lastLine.lineId, lastLine.quantity + 1);
+        }
+      },
+      "qty-decrease": () => {
+        const state = usePOSStore.getState();
+        const lastLine = state.cart[state.cart.length - 1];
+        if (lastLine) {
+          state.updateQuantity(lastLine.lineId, lastLine.quantity - 1);
+        }
+      },
+      escape: () => {
+        const state = usePOSStore.getState();
+        if (state.search) {
+          state.setSearch("");
+        }
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      }
+    }
   });
 
   const refreshOwnerBranchData = useCallback(async () => {
