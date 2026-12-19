@@ -6,6 +6,8 @@ import {
   saveBusinessCalculation,
   saveBusinessTarget
 } from "../services/financialService";
+import { useT } from "../i18n/language";
+import type { StringKey, Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
@@ -59,7 +61,46 @@ function exportHistory(calculations: BusinessCalculation[], targets: BusinessTar
   URL.revokeObjectURL(url);
 }
 
+const resultLabelKeys: Record<string, StringKey> = {
+  grossProfitPerUnit: "tools.resultGrossProfitPerUnit",
+  grossMarginPercent: "tools.resultGrossMarginPercent",
+  markupPercent: "tools.resultMarkupPercent",
+  priceAtThirtyPercentMargin: "tools.resultPriceAtThirtyPercentMargin",
+  contributionPerUnit: "tools.resultContributionPerUnit",
+  breakEvenUnits: "tools.resultBreakEvenUnits",
+  breakEvenSales: "tools.resultBreakEvenSales",
+  requiredRevenue: "tools.resultRequiredRevenue",
+  estimatedUnits: "tools.resultEstimatedUnits"
+};
+
+function resultLabel(key: string, t: Translator) {
+  const labelKey = resultLabelKeys[key];
+  return labelKey ? t(labelKey) : key.replace(/([A-Z])/g, " $1").replace(/Percent$/, " (%)");
+}
+
+function calculationTypeLabel(type: string, t: Translator) {
+  const labels: Record<string, StringKey> = {
+    margin_markup: "tools.calcTypeMargin",
+    break_even: "tools.calcTypeBreakEven",
+    target_sales: "tools.calcTypeTargetSales"
+  };
+  const labelKey = labels[type];
+  return labelKey ? t(labelKey) : type.replace(/_/g, " ");
+}
+
+function targetTypeLabel(type: BusinessTargetType, t: Translator) {
+  const labels: Record<BusinessTargetType, StringKey> = {
+    daily_sales: "tools.targetDailySales",
+    weekly_sales: "tools.targetWeeklySales",
+    monthly_revenue: "tools.targetMonthlyRevenue",
+    monthly_gross_profit: "tools.targetMonthlyGrossProfit",
+    monthly_net_profit: "tools.targetMonthlyNetProfit"
+  };
+  return t(labels[type]);
+}
+
 export function BusinessToolsPanel() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   // Select the raw array (stable reference) and filter in useMemo.
@@ -135,10 +176,10 @@ export function BusinessToolsPanel() {
 
   const saveCalculation = async () => {
     if (!calculation.valid) {
-      setNotice("Check the inputs. Selling price must cover the relevant unit cost.");
+      setNotice(t("tools.invalidInputs"));
       return;
     }
-    const name = calculationName.trim() || ({ margin_markup: "Product margin", break_even: "Break-even", target_sales: "Target sales" }[calculationType]);
+    const name = calculationName.trim() || calculationTypeLabel(calculationType, t);
     setSaving(true);
     setNotice("");
     try {
@@ -150,10 +191,10 @@ export function BusinessToolsPanel() {
         notes: undefined
       });
       if (result.error || result.skippedReason) {
-        setNotice(result.error ?? result.skippedReason ?? "Could not save calculation.");
+        setNotice(result.error ?? result.skippedReason ?? t("tools.calculationSaveFailed"));
         return;
       }
-      setNotice("Calculation saved to this shop's private history.");
+      setNotice(t("tools.calculationSaved"));
       await refresh();
     } finally {
       setSaving(false);
@@ -163,7 +204,7 @@ export function BusinessToolsPanel() {
   const submitTarget = async () => {
     const targetAmount = Number(targetForm.amount);
     if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
-      setNotice("Enter a target amount greater than zero.");
+      setNotice(t("tools.targetAmountInvalid"));
       return;
     }
     const end = targetForm.type === "daily_sales"
@@ -183,10 +224,10 @@ export function BusinessToolsPanel() {
         periodEnd: end
       });
       if (result.error || result.skippedReason) {
-        setNotice(result.error ?? result.skippedReason ?? "Could not save target.");
+        setNotice(result.error ?? result.skippedReason ?? t("tools.targetSaveFailed"));
         return;
       }
-      setNotice("Target saved. Progress uses server-reported sales and profit.");
+      setNotice(t("tools.targetSaved"));
       await refresh();
     } finally {
       setSaving(false);
@@ -194,90 +235,85 @@ export function BusinessToolsPanel() {
   };
 
   const currency = calculations[0]?.currency ?? targets[0]?.currency ?? "MMK";
-  const targetName = (type: BusinessTargetType) => ({
-    daily_sales: "Daily sales",
-    weekly_sales: "Weekly sales",
-    monthly_revenue: "Monthly revenue",
-    monthly_gross_profit: "Monthly gross profit",
-    monthly_net_profit: "Monthly net profit"
-  })[type];
+  const targetName = (type: BusinessTargetType) => targetTypeLabel(type, t);
 
   return <section className="business-tools-workspace">
     <div className="financial-toolbar">
-      <div className="financial-tabs" role="tablist" aria-label="Business tools">
+      <div className="financial-tabs" role="tablist" aria-label={t("nav.businessTools")}>
         {([
-          ["calculator", "Calculator", Calculator],
-          ["targets", "Targets", ChartNoAxesCombined],
-          ["history", "History", History]
-        ] as const).map(([id, label, Icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={17} />{label}</button>)}
+          ["calculator", "app.calculator", Calculator],
+          ["targets", "tools.targets", ChartNoAxesCombined],
+          ["history", "orders.history", History]
+        ] as const).map(([id, labelKey, Icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={17} />{t(labelKey)}</button>)}
       </div>
-      <button type="button" className="secondary-action" onClick={() => exportHistory(calculations, targets)}><Download size={17} />Export history</button>
+      <button type="button" className="secondary-action" onClick={() => exportHistory(calculations, targets)}><Download size={17} />{t("tools.exportHistory")}</button>
     </div>
     {notice && <p className="financial-notice" role="status">{notice}</p>}
-    {!configured && <p className="financial-warning">Connect an authenticated Supabase shop to save private business records.</p>}
+    {!configured && <p className="financial-warning">{t("tools.notConfigured")}</p>}
 
     {tab === "calculator" && <div className="business-tool-grid">
       <section className="financial-section">
-        <h2><Calculator size={19} />Business calculator</h2>
-        <label className="business-field"><span>Calculation type</span><select value={calculationType} onChange={(event) => setCalculationType(event.target.value as CalculationType)}>
-          <option value="margin_markup">Product margin and markup</option><option value="break_even">Break-even units</option><option value="target_sales">Sales needed for profit target</option>
+        <h2><Calculator size={19} />{t("tools.businessCalculator")}</h2>
+        <label className="business-field"><span>{t("tools.calculationType")}</span><select value={calculationType} onChange={(event) => setCalculationType(event.target.value as CalculationType)}>
+          <option value="margin_markup">{t("tools.typeMarginMarkup")}</option><option value="break_even">{t("tools.typeBreakEven")}</option><option value="target_sales">{t("tools.typeTargetSales")}</option>
         </select></label>
         {calculationType === "margin_markup" ? <div className="financial-form-grid">
-          <label><span>Unit cost</span><input type="number" min="0" value={values.cost} onChange={(event) => setValues({ ...values, cost: event.target.value })} /></label>
-          <label><span>Selling price</span><input type="number" min="0" value={values.price} onChange={(event) => setValues({ ...values, price: event.target.value })} /></label>
+          <label><span>{t("owner.unitCost")}</span><input type="number" min="0" value={values.cost} onChange={(event) => setValues({ ...values, cost: event.target.value })} /></label>
+          <label><span>{t("owner.sellingPrice")}</span><input type="number" min="0" value={values.price} onChange={(event) => setValues({ ...values, price: event.target.value })} /></label>
         </div> : <div className="financial-form-grid">
-          <label><span>Monthly fixed costs</span><input type="number" min="0" value={values.fixed} onChange={(event) => setValues({ ...values, fixed: event.target.value })} /></label>
-          <label><span>Selling price per unit</span><input type="number" min="0" value={values.price} onChange={(event) => setValues({ ...values, price: event.target.value })} /></label>
-          <label><span>Variable cost per unit</span><input type="number" min="0" value={values.variable} onChange={(event) => setValues({ ...values, variable: event.target.value })} /></label>
-          {calculationType === "target_sales" && <label><span>Target profit</span><input type="number" min="0" value={values.targetProfit} onChange={(event) => setValues({ ...values, targetProfit: event.target.value })} /></label>}
+          <label><span>{t("tools.monthlyFixedCosts")}</span><input type="number" min="0" value={values.fixed} onChange={(event) => setValues({ ...values, fixed: event.target.value })} /></label>
+          <label><span>{t("tools.sellingPricePerUnit")}</span><input type="number" min="0" value={values.price} onChange={(event) => setValues({ ...values, price: event.target.value })} /></label>
+          <label><span>{t("tools.variableCostPerUnit")}</span><input type="number" min="0" value={values.variable} onChange={(event) => setValues({ ...values, variable: event.target.value })} /></label>
+          {calculationType === "target_sales" && <label><span>{t("tools.targetProfit")}</span><input type="number" min="0" value={values.targetProfit} onChange={(event) => setValues({ ...values, targetProfit: event.target.value })} /></label>}
         </div>}
-        <label className="business-field"><span>Name for history</span><input value={calculationName} onChange={(event) => setCalculationName(event.target.value)} placeholder="Optional" /></label>
-        <button type="button" className="admin-primary" onClick={() => void saveCalculation()} disabled={saving || !configured || !calculation.valid}><Save size={17} />Save calculation</button>
+        <label className="business-field"><span>{t("tools.nameForHistory")}</span><input value={calculationName} onChange={(event) => setCalculationName(event.target.value)} placeholder={t("common.optional")} /></label>
+        <button type="button" className="admin-primary" onClick={() => void saveCalculation()} disabled={saving || !configured || !calculation.valid}><Save size={17} />{t("tools.saveCalculation")}</button>
       </section>
       <section className="financial-section business-calculation-result">
-        <h2>Result</h2>
-        {!calculation.valid ? <p>Enter valid values to see the result.</p> : Object.entries(calculation.results).map(([key, result]) => <div key={key}><span>{key.replace(/([A-Z])/g, " $1").replace(/Percent$/, " (%)")}</span><strong>{key.toLowerCase().includes("percent") ? `${Number(result).toFixed(1)}%` : key.toLowerCase().includes("units") ? `${result} units` : formatMoney(Number(result), currency)}</strong></div>)}
-        <small>Planning estimate only. It does not replace actual sales, inventory costs, or tax/accounting advice.</small>
+        <h2>{t("tools.result")}</h2>
+        {!calculation.valid ? <p>{t("tools.enterValidValues")}</p> : Object.entries(calculation.results).map(([key, result]) => <div key={key}><span>{resultLabel(key, t)}</span><strong>{key.toLowerCase().includes("percent") ? `${Number(result).toFixed(1)}%` : key.toLowerCase().includes("units") ? t("tools.unitsValue", { count: result }) : formatMoney(Number(result), currency)}</strong></div>)}
+        <small>{t("tools.estimateNote")}</small>
       </section>
     </div>}
 
     {tab === "targets" && <div className="business-tool-grid">
       <section className="financial-section">
-        <h2><CirclePlus size={19} />Set a target</h2>
+        <h2><CirclePlus size={19} />{t("tools.setTarget")}</h2>
         <div className="financial-form-grid">
-          <label><span>Target metric</span><select value={targetForm.type} onChange={(event) => setTargetForm({ ...targetForm, type: event.target.value as BusinessTargetType })}>
-            <option value="daily_sales">Daily sales</option><option value="weekly_sales">Weekly sales</option><option value="monthly_revenue">Monthly revenue</option><option value="monthly_gross_profit">Monthly gross profit</option><option value="monthly_net_profit">Monthly net profit</option>
+          <label><span>{t("tools.targetMetric")}</span><select value={targetForm.type} onChange={(event) => setTargetForm({ ...targetForm, type: event.target.value as BusinessTargetType })}>
+            <option value="daily_sales">{t("tools.targetDailySales")}</option><option value="weekly_sales">{t("tools.targetWeeklySales")}</option><option value="monthly_revenue">{t("tools.targetMonthlyRevenue")}</option><option value="monthly_gross_profit">{t("tools.targetMonthlyGrossProfit")}</option><option value="monthly_net_profit">{t("tools.targetMonthlyNetProfit")}</option>
           </select></label>
-          <label><span>Target amount</span><input type="number" min="0" value={targetForm.amount} onChange={(event) => setTargetForm({ ...targetForm, amount: event.target.value })} /></label>
-          <label><span>Period start date</span><input type="date" value={targetForm.start} onChange={(event) => setTargetForm({ ...targetForm, start: event.target.value })} /></label>
-          <label><span>Branch</span><select value={targetForm.branchId} onChange={(event) => setTargetForm({ ...targetForm, branchId: event.target.value })}><option value="shared">All branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+          <label><span>{t("tools.targetAmount")}</span><input type="number" min="0" value={targetForm.amount} onChange={(event) => setTargetForm({ ...targetForm, amount: event.target.value })} /></label>
+          <label><span>{t("tools.periodStartDate")}</span><input type="date" value={targetForm.start} onChange={(event) => setTargetForm({ ...targetForm, start: event.target.value })} /></label>
+          <label><span>{t("owner.branch")}</span><select value={targetForm.branchId} onChange={(event) => setTargetForm({ ...targetForm, branchId: event.target.value })}><option value="shared">{t("pay.allBranches")}</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
         </div>
-        <p className="settings-help">Daily and weekly targets use the selected start date; monthly targets cover that full calendar month.</p>
-        <button type="button" className="admin-primary" onClick={() => void submitTarget()} disabled={saving || !configured}><Save size={17} />Save target</button>
+        <p className="settings-help">{t("tools.targetPeriodNote")}</p>
+        <button type="button" className="admin-primary" onClick={() => void submitTarget()} disabled={saving || !configured}><Save size={17} />{t("tools.saveTarget")}</button>
       </section>
       <section className="financial-section">
-        <h2><ChartNoAxesCombined size={19} />Progress</h2>
+        <h2><ChartNoAxesCombined size={19} />{t("tools.progress")}</h2>
         <TargetList targets={targets} targetName={targetName} />
       </section>
     </div>}
 
     {tab === "history" && <section className="financial-section">
-      <h2><History size={19} />Saved calculations</h2>
+      <h2><History size={19} />{t("tools.savedCalculations")}</h2>
       {calculations.length ? <div className="business-history-list">{calculations.map((item) => <article key={item.id}>
-        <div><strong>{item.calculationName}</strong><small>{item.calculationType.replace(/_/g, " ")} · {formatDateTime(item.createdAt)}</small></div>
-        <span>{Object.entries(item.results).map(([key, value]) => `${key.replace(/([A-Z])/g, " $1")}: ${typeof value === "number" && !key.toLowerCase().includes("percent") ? formatMoney(value, item.currency) : key.toLowerCase().includes("percent") ? `${Number(value).toFixed(1)}%` : String(value)}`).join(" · ")}</span>
-      </article>)}</div> : <p className="financial-empty">No saved calculations yet.</p>}
-      <h2><ChartNoAxesCombined size={19} />Recent targets</h2>
+        <div><strong>{item.calculationName}</strong><small>{calculationTypeLabel(item.calculationType, t)} · {formatDateTime(item.createdAt)}</small></div>
+        <span>{Object.entries(item.results).map(([key, value]) => `${resultLabel(key, t)}: ${typeof value === "number" && !key.toLowerCase().includes("percent") ? formatMoney(value, item.currency) : key.toLowerCase().includes("percent") ? `${Number(value).toFixed(1)}%` : String(value)}`).join(" · ")}</span>
+      </article>)}</div> : <p className="financial-empty">{t("tools.noCalculations")}</p>}
+      <h2><ChartNoAxesCombined size={19} />{t("tools.recentTargets")}</h2>
       <TargetList targets={targets.slice(0, 8)} targetName={targetName} />
     </section>}
   </section>;
 }
 
 function TargetList({ targets, targetName }: { targets: BusinessTarget[]; targetName: (type: BusinessTargetType) => string }) {
+  const t = useT();
   return <div className="business-target-list">{targets.length ? targets.map((target) => <article key={target.id}>
-    <div><strong>{targetName(target.targetType)}</strong><small>{target.branchName ?? "All branches"} · {target.periodStart} to {target.periodEnd}</small></div>
+    <div><strong>{targetName(target.targetType)}</strong><small>{target.branchName ?? t("pay.allBranches")} · {t("fin.dateRange", { start: target.periodStart, end: target.periodEnd })}</small></div>
     <div className="business-target-values"><span>{formatMoney(target.achievedAmount ?? 0, target.currency)} / {formatMoney(target.targetAmount, target.currency)}</span><strong>{Math.round(target.progressPercent ?? 0)}%</strong></div>
-    <progress max="100" value={Math.min(100, Math.max(0, target.progressPercent ?? 0))} aria-label={`${targetName(target.targetType)} progress`} />
-  </article>) : <p className="financial-empty">No targets defined yet.</p>}</div>;
+    <progress max="100" value={Math.min(100, Math.max(0, target.progressPercent ?? 0))} aria-label={t("tools.targetProgress", { name: targetName(target.targetType) })} />
+  </article>) : <p className="financial-empty">{t("tools.noTargets")}</p>}</div>;
 }
 
