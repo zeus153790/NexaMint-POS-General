@@ -13,7 +13,11 @@
 -- The optional drop at the end is commented out for that reason.
 -- save_open_order additionally carries the 20261219000001
 -- #variable_conflict hotfix (see inline comment); everything else is the
--- pre-migration definition.
+-- pre-migration definition. Hotfix 2 (20261219000002, ambiguity fixes in
+-- process_pos_return_customer_attribution_base, list_open_order_events and
+-- revoke_cashier_terminal_device) is intentionally NOT reverted here:
+-- those bugs predate rounding and reverting would re-break returns,
+-- open-order history and device revocation.
 
 create or replace function public.record_offline_transaction_base(
   transaction_payload jsonb,

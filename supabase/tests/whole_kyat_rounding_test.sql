@@ -2,10 +2,14 @@
 --
 -- Run in the Supabase SQL editor on STAGING after applying
 -- 20261219000000_add_whole_kyat_rounding.sql and the save_open_order
--- hotfix 20261219000001_fix_save_open_order_ambiguous_columns.sql
--- (without the hotfix, case 12 fails with ERROR 42702: the function's
+-- hotfix 20261219000001_fix_save_open_order_ambiguous_columns.sql and
+-- hotfix 2 20261219000002_fix_ambiguous_column_references.sql
+-- (without hotfix 1, case 12 fails with ERROR 42702: save_open_order's
 -- OUT parameters collide with open_orders columns in its RETURNING
--- clauses -- a pre-existing bug from 20261212000000). Everything runs inside one
+-- clauses -- a pre-existing bug from 20261212000000. Without hotfix 2,
+-- case 14 fails the same way in the returns layer, case 16 in
+-- list_open_order_events, and case 18 in revoke_cashier_terminal_device;
+-- all three are pre-existing ambiguity bugs found by a full RPC audit). Everything runs inside one
 -- transaction that is rolled back at the end, so no fixture or sale survives.
 -- It borrows the first active shop (its tax rate is changed mid-test and
 -- restored by the rollback) and builds its own cashier/manager terminals,
@@ -18,8 +22,10 @@
 -- manager discount with rounding, trusted-tax rounding, wrong tax rejected,
 -- held order at rounded and legacy totals, held-order update (the
 -- UPDATE ... RETURNING path), held-order checkout, full return
--- refunding exactly the paid whole-kyat total, and partial returns
--- allocating the adjustment cumulatively.
+-- refunding exactly the paid whole-kyat total, partial returns
+-- allocating the adjustment cumulatively, open-order history listing,
+-- customer-attributed sale + return, and terminal-device revocation
+-- (the last three prove hotfix 2's ambiguity fixes).
 
 begin;
 
@@ -43,6 +49,10 @@ declare
   return_item_id uuid;
   return_result jsonb;
   observed numeric;
+  test_customer_id uuid;
+  spare_device_id uuid;
+  store_owner_id uuid;
+  event_count integer;
 begin
   select store_row.id
   into test_store_id
@@ -368,6 +378,69 @@ begin
     raise exception 'FAIL 15b: second partial refund %', return_result ->> 'refundAmount';
   end if;
   raise notice 'PASS 15b partial returns reconcile to the paid total';
+
+  -- 16. Open-order history (hotfix 2): list_open_order_events used to fail
+  --     with ERROR 42702 (OUT id vs open_orders.id) after auth checks.
+  --     Manager terminal path; the held order from case 12 has events.
+  select count(*) into event_count
+  from public.list_open_order_events(test_store_id, held_order_id, manager_token);
+  if event_count < 1 then
+    raise exception 'FAIL 16: expected open-order events, got %', event_count;
+  end if;
+  raise notice 'PASS 16 open-order history lists % events', event_count;
+
+  -- 17. Customer-attributed sale + return: exercises the customer
+  --     attribution wrappers on both chains (sale payload customerId and
+  --     the return wrapper copying customer attribution), on top of the
+  --     hotfix-2 returns layer.
+  insert into public.customers (store_id, name, phone)
+  values (test_store_id, 'Whole Kyat Test Customer', '09000000000')
+  returning id into test_customer_id;
+  sale_id := public.record_offline_transaction(
+    pg_temp.wkrt_sale(test_store_id, test_branch_id, cashier_shift_id, 'wkrt-17',
+      product_down_id, 1, 1000.40, 1000.40, 0, 0, -0.40, 1000, 1000)
+      || jsonb_build_object('customerId', test_customer_id),
+    cashier_token);
+  select id into return_item_id from public.transaction_items
+  where transaction_id = sale_id limit 1;
+  return_result := public.process_pos_return(
+    test_store_id, sale_id,
+    jsonb_build_array(jsonb_build_object(
+      'originalTransactionItemId', return_item_id, 'quantity', 1, 'restock', true)),
+    'cash', 'Whole-kyat rounding test', manager_token);
+  if (return_result ->> 'refundAmount')::numeric <> 1000 then
+    raise exception 'FAIL 17: customer return refund %', return_result ->> 'refundAmount';
+  end if;
+  select count(*) into event_count
+  from public.transactions transaction_row
+  where transaction_row.store_id = test_store_id
+    and transaction_row.customer_id = test_customer_id
+    and coalesce(transaction_row.metadata ->> 'source', '') = 'return';
+  if event_count < 1 then
+    raise exception 'FAIL 17: return transaction missing customer attribution';
+  end if;
+  raise notice 'PASS 17 customer-attributed sale and return';
+
+  -- 18. Terminal-device revocation (hotfix 2): the UPDATE used to fail
+  --     with ERROR 42702 (OUT id vs cashier_terminal_devices.id), leaving
+  --     the device and its sessions active. Owner-only RPC, so impersonate
+  --     the shop owner for this case (local to this transaction).
+  insert into public.cashier_terminal_devices (store_id, branch_id, label, token_hash)
+  values (test_store_id, test_branch_id, 'Whole Kyat Test Spare Terminal',
+    encode(extensions.digest('whole-kyat-test-device-spare', 'sha256'), 'hex'))
+  returning id into spare_device_id;
+  select store_row.owner_user_id into store_owner_id
+  from public.stores store_row where store_row.id = test_store_id;
+  perform set_config('request.jwt.claim.sub', store_owner_id::text, true);
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', store_owner_id, 'role', 'authenticated')::text, true);
+  select count(*) into event_count
+  from public.revoke_cashier_terminal_device(test_store_id, spare_device_id) revoked
+  where revoked.id = spare_device_id and revoked.is_active = false;
+  if event_count <> 1 then
+    raise exception 'FAIL 18: revoke returned % matching inactive rows', event_count;
+  end if;
+  raise notice 'PASS 18 terminal device revoked';
 
   raise notice 'ALL WHOLE-KYAT ROUNDING CASES PASSED';
 end;
