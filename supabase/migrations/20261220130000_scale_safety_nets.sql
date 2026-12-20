@@ -181,6 +181,17 @@ revoke all on function public.count_open_orders(uuid, uuid, text) from public;
 grant execute on function public.count_open_orders(uuid, uuid, text) to anon, authenticated;
 
 -- ------------------------------------------------------------- constraints
+-- LEGACY NEGATIVE-MONEY ROWS (live, 2026-12-20): transactions_money_nonnegative,
+-- transaction_items_money_nonnegative and payments_amount_nonnegative stayed
+-- NOT VALID on production because one legacy return chain has negative money
+-- values. NOT VALID still guards all NEW writes; only the pre-existing rows are
+-- exempt. Do NOT delete that data blindly. Cleanup path: identify violating
+-- rows (queries in docs/legacy-negative-money-constraints.md), decide with the
+-- owner whether they are test data or a real return to re-book as a positive
+-- return, correct them in a reviewed migration, then run:
+--   alter table public.transactions validate constraint transactions_money_nonnegative;
+--   alter table public.transaction_items validate constraint transaction_items_money_nonnegative;
+--   alter table public.payments validate constraint payments_amount_nonnegative;
 -- NOT VALID first (guards new writes immediately, no table scan lock),
 -- then attempt VALIDATE; failures are NOTICEs, not migration aborts, so
 -- one dirty legacy table cannot block the rest of S4. Preflight lists
@@ -539,5 +550,10 @@ begin
 end;
 $$;
 
+-- NOTE (2026-12-20 follow-up): live DB was manually revoked from anon after
+-- this migration was applied (Supabase default privileges grant EXECUTE to
+-- anon, so revoking from public alone is not enough). The anon revoke below
+-- makes this file match live for fresh installs / CI replay.
 revoke all on function public.unlock_cashier_terminal_pin_lock(uuid, uuid) from public;
+revoke execute on function public.unlock_cashier_terminal_pin_lock(uuid, uuid) from anon, public;
 grant execute on function public.unlock_cashier_terminal_pin_lock(uuid, uuid) to authenticated;

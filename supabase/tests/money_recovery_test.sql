@@ -79,7 +79,7 @@ begin
     encode(extensions.digest('s1-test-device-1', 'sha256'), 'hex'))
   returning id into cashier_device_id;
   insert into public.cashier_terminal_devices (store_id, branch_id, label, token_hash)
-  values (test_store_id, branch_id, 'S1 Test Terminal 2',
+  values (test_store_id, test_branch_id, 'S1 Test Terminal 2',
     encode(extensions.digest('s1-test-device-2', 'sha256'), 'hex'))
   returning id into manager_device_id;
 
