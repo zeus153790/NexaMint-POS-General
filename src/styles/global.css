@@ -12442,3 +12442,290 @@ html[data-theme="glass"] .branch-list > article button {
   height: auto;
   min-height: 40px;
 }
+
+/* ============================================================
+   Liquid glass v7 — cashier Sell header overlap fix
+   (2026-12-20, Zeus Safari screenshots)
+   Root cause: desktop Pay was position:fixed bottom-right, but
+   the glass workspace-header has backdrop-filter, which makes it
+   the containing block for fixed descendants — so Pay anchored
+   to the header's bottom edge and painted over the Products
+   stat; empty-cart grey pills stacked over Queue/Scan.
+   Fix: Pay back in flow; header wraps; nothing absolute.
+   ============================================================ */
+html[data-theme="glass"] .workspace-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+html[data-theme="glass"] .workspace-header > div:first-child {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+html[data-theme="glass"] .workspace-metrics {
+  flex: 0 1 auto;
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(68px, auto));
+}
+html[data-theme="glass"] .workspace-metrics > div {
+  min-width: 0;
+  padding: var(--space-2) 10px;
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme="glass"] .desktop-checkout-actions {
+  flex: 1 1 330px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+html[data-theme="glass"] .checkout-actions button {
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .queue-action,
+html[data-theme="glass"] .scan-action {
+  min-height: 54px;
+  padding: 0 16px;
+}
+@media (min-width: 901px) {
+  html[data-theme="glass"] .desktop-checkout-actions .pay-action {
+    position: static;
+    width: auto;
+    min-width: 196px;
+    justify-content: center;
+  }
+  html[data-theme="glass"] .cart-totals {
+    padding-bottom: var(--space-4);
+  }
+}
+/* Empty cart: clean disabled glass, never a grey slab over siblings. */
+html[data-theme="glass"] .pay-action:disabled {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #64748b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  opacity: 1;
+}
+html[data-theme="glass"] .pay-action:disabled * {
+  color: #64748b;
+}
+html[data-theme="glass"] .pay-action:disabled kbd {
+  background: rgba(100, 116, 139, 0.14);
+  border-color: rgba(100, 116, 139, 0.3);
+}
+/* Narrower desktop: actions take their own row, stats stay put. */
+@media (max-width: 1180px) and (min-width: 901px) {
+  html[data-theme="glass"] .desktop-checkout-actions {
+    flex-basis: 100%;
+    order: 3;
+  }
+  html[data-theme="glass"] .workspace-metrics {
+    margin-left: auto;
+  }
+}
+/* Mobile pay bar: three distinct pills, labels ellipsize inside. */
+@media (max-width: 900px) {
+  html[data-theme="glass"] .mobile-checkout-actions {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 0.75fr) minmax(0, 1.4fr);
+  }
+  html[data-theme="glass"] .mobile-checkout-actions button {
+    min-width: 0;
+    white-space: nowrap;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions button > span,
+  html[data-theme="glass"] .mobile-checkout-actions .primary-action-copy {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[data-theme="glass"] .workspace-metrics {
+    flex: 1 1 100%;
+  }
+}
+/* Reprint: compact glass secondary, receipt id truncates cleanly. */
+.reprint-last-button {
+  width: 100%;
+  min-width: 0;
+  padding: 0 14px;
+}
+.reprint-last-button svg {
+  flex: 0 0 auto;
+}
+.reprint-last-button .reprint-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reprint-last-button .reprint-id {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 650;
+  opacity: 0.68;
+}
+html[data-theme="glass"] .reprint-last-button {
+  min-height: 44px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.5));
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: #0f172a;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+/* Cart header: full "Current Sale" title, compact actions. */
+html[data-theme="glass"] .cart-panel header {
+  gap: 6px;
+  padding: var(--space-3) 12px;
+}
+html[data-theme="glass"] .cart-panel header > div {
+  flex: 0 1 auto;
+  gap: 6px;
+}
+html[data-theme="glass"] .cart-panel header > div svg {
+  flex: 0 0 auto;
+}
+html[data-theme="glass"] .cart-panel header strong {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  font-size: 0.98rem;
+}
+html[data-theme="glass"] .cart-panel header > button:not(.hold-order-button) {
+  flex: 0 0 auto;
+  width: 38px;
+  min-width: 38px;
+  height: 44px;
+  padding: 0;
+}
+html[data-theme="glass"] .cart-panel header .hold-order-button {
+  flex: 0 1 auto;
+  margin-left: auto;
+  padding: 0 10px;
+  gap: 5px;
+}
+@media (max-width: 1400px) {
+  html[data-theme="glass"] .cart-panel header .hold-order-button kbd {
+    display: none;
+  }
+}
+/* Sidebar shop card: wrap cleanly instead of hard truncation. */
+html[data-theme="glass"] .side-card strong,
+html[data-theme="glass"] .side-card small {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+}
+
+/* v7 tuning: fixed mobile pay bar must anchor to viewport, so
+   layout ancestors carry no backdrop-filter (it creates a
+   containing block that traps fixed descendants); inner panels
+   keep their own glass blur. Header compacts to one row. */
+html[data-theme="glass"] .app-shell,
+html[data-theme="glass"] .app-frame,
+html[data-theme="glass"] .workspace-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-theme="glass"] .workspace-header > div:first-child {
+  flex-basis: 112px;
+}
+html[data-theme="glass"] .workspace-metrics {
+  grid-template-columns: repeat(3, minmax(62px, auto));
+  gap: 6px;
+}
+html[data-theme="glass"] .workspace-metrics > div {
+  padding: var(--space-2) 8px;
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  font-size: 0.92rem;
+}
+html[data-theme="glass"] .desktop-checkout-actions {
+  flex-basis: auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+html[data-theme="glass"] .queue-action,
+html[data-theme="glass"] .scan-action {
+  padding: 0 12px;
+  font-size: 0.92rem;
+}
+@media (min-width: 901px) {
+  html[data-theme="glass"] .desktop-checkout-actions .pay-action {
+    min-width: 182px;
+    padding: 0 14px;
+  }
+}
+@media (max-width: 1180px) and (min-width: 901px) {
+  html[data-theme="glass"] .desktop-checkout-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* v7 tuning 2: metrics never squeeze money; queue label gives. */
+html[data-theme="glass"] .workspace-metrics {
+  flex: 0 0 auto;
+  grid-template-columns: repeat(3, auto);
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  overflow: visible;
+  text-overflow: clip;
+}
+html[data-theme="glass"] .desktop-checkout-actions .queue-action {
+  min-width: 0;
+}
+html[data-theme="glass"] .desktop-checkout-actions .queue-action span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme="glass"] .desktop-checkout-actions .pay-action,
+html[data-theme="glass"] .desktop-checkout-actions .scan-action {
+  flex: 0 0 auto;
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .mobile-checkout-actions button {
+    padding: 0 4px;
+    font-size: 0.78rem;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions .pay-action {
+    font-size: 0.82rem;
+  }
+}
+
+/* v7 tuning 3: metric tracks keep readable minimums. */
+html[data-theme="glass"] .workspace-header .workspace-metrics {
+  grid-template-columns: repeat(3, minmax(66px, auto));
+}
+html[data-theme="glass"] .workspace-header .workspace-metrics > div {
+  min-width: 66px;
+}
+html[data-theme="glass"] .workspace-header .workspace-metrics strong,
+html[data-theme="glass"] .workspace-header .workspace-metrics span {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .workspace-header .workspace-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  html[data-theme="glass"] .workspace-header .workspace-metrics > div {
+    min-width: 0;
+  }
+}
+html[data-theme="glass"] .workspace-header .workspace-metrics {
+  width: max-content;
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .workspace-header .workspace-metrics { width: auto; }
+}
