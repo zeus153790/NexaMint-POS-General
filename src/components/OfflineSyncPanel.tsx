@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, CircleAlert, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
 import {
@@ -43,6 +44,7 @@ export function OfflineSyncPanel() {
     setOpenOrders(orderQueue);
   }, [activeStoreId]);
 
+  useLiveRefresh(loadTransactions, { intervalMs: 10000, runImmediately: false });
   useEffect(() => {
     void loadTransactions();
   }, [loadTransactions]);

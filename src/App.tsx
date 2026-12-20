@@ -31,12 +31,15 @@ import { shopPresets } from "./data/presets";
 import { useCashierShortcuts } from "./hooks/useCashierShortcuts";
 import { useHardwareScanner } from "./hooks/useHardwareScanner";
 import { isSupabaseUuid, listStoreActivity, listStoreProducts, listTerminalStoreProducts } from "./services/catalogService";
-import { signOutPlatformSession } from "./services/platformClientService";
+import { getCurrentPlatformClientOwner, signOutPlatformSession } from "./services/platformClientService";
 import { isSupabaseConfigured, supabase } from "./services/supabase";
 import { clearRememberedOwnerWorkspace } from "./services/ownerWorkspaceSession";
 import { getQueuedOpenOrders } from "./services/offlineQueue";
-import { saveOpenOrder } from "./services/openOrderService";
+import { listOpenOrders, saveOpenOrder } from "./services/openOrderService";
 import { syncQueuedTransactions } from "./services/syncService";
+import { getStoreCheckoutSettings } from "./services/storeSettingsService";
+import { listStoreBranches } from "./services/branchService";
+import { formatSyncedTime, useLiveRefresh } from "./hooks/useLiveRefresh";
 import { clearCashierTerminalSession, getCashierTerminalSession } from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
@@ -68,6 +71,7 @@ type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial"
 type NavItem = { id: View; labelKey: StringKey; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
+  { id: "orders", labelKey: "nav.heldOrders", icon: ReceiptText, module: "open_orders" },
   { id: "products", labelKey: "nav.products", icon: PackageSearch },
   { id: "inventory", labelKey: "nav.stock", icon: Boxes },
   { id: "reports", labelKey: "nav.reports", icon: BarChart3, module: "reports" },
@@ -204,7 +208,7 @@ function cartChanged(before: CartItem[], after: CartItem[]) {
   return after.some((item) => beforeQuantities.get(item.lineId) !== item.quantity);
 }
 
-function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
+function OnlineStatus({ forceOffline, lastSyncedAt }: { forceOffline: boolean; lastSyncedAt?: number | null }) {
   const t = useT();
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
@@ -222,9 +226,15 @@ function OnlineStatus({ forceOffline }: { forceOffline: boolean }) {
   const Icon = effectiveOnline ? Wifi : WifiOff;
 
   return (
-    <span className={`status-pill ${effectiveOnline ? "online" : "offline"}`}>
+    <span
+      className={`status-pill ${effectiveOnline ? "online" : "offline"}`}
+      title={lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : undefined}
+    >
       <Icon size={16} />
       {effectiveOnline ? t("common.online") : t("common.offline")}
+      {effectiveOnline && lastSyncedAt ? (
+        <small className="status-pill-synced">{formatSyncedTime(lastSyncedAt)}</small>
+      ) : null}
     </span>
   );
 }
@@ -331,6 +341,7 @@ function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [heldOrderCount, setHeldOrderCount] = useState(0);
   const [toast, setToast] = useState("");
   const isUnlocked = usePOSStore((state) => state.isUnlocked);
   const selectedPresetId = usePOSStore((state) => state.selectedPresetId);
@@ -354,6 +365,10 @@ function App() {
   const taxRate = usePOSStore((state) => state.taxRate);
   const setProductsForActiveTenant = usePOSStore((state) => state.setProductsForActiveTenant);
   const setActivityForActiveTenant = usePOSStore((state) => state.setActivityForActiveTenant);
+  const setTaxRate = usePOSStore((state) => state.setTaxRate);
+  const setBranches = usePOSStore((state) => state.setBranches);
+  const refreshActiveClientProfile = usePOSStore((state) => state.refreshActiveClientProfile);
+  const failedHoldLocalIdRef = useRef("");
   const wasUnlockedRef = useRef(false);
 
   useEffect(() => {
@@ -386,7 +401,8 @@ function App() {
         ? activeView
         : "pos"
       : sessionRole === "shop_owner"
-        ? activeView === "products" ||
+        ? activeView === "orders" ||
+          activeView === "products" ||
           activeView === "inventory" ||
           activeView === "reports" ||
           activeView === "financial" ||
@@ -433,7 +449,12 @@ function App() {
     if (!state.cart.length || !activeStoreId || !activeBranch?.id) return;
     try {
       const queuedOrders = await getQueuedOpenOrders(activeStoreId);
-      const existing = queuedOrders.find((order) => order.id === state.activeOrderId || order.localId === state.activeOrderId);
+      const existing = queuedOrders.find(
+        (order) =>
+          order.id === state.activeOrderId ||
+          order.localId === state.activeOrderId ||
+          (failedHoldLocalIdRef.current && order.localId === failedHoldLocalIdRef.current)
+      );
       const localId = existing?.localId ?? crypto.randomUUID();
       const totalsForOrder = calculateCartTotals(state.cart, state.discount, state.taxRate);
       const now = new Date().toISOString();
@@ -463,10 +484,23 @@ function App() {
       };
       const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
       const saved = await saveOpenOrder(order, access);
+      if (saved.error) {
+        // Loud failure: never silently clear the cart into a local-only
+        // order other devices cannot see. Keep the cart so the cashier
+        // can retry; the queued local copy reuses the same localId.
+        failedHoldLocalIdRef.current = localId;
+        setToast(t("toast.orderHeldLocalOnly"));
+        window.setTimeout(() => setToast(""), 6000);
+        return;
+      }
+      failedHoldLocalIdRef.current = "";
       clearCart();
       setActiveView("orders");
-      setToast(saved.error ? t("toast.orderHeldLocalOnly") : t("toast.orderHeld"));
-      window.setTimeout(() => setToast(""), 2600);
+      // Offline holds are queued on this device only until sync; say so
+      // loudly instead of implying other devices can already see it.
+      const localOnly = saved.order.syncStatus !== "synced";
+      setToast(localOnly ? t("toast.orderHeldLocalOnly") : t("toast.orderHeld"));
+      window.setTimeout(() => setToast(""), localOnly ? 6000 : 2600);
     } catch (error) {
       setToast(error instanceof Error ? t("toast.orderHoldFailed", { message: error.message }) : t("toast.orderHoldFailedCartKept"));
       window.setTimeout(() => setToast(""), 3200);
@@ -533,39 +567,86 @@ function App() {
     }
   });
 
-  const refreshOwnerBranchData = useCallback(async () => {
+  // ---- Cross-device live sync (whole system) ----
+  // Server is source of truth; every device polls shared entities while
+  // visible and refreshes on focus/visibility/online. Intervals are
+  // staggered by urgency and payload size to respect the Supabase free
+  // tier: held orders 5s (panel), catalog/stock 20s, sales activity 45s,
+  // branches + checkout settings 60s. Cart/local edits are never touched:
+  // catalog refresh replaces the product list only, cart lines keep their
+  // snapshot prices until checkout re-derives them server-side.
+  const refreshCatalog = useCallback(async () => {
+    if (!isUnlocked || !isSupabaseConfigured || !isSupabaseUuid(activeStoreId) || forceOffline) return;
+    if (sessionRole === "shop_owner") {
+      if (!activeBranch?.id || !isSupabaseUuid(activeBranch.id)) return;
+      const branchId = activeBranch.id;
+      const result = await listStoreProducts(activeStoreId, branchId);
+      if (result.products && usePOSStore.getState().activeBranchId === branchId) {
+        setProductsForActiveTenant(result.products, "owner");
+      }
+    } else if (sessionRole === "client" && terminalSession?.token) {
+      const result = await listTerminalStoreProducts(activeStoreId, terminalSession.token);
+      if (result.products) {
+        setProductsForActiveTenant(result.products, "cashier");
+      }
+    }
+  }, [activeBranch?.id, activeStoreId, forceOffline, isUnlocked, sessionRole, setProductsForActiveTenant, terminalSession?.token]);
+
+  const refreshActivity = useCallback(async () => {
     if (
-      sessionRole !== "shop_owner" ||
-      !isSupabaseConfigured ||
-      !isSupabaseUuid(activeStoreId) ||
-      !activeBranch?.id ||
-      !isSupabaseUuid(activeBranch.id)
-    ) {
-      return;
-    }
-
+      sessionRole !== "shop_owner" || !isUnlocked || forceOffline ||
+      !isSupabaseConfigured || !isSupabaseUuid(activeStoreId) ||
+      !activeBranch?.id || !isSupabaseUuid(activeBranch.id)
+    ) return;
     const branchId = activeBranch.id;
-    const [catalogResult, activityResult] = await Promise.all([
-      listStoreProducts(activeStoreId, branchId),
-      listStoreActivity(activeStoreId, branchId)
-    ]);
-
-    // A slow request must not repopulate a branch the owner has already left.
-    if (usePOSStore.getState().activeBranchId !== branchId) {
-      return;
+    const result = await listStoreActivity(activeStoreId, branchId);
+    if (result.activity && usePOSStore.getState().activeBranchId === branchId) {
+      setActivityForActiveTenant(result.activity);
     }
+  }, [activeBranch?.id, activeStoreId, forceOffline, isUnlocked, sessionRole, setActivityForActiveTenant]);
 
-    if (catalogResult.products) {
-      setProductsForActiveTenant(catalogResult.products, "owner");
+  const refreshBranchesAndSettings = useCallback(async () => {
+    if (!isUnlocked || forceOffline || !isSupabaseConfigured || !isSupabaseUuid(activeStoreId)) return;
+    if (sessionRole === "shop_owner") {
+      const [branchResult, settingsResult, profileResult] = await Promise.all([
+        listStoreBranches(activeStoreId),
+        getStoreCheckoutSettings(activeStoreId),
+        // Counters/categories + module licensing + trial state live on the
+        // client profile; refresh so another device's changes appear here.
+        getCurrentPlatformClientOwner().catch(() => ({}) as Awaited<ReturnType<typeof getCurrentPlatformClientOwner>>)
+      ]);
+      if (profileResult.client) refreshActiveClientProfile(profileResult.client);
+      if (branchResult.branches?.length) {
+        setBranches(branchResult.branches, usePOSStore.getState().activeBranchId);
+      }
+      if (settingsResult.settings) setTaxRate(settingsResult.settings.taxRate);
+    } else if (sessionRole === "client" && terminalSession?.token) {
+      const settingsResult = await getStoreCheckoutSettings(activeStoreId, terminalSession.token);
+      if (settingsResult.settings) setTaxRate(settingsResult.settings.taxRate);
     }
-    if (activityResult.activity) {
-      setActivityForActiveTenant(activityResult.activity);
-    }
-  }, [activeBranch?.id, activeStoreId, sessionRole, setActivityForActiveTenant, setProductsForActiveTenant]);
+  }, [activeStoreId, forceOffline, isUnlocked, refreshActiveClientProfile, sessionRole, setBranches, setTaxRate, terminalSession?.token]);
 
-  useEffect(() => {
-    void refreshOwnerBranchData();
-  }, [refreshOwnerBranchData]);
+  const refreshOwnerBranchData = useCallback(async () => {
+    await Promise.all([refreshCatalog(), refreshActivity()]);
+  }, [refreshActivity, refreshCatalog]);
+
+  const catalogSync = useLiveRefresh(refreshCatalog, { intervalMs: 20000, enabled: isUnlocked });
+  useLiveRefresh(refreshActivity, { intervalMs: 45000, enabled: isUnlocked && sessionRole === "shop_owner" });
+  useLiveRefresh(refreshBranchesAndSettings, { intervalMs: 60000, enabled: isUnlocked, runImmediately: false });
+
+  // Held-order badge: a cashier on the Sell screen learns another device
+  // queued an order without opening the queue first.
+  const refreshHeldCount = useCallback(async () => {
+    if (
+      !isUnlocked || forceOffline || !enabledModules.includes("open_orders") ||
+      !isSupabaseConfigured || !isSupabaseUuid(activeStoreId) || !activeBranch?.id
+    ) return;
+    const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
+    if (sessionRole !== "shop_owner" && !terminalSession?.token) return;
+    const result = await listOpenOrders(activeStoreId, activeBranch.id, false, access);
+    if (!result.error) setHeldOrderCount(result.orders.length);
+  }, [activeBranch?.id, activeStoreId, enabledModules, forceOffline, isUnlocked, sessionRole, terminalSession?.token]);
+  useLiveRefresh(refreshHeldCount, { intervalMs: 10000, enabled: isUnlocked });
 
   useEffect(() => {
     const refresh = () => void refreshOwnerBranchData();
@@ -762,6 +843,7 @@ function App() {
 
     if (
       sessionRole === "shop_owner" &&
+      activeView !== "orders" &&
       activeView !== "products" &&
       activeView !== "inventory" &&
       activeView !== "reports" &&
@@ -867,7 +949,7 @@ function App() {
           )}
 
           <LanguageToggle />
-          <OnlineStatus forceOffline={forceOffline} />
+          <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} />
 
           <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>
             <Calculator size={18} />
@@ -915,6 +997,9 @@ function App() {
                   <span className="nav-label-short">
                     {t(item.labelKey.replace("nav.", "navShort.") as StringKey)}
                   </span>
+                  {item.id === "orders" && heldOrderCount > 0 && (
+                    <span className="nav-badge" aria-label={`${heldOrderCount}`}>{heldOrderCount}</span>
+                  )}
                 </button>
               );
             })}

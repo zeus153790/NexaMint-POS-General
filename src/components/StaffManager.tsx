@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { KeyRound, Monitor, Pencil, Plus, ShieldCheck, UserRound, UserX, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
@@ -55,6 +56,9 @@ export function StaffManager() {
       setLoading(false);
     }
   }, [storeId]);
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 30000, runImmediately: false });
 
   useEffect(() => {
     void refresh();

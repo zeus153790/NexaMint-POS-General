@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { CalendarDays, CircleDollarSign, FileMinus2, Plus, RefreshCw, Save, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
@@ -124,6 +125,9 @@ export function ExpenseManager() {
       setLoading(false);
     }
   }, [filterBranchId, filterFrom, filterTo, remoteStore, storeId]);
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 45000, runImmediately: false });
 
   useEffect(() => {
     if (defaultBranchId && !form.branchId) {

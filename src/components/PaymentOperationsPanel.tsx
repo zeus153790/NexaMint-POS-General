@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { Archive, CheckCircle2, Pencil, Plus, RefreshCw, Save, WalletCards, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
@@ -120,6 +121,9 @@ export function PaymentOperationsPanel() {
       setLoading(false);
     }
   }, [refreshAccounts, refreshReconciliation, remoteStore]);
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 45000, runImmediately: false });
 
   useEffect(() => {
     if (!reconciliationBranchId && defaultBranchId) {

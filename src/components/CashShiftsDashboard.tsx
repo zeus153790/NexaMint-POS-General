@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { CircleCheck, Clock3, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listStoreCashShifts } from "../services/cashShiftService";
@@ -41,20 +42,13 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
     }
   }, [branchId, includeClosed, storeId, t, terminalToken]);
 
+  useLiveRefresh(useCallback(() => refresh(true), [refresh]), { intervalMs: 15000 });
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(true), 20000);
-    const onFocus = () => void refresh(true);
-    const onOnline = () => void refresh(true);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("nexamint:cash-shift-refresh", onFocus);
+    const onEvent = () => void refresh(true);
+    window.addEventListener("nexamint:cash-shift-refresh", onEvent);
     return () => {
       refreshSequence.current += 1;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("nexamint:cash-shift-refresh", onFocus);
+      window.removeEventListener("nexamint:cash-shift-refresh", onEvent);
     };
   }, [refresh]);
 
