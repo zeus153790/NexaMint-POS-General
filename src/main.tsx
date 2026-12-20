@@ -5,7 +5,12 @@ import { SetupErrorScreen } from "./components/SetupErrorScreen";
 import { IS_SETUP_ERROR } from "./config/appMode";
 import { usePOSStore } from "./stores/posStore";
 import { installErrorBeacon } from "./services/errorBeacon";
+import { initTheme } from "./utils/theme";
 import "./styles/global.css";
+
+// Liquid glass is the default; Classic is a per-device escape hatch.
+// Applied before first paint so the shell never flashes.
+initTheme();
 
 async function bootstrap() {
   // S2 observability: report uncaught errors to Supabase (fail-silent,

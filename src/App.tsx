@@ -71,6 +71,7 @@ import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
 import { createTranslator, type StringKey } from "./i18n/strings";
 import { LanguageToggle } from "./components/LanguageToggle";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { PanelErrorBoundary } from "./components/PanelErrorBoundary";
 
 const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components/OwnerAdminPanel")).OwnerAdminPanel }));
@@ -1131,6 +1132,7 @@ function App() {
           )}
 
           <LanguageToggle />
+          <ThemeToggle />
           <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} realtimeMode={sessionRole === "super_admin" ? undefined : realtimeMode} />
 
           <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>

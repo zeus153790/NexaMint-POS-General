@@ -840,13 +840,13 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 
-.primary-action-copy {
+.admin-primary-copy {
   display: inline-grid;
   gap: 1px;
   line-height: 1.05;
 }
 
-.primary-action-copy strong {
+.admin-primary-copy strong {
   font-size: 0.78rem;
   font-weight: 900;
 }
@@ -1209,7 +1209,7 @@ button:disabled {
   height: 34px;
   flex: 0 0 34px;
   place-items: center;
-  border: 1px solid rgba(15, 118, 110, 0.28);
+  border: 1px solid rgba(15, 118, 110, 0.42);
   border-radius: 8px;
   background: rgba(15, 118, 110, 0.08);
   color: var(--teal);
@@ -3793,7 +3793,7 @@ body {
     opacity: 0.7;
   }
 
-  .primary-action-copy strong {
+  .admin-primary-copy strong {
     display: block;
     max-width: 100%;
     overflow: hidden;
@@ -4386,11 +4386,11 @@ body,
   opacity: 1;
 }
 
-.primary-action-copy {
+.admin-primary-copy {
   min-width: 0;
 }
 
-.primary-action-copy strong {
+.admin-primary-copy strong {
   max-width: 124px;
 }
 
@@ -4822,7 +4822,7 @@ body,
     border-radius: 10px;
   }
 
-  .primary-action-copy strong {
+  .admin-primary-copy strong {
     max-width: 100%;
     font-size: 0.7rem;
   }
@@ -9942,4 +9942,243 @@ textarea:focus-visible {
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+}
+
+/* ============================================================
+   Liquid glass theme (2026-12-20)
+   Frosted translucent shell over a soft brand gradient mesh.
+   Readability rules: text/money always sit on >=72% white glass
+   (WCAG AA for the ink/muted palette), blur is limited to the
+   topbar/sidebar/modals + large panels (never per product tile),
+   and Classic (html[data-theme="classic"]) restores solid surfaces
+   for low-end Android. No backdrop-filter support = solid glass.
+   ============================================================ */
+
+/* Theme toggle (visible in both themes) */
+.theme-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #dbe3ed;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+}
+.theme-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+.theme-toggle button.active {
+  background: linear-gradient(135deg, #0f766e, #1d4ed8);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.35);
+}
+.theme-toggle button:active { transform: scale(0.97); }
+@media (max-width: 760px) {
+  .theme-toggle button { padding: 0 9px; }
+  .theme-toggle button span { display: none; }
+}
+
+/* Gradient mesh backdrop */
+html[data-theme="glass"] body {
+  background:
+    radial-gradient(42rem 30rem at 8% -6%, rgba(15, 118, 110, 0.42), transparent 62%),
+    radial-gradient(38rem 28rem at 96% 4%, rgba(29, 78, 216, 0.38), transparent 62%),
+    radial-gradient(34rem 26rem at 72% 108%, rgba(249, 115, 22, 0.32), transparent 64%),
+    radial-gradient(28rem 22rem at 18% 96%, rgba(219, 39, 119, 0.18), transparent 64%),
+    linear-gradient(160deg, #eef6f5 0%, #eef2fb 52%, #fdf3ec 100%);
+  background-attachment: fixed;
+}
+html[data-theme="glass"] .app-shell { background: transparent; }
+
+/* Frosted chrome: topbar + sidebar + bottom nav */
+html[data-theme="glass"] .topbar {
+  background: rgba(255, 255, 255, 0.66);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 10px 34px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+}
+html[data-theme="glass"] .side-nav {
+  background:
+    linear-gradient(180deg, rgba(15, 118, 110, 0.34), transparent 34rem),
+    linear-gradient(180deg, rgba(13, 24, 48, 0.82), rgba(10, 18, 38, 0.88));
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+html[data-theme="glass"] .side-card {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-theme="glass"] .side-nav .nav-tabs button {
+  border-radius: 14px;
+  transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+html[data-theme="glass"] .side-nav .nav-tabs button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+html[data-theme="glass"] .side-nav .nav-tabs button.active {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.82));
+  color: var(--navy);
+  box-shadow: 0 8px 22px rgba(2, 8, 23, 0.28), inset 0 1px 0 #fff;
+}
+
+/* Large glass panels (blur here only — not on every tile) */
+html[data-theme="glass"] .workspace-header,
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .workspace-metrics > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .lock-panel {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 20px;
+  box-shadow:
+    0 18px 44px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(15, 118, 110, 0.06);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+
+/* Content cards: translucent but solid enough behind money/text,
+   no per-tile blur (low-end Android performance). */
+/* Selective glass: data surfaces stay solid for readability.
+   Only chrome (header/sidebar), stat cards, modals and primary
+   buttons get the liquid treatment. */
+html[data-theme="glass"] .product-tile {
+  border-radius: 18px;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+html[data-theme="glass"] .product-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(15, 118, 110, 0.35);
+  box-shadow: 0 16px 34px rgba(15, 118, 110, 0.16), inset 0 1px 0 #fff;
+}
+html[data-theme="glass"] .product-tile:active { transform: scale(0.985); }
+
+/* Inputs stay near-solid for legibility */
+html[data-theme="glass"] input,
+html[data-theme="glass"] select,
+html[data-theme="glass"] textarea {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+html[data-theme="glass"] input:focus,
+html[data-theme="glass"] select:focus,
+html[data-theme="glass"] textarea:focus {
+  outline: 2px solid rgba(15, 118, 110, 0.55);
+  outline-offset: 1px;
+  border-color: rgba(15, 118, 110, 0.6);
+}
+
+/* Header pills + toggles */
+html[data-theme="glass"] .preset-select,
+html[data-theme="glass"] .status-pill,
+html[data-theme="glass"] .icon-toggle,
+html[data-theme="glass"] .quick-calculator-trigger,
+html[data-theme="glass"] .language-toggle,
+html[data-theme="glass"] .theme-toggle {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(12px) saturate(1.5);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+}
+html[data-theme="glass"] .brand-mark {
+  border-radius: 14px;
+  box-shadow: 0 10px 24px rgba(29, 78, 216, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* Modals: strongest glass, backdrop dims the mesh */
+html[data-theme="glass"] .modal-backdrop {
+  background: rgba(10, 18, 38, 0.42);
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+}
+html[data-theme="glass"] .payment-modal,
+html[data-theme="glass"] .scanner-modal,
+html[data-theme="glass"] .quick-calculator {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.84));
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 26px;
+  box-shadow: 0 34px 80px rgba(2, 8, 23, 0.32), inset 0 1px 0 #fff;
+  backdrop-filter: blur(22px) saturate(1.6);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+}
+
+/* Primary actions get the liquid gradient */
+html[data-theme="glass"] .admin-primary,
+html[data-theme="glass"] .complete-payment,
+html[data-theme="glass"] .product-add-cta {
+  background: linear-gradient(135deg, #0f766e, #1d4ed8 62%, #f97316 130%);
+  border-radius: 16px;
+  box-shadow: 0 14px 30px rgba(15, 118, 110, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+html[data-theme="glass"] .admin-primary:hover,
+html[data-theme="glass"] .complete-payment:hover,
+html[data-theme="glass"] .product-add-cta:hover { filter: brightness(1.06); }
+html[data-theme="glass"] .admin-primary:active,
+html[data-theme="glass"] .complete-payment:active,
+html[data-theme="glass"] .product-add-cta:active { transform: scale(0.98); }
+
+html[data-theme="glass"] .toast {
+  background: rgba(13, 24, 48, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  box-shadow: 0 18px 44px rgba(2, 8, 23, 0.35);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+
+/* Mobile bottom nav glass */
+@media (max-width: 900px) {
+  html[data-theme="glass"] .side-nav {
+    background: rgba(10, 18, 38, 0.86);
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
+  }
+}
+
+/* Fallback: no backdrop-filter = solid surfaces, same layout */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="glass"] .topbar,
+  html[data-theme="glass"] .workspace-header,
+  html[data-theme="glass"] .lock-panel,
+  html[data-theme="glass"] .payment-modal,
+  html[data-theme="glass"] .scanner-modal {
+    background: rgba(255, 255, 255, 0.97);
+  }
+  html[data-theme="glass"] .side-nav { background: var(--navy); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="glass"] .product-tile,
+  html[data-theme="glass"] .theme-toggle button,
+  html[data-theme="glass"] .side-nav .nav-tabs button {
+    transition: none;
+  }
+  html[data-theme="glass"] .product-tile:hover { transform: none; }
+}
+
+/* Theme toggle takes header room: drop the Calculator label first. */
+@media (max-width: 1440px) {
+  .quick-calculator-trigger span { display: none; }
+  .topbar-actions { flex-wrap: nowrap; }
 }
