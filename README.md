@@ -1,81 +1,140 @@
-# NexaMint POS
+# NexaMint POS — General Retail
 
-Offline-capable, multi-tenant POS for Myanmar retail shops: mini marts, clothes shops, car-accessories shops, cosmetics, hardware, and general retail.
+Offline-capable, multi-tenant point of sale for Myanmar general-retail shops:
+mini marts and convenience stores (G&G / 7-Eleven style), local markets,
+clothes, cosmetics, hardware, and car-accessories shops. Burmese-first cashier
+UI with an English toggle, built for real tills: fast scanning, held orders,
+cash shifts, and sales that keep working when the internet does not.
 
-## Supported Retail Release
+Production: https://pos.threepoints.tech
 
-- React + TypeScript + Vite PWA with phone, tablet, and desktop layouts.
-- Per-store preset, counters, products, prices, costs, stock, barcode/QR codes, and low-stock thresholds.
-- Manual sale, fast hardware-scanner input, camera scanning, continuous scan mode, cart, cash/KBZPay/WavePay/bank confirmation, and receipt printing.
-- Exact-cash default plus quick tender/change options, browser receipts, and an ESC/POS WebSerial printing path.
-- Named cashier and manager PINs, registered terminal devices, expiring cashier sessions, and cash-shift open/close reconciliation.
-- Manager-only discounts and receipt-based returns with quantity limits, optional restock, refund receipt, and cash-shift reconciliation.
-- Owner-only catalog, stock, reports, counters, and staff management; platform-only client provisioning, activation, and paid module assignment.
-- IndexedDB-first sales queue for offline selling. Server sync validates the terminal, store, products, prices, costs, stock, shift, and idempotency.
-- Supabase RLS and store-scoped RPCs designed to keep every shop's products, sales, staff, and reports isolated.
+## Highlights
 
-## Release Boundary
+- **Burmese + English UI** — full cashier and owner panels in မြန်မာ (default)
+  or English, responsive on phone, tablet, and desktop.
+- **Fast selling** — product grid with search, hardware barcode scanner
+  (keyboard wedge), camera scanning with continuous mode and a per-device
+  same-item scan cooldown (Off / 0.8s / 1.2s / 2s) so holding an item in
+  front of the camera never adds it twice.
+- **Payments** — cash with quick tender/change, split payments across
+  methods, KBZPay / WavePay / bank manual confirmation, whole-kyat rounding
+  with the adjustment shown on the receipt.
+- **Held orders** — queue an order on one device, resume and check out on
+  another; server-wins conflict handling, no ghost orders.
+- **Real-time sync** — private Supabase Broadcast channels scoped by a
+  server-minted terminal JWT (store / branch / terminal / staff claims):
+  held orders, catalog, stock, and shifts update in ~1–2 seconds, with a
+  Live/Polling indicator and polling fallback. Payloads are minimal change
+  signals only; data is re-fetched through authorized RPCs, so cost prices
+  never leak to terminals.
+- **Offline-first** — sales queue in IndexedDB and sync with idempotency
+  keys; late sync after a shift closes is accepted and flagged, never lost;
+  permanently failing sales go to a dead-letter list a manager can retry or
+  discard. Returns are idempotent too — a retap never double-refunds.
+- **Cash shifts** — open/close reconciliation per terminal and staff member,
+  drawer payouts, expected-vs-counted cash.
+- **Receipts** — browser printing (58/80mm), ESC/POS WebSerial path, and
+  reprint of the last sale marked REPRINT COPY.
+- **Catalog** — products, prices, costs, branch-scoped stock, barcode/QR,
+  low-stock thresholds, CSV import (preview, per-row errors, Myanmar
+  numerals) and export.
+- **Trust & visibility** — owner Activity log (price, PIN, role, terminal,
+  and return events), client error beacon, duplicate-PIN and weak-PIN
+  rejection, PIN lockout with owner unlock.
+- **Multi-branch** — shared store catalog with branch-scoped stock, staff,
+  terminals, shifts, sales, and transfers when the module is licensed.
 
-New retail products use one dependable `simple` stock model. Branches use a shared store catalog with branch-scoped stock, staff, terminals, shifts, sales, and transfers when the Multi-branch module is licensed. Variants, batches, expiry, serial/warranty, loyalty, suppliers, promotions, and companion scanning remain planned data-model work; they are not issued as active shop workflows. KBZPay and WavePay are manual cashier confirmations until merchant APIs are connected. Physical camera/scanner and printer compatibility must be tested on the actual devices a shop will use.
+## Auth model
 
-## Run Locally
+- **Owner / manager:** email + password (Supabase Auth).
+- **Cashier:** registered terminal device (bound to shop + branch, approved
+  by the owner) + individual employee PIN — the Square/Toast pattern. No
+  cashier email accounts: PINs are faster at the till, individually
+  accountable, and easy to revoke when staff leave.
+- Sessions survive page refresh and browser restart; **Lock** requires the
+  same cashier's PIN to reopen, **Logout** ends the session, 20 minutes idle
+  auto-locks. Owner revocation of a terminal ends its session immediately.
+- Cashier terminals never receive unit-cost or profit data; the server
+  calculates money in security-definer RPCs with row-level security keeping
+  every shop's data isolated.
+
+Details: [docs/auth-model.md](docs/auth-model.md).
+
+## Stack
+
+React 19 + TypeScript + Vite PWA (installable, offline shell), Zustand,
+Supabase (Postgres, Auth, RLS, RPCs, Realtime Broadcast, Edge Functions),
+deployed on Vercel. Merges to `main` auto-deploy to production; CI runs the
+test suite, production build, dependency audit, and a demo-absence check.
+
+## Run locally
 
 ```bash
 npm install
 npm run dev
 ```
 
-## Supabase
-
-Copy `.env.example` to `.env.local` and add the project URL plus publishable key.
+Copy `.env.example` to `.env.local` and add the Supabase project URL plus
+publishable key:
 
 ```bash
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
-Apply every file in `supabase/migrations` in filename order after creating the Supabase project. The latest migrations add protected terminal sessions, named staff PINs, cash shifts, trusted server-side sale calculation, manager returns, branch-scoped inventory and access, and a final rule that rejects any sale not submitted by a registered staff terminal with an open shift.
-The frontend intentionally does not use any service role key.
+The frontend never uses a service-role key. Apply every file in
+`supabase/migrations` in filename order to a new Supabase project, deploy the
+Edge Functions in `supabase/functions`, and follow
+[docs/supabase-production-setup.md](docs/supabase-production-setup.md), then
+[docs/launch-readiness.md](docs/launch-readiness.md) before a shop goes live.
+`npm run smoke:supabase` verifies backend grants/RLS.
 
-For production setup, follow [docs/supabase-production-setup.md](docs/supabase-production-setup.md), then complete [docs/launch-readiness.md](docs/launch-readiness.md) before a shop goes live. Auth identities, terminal JWTs, and Realtime setup are documented in [docs/auth-model.md](docs/auth-model.md).
-After Supabase is configured, `npm run smoke:supabase` verifies the backend grants/RLS and can optionally run a full provisioning + sale sync smoke test.
+Tests: `npm test` (Vitest). Build: `npm run build`.
 
-## Local Demo Mode (explicit opt-in, fail-closed otherwise)
+## Demo mode (explicit opt-in, fail-closed otherwise)
 
-Demo mode is **off by default**. If `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are missing and demo mode was not explicitly requested, the app shows a setup-error screen instead of silently falling back to local demo data — a misconfigured deployment must look broken, not "working" with demo shops.
+Demo mode is **off by default**. If the Supabase env vars are missing and
+demo mode was not explicitly requested, the app shows a setup-error screen
+instead of silently falling back to demo data — a misconfigured deployment
+must look broken, not "working" with demo shops.
 
-To run the local demo, set this in `.env.local` (and leave the Supabase vars unset), then restart the dev server:
+To run the local demo, set this in `.env.local` (and leave the Supabase vars
+unset), then restart the dev server:
 
 ```bash
 VITE_DEMO_MODE=true
 ```
 
-In demo mode the lock screen shows the demo PINs for the seeded demo shops and platform admin. Demo data and PINs are loaded only in this mode and are compiled out of normal production builds. They are not production credentials, must never be reused for a real shop, and `VITE_DEMO_MODE` must never be set on a deployed shop environment. If Supabase is configured, the demo flag is ignored.
+Demo data and PINs load only in this mode and are compiled out of production
+builds (CI verifies their absence). They are not production credentials, must
+never be reused for a real shop, and `VITE_DEMO_MODE` must never be set on a
+deployed shop environment. If Supabase is configured, the demo flag is
+ignored.
 
-From the owner admin screen:
+## Provisioning shape
 
-- `Refresh` loads provisioned clients from Supabase when configured.
-- Module toggles update the local client and, for provisioned clients, push to `platform_clients.modules` and `store_modules`.
-- Activate/deactivate updates the local client and, for provisioned clients, pushes to `platform_clients.is_active`.
-- Inactive or expired-trial clients cannot open a terminal or mutate shop configuration; only the platform workspace can reactivate them.
-- On a new device, a provisioned client owner signs in once to register that terminal. Afterwards cashiers open the terminal with only a named staff PIN; the browser receives an expiring, cashier-only session instead of retaining owner access.
-- Supabase owner-admin accounts can sign in from the lock screen when their Auth `app_metadata.role` is `super_admin`.
-- Client owners can read their enabled modules, but only the owner-admin account can change paid module access in Supabase.
-- Platform and shop-owner workspaces do not complete sales. A sale is completed only in a cashier/manager terminal after that staff member has opened a cash shift.
+The platform owner provisions a shop (Auth owner user, store, membership,
+preset, modules, counters, initial cashier profile) through the
+`create-platform-client` Edge Function; the shop owner then creates manager
+and cashier PINs and registers terminals. Platform and shop-owner workspaces
+do not complete sales — a sale completes only in a cashier/manager terminal
+with an open cash shift, via `public.record_offline_transaction(jsonb, text)`.
 
-## Production Provisioning Shape
+## Release boundary
 
-The local owner admin can save client drafts immediately. When Supabase is configured and the owner admin is authenticated with `app_metadata.role = "super_admin"`, the `create-platform-client` Edge Function can provision:
+New retail products use one dependable `simple` stock model. Variants,
+batches, expiry, serial/warranty, loyalty, promotions, and companion
+scanning are planned data-model work, not active shop workflows yet. KBZPay
+and WavePay are manual cashier confirmations until merchant APIs are
+connected. Camera/scanner and printer compatibility must be tested on the
+actual devices a shop will use.
 
-- Supabase Auth owner user
-- Store row
-- Store owner/member row
-- Platform client row
-- Store preset settings
-- Enabled store modules
-- Default counters from the selected preset
-- An initial named `Cashier 01` profile from the supplied cashier PIN
+## Docs
 
-The Edge Function uses Supabase's injected server key only inside its runtime. Do not put any secret or service-role key in frontend env files.
-
-After provisioning, the shop owner opens **Team** and creates at least one manager PIN, then creates individual cashier PINs. Cashier and manager sales use `public.record_offline_transaction(jsonb, text)` so queued IndexedDB sales become real Supabase `transactions`, `transaction_items`, `payments`, and `offline_sync_events` rows. A shop-owner browser session cannot sync or create a sale directly; catalog and stock-management changes still require that owner session. Cashier sessions deliberately keep no unit-cost or profit data in browser state; the server calculates those values when it syncs the queued sale.
+- [docs/auth-model.md](docs/auth-model.md) — identities, terminal JWT, Realtime
+- [docs/observability.md](docs/observability.md) — error beacon, uptime setup
+- [docs/supabase-production-setup.md](docs/supabase-production-setup.md)
+- [docs/launch-readiness.md](docs/launch-readiness.md)
+- [docs/legacy-negative-money-constraints.md](docs/legacy-negative-money-constraints.md)
+- Specs for sessions, cash shifts, order queue, permissions, financials, and
+  the upgrade roadmap live alongside them in `docs/`.
