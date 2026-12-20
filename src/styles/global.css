@@ -11433,3 +11433,173 @@ html[data-theme="glass"] .open-orders-empty {
     display: none;
   }
 }
+
+/* ============================================================
+   Liquid glass v4 — calmer gradient + readable cart (2026-12-20)
+   Zeus feedback on v3: cart text not clear, too much gradient.
+   Wallpaper mesh saturation/opacity cut by ~60% (two soft
+   brand tints, no pink/purple rainbow); cart becomes near-solid
+   frosted white with dark ink (AA on names/qty/prices/total);
+   pay/primary buttons drop the orange stop so white label text
+   stays clear. Layout (v3) and Classic toggle unchanged.
+   ============================================================ */
+html[data-theme="glass"] body {
+  background:
+    radial-gradient(44rem 30rem at 6% -8%, rgba(20, 184, 166, 0.26), transparent 62%),
+    radial-gradient(40rem 28rem at 98% 2%, rgba(59, 130, 246, 0.22), transparent 62%),
+    radial-gradient(34rem 24rem at 80% 108%, rgba(249, 115, 22, 0.12), transparent 64%),
+    linear-gradient(160deg, #f2f7f5 0%, #f1f5fa 55%, #f8f4ef 100%);
+  background-attachment: fixed;
+}
+
+/* Panels: more opaque frost, calmer saturation */
+html[data-theme="glass"] .workspace-header,
+html[data-theme="glass"] .workspace-panel,
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .workspace-metrics > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .lock-panel,
+html[data-theme="glass"] .open-orders-shell,
+html[data-theme="glass"] .inventory-panel,
+html[data-theme="glass"] .cash-shift-panel,
+html[data-theme="glass"] .khaata-panel,
+html[data-theme="glass"] .terminal-toolbar,
+html[data-theme="glass"] .manual-sale {
+  background: linear-gradient(150deg, rgba(255,255,255,0.82), rgba(255,255,255,0.7));
+  border: 1px solid rgba(255,255,255,0.85);
+  backdrop-filter: blur(22px) saturate(1.35) brightness(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35) brightness(1.04);
+  color: #172026;
+}
+html[data-theme="glass"] .workspace-metrics span,
+html[data-theme="glass"] .frequent-strip > strong,
+html[data-theme="glass"] .product-count { color: #475569; }
+html[data-theme="glass"] .workspace-metrics strong { color: #0f172a; }
+
+/* Cart: near-solid frosted white, dark ink everywhere */
+html[data-theme="glass"] .cart-panel {
+  background: linear-gradient(160deg, rgba(255,255,255,0.94), rgba(255,255,255,0.88));
+  border: 1px solid rgba(15,23,42,0.1);
+  box-shadow: 0 22px 52px rgba(15,23,42,0.14), inset 0 1px 0 #fff;
+  backdrop-filter: blur(24px) saturate(1.25);
+  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  color: #0f172a;
+}
+html[data-theme="glass"] .cart-panel header strong { color: #0f172a; }
+html[data-theme="glass"] .cart-line {
+  background: rgba(255,255,255,0.96);
+  border: 1px solid rgba(15,23,42,0.09);
+  box-shadow: 0 4px 14px rgba(15,23,42,0.05), inset 0 1px 0 #fff;
+  color: #0f172a;
+}
+html[data-theme="glass"] .cart-line .line-copy strong { color: #0f172a; }
+html[data-theme="glass"] .cart-line .line-copy small,
+html[data-theme="glass"] .cart-line .line-copy span { color: #475569; }
+html[data-theme="glass"] .cart-line > strong { color: #0f172a; font-size: 1.02rem; }
+html[data-theme="glass"] .qty-stepper {
+  background: #fff;
+  border: 1px solid rgba(15,23,42,0.14);
+  border-radius: 999px;
+}
+html[data-theme="glass"] .qty-stepper button { color: #0f172a; font-weight: 850; }
+html[data-theme="glass"] .qty-stepper input,
+html[data-theme="glass"] .qty-stepper span { color: #0f172a; font-weight: 850; }
+html[data-theme="glass"] .discount-field {
+  background: rgba(255,255,255,0.92);
+  border: 1px solid rgba(15,23,42,0.09);
+  color: #0f172a;
+}
+html[data-theme="glass"] .discount-field label,
+html[data-theme="glass"] .discount-field > span { color: #334155; font-weight: 800; }
+html[data-theme="glass"] .cart-totals {
+  background: rgba(255,255,255,0.94);
+  border-top: 1px solid rgba(15,23,42,0.1);
+  color: #0f172a;
+}
+html[data-theme="glass"] .cart-totals > div,
+html[data-theme="glass"] .cart-totals span { color: #334155; }
+html[data-theme="glass"] .cart-totals strong { color: #0f172a; }
+html[data-theme="glass"] .grand-total,
+html[data-theme="glass"] .grand-total span,
+html[data-theme="glass"] .grand-total strong { color: #0f172a; font-weight: 900; }
+
+/* Primary/pay: solid teal->blue only, white text always clear */
+html[data-theme="glass"] .pay-action,
+html[data-theme="glass"] .admin-primary,
+html[data-theme="glass"] .complete-payment,
+html[data-theme="glass"] .product-add-cta,
+html[data-theme="glass"] .theme-toggle button.active {
+  background: linear-gradient(135deg, #0b6e63, #1e40af);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(2,8,23,0.35);
+  box-shadow: 0 14px 32px rgba(11,110,99,0.32), inset 0 1px 0 rgba(255,255,255,0.5);
+}
+html[data-theme="glass"] .pay-action *,
+html[data-theme="glass"] .complete-payment *,
+html[data-theme="glass"] .product-add-cta * { color: #fff; }
+html[data-theme="glass"] .pay-action kbd {
+  background: rgba(255,255,255,0.22);
+  border: 1px solid rgba(255,255,255,0.45);
+  color: #fff;
+  opacity: 1;
+}
+
+/* Tiles/inputs/pills: higher opacity, calmer */
+html[data-theme="glass"] .product-tile {
+  background: linear-gradient(155deg, rgba(255,255,255,0.88), rgba(255,255,255,0.78));
+  border: 1px solid rgba(255,255,255,0.9);
+  color: #172026;
+}
+html[data-theme="glass"] input,
+html[data-theme="glass"] select,
+html[data-theme="glass"] textarea,
+html[data-theme="glass"] .search-field,
+html[data-theme="glass"] .code-field {
+  background: rgba(255,255,255,0.92);
+  border: 1px solid rgba(15,23,42,0.12);
+  color: #0f172a;
+}
+html[data-theme="glass"] .preset-select,
+html[data-theme="glass"] .status-pill,
+html[data-theme="glass"] .icon-toggle,
+html[data-theme="glass"] .quick-calculator-trigger,
+html[data-theme="glass"] .language-toggle,
+html[data-theme="glass"] .theme-toggle {
+  background: rgba(255,255,255,0.84);
+  border: 1px solid rgba(255,255,255,0.9);
+  color: #172026;
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+}
+html[data-theme="glass"] .topbar {
+  background: linear-gradient(135deg, rgba(255,255,255,0.72), rgba(255,255,255,0.56));
+  backdrop-filter: blur(24px) saturate(1.4) brightness(1.05);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4) brightness(1.05);
+}
+html[data-theme="glass"] .side-nav {
+  background: linear-gradient(170deg, rgba(13,34,54,0.86), rgba(8,16,34,0.9));
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+}
+html[data-theme="glass"] .payment-modal,
+html[data-theme="glass"] .scanner-modal,
+html[data-theme="glass"] .quick-calculator {
+  background: linear-gradient(155deg, rgba(255,255,255,0.94), rgba(255,255,255,0.88));
+  backdrop-filter: blur(26px) saturate(1.35);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  color: #0f172a;
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .mobile-checkout-actions {
+    background: rgba(255,255,255,0.94);
+    border: 1px solid rgba(15,23,42,0.1);
+    backdrop-filter: blur(22px) saturate(1.3);
+    -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  }
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .mobile-checkout-actions .pay-action { font-size: 0.86rem; padding: 0 6px; }
+  html[data-theme="glass"] .mobile-checkout-actions .pay-action .primary-action-copy { gap: 5px; }
+}
