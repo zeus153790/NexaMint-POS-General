@@ -71,6 +71,7 @@ import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
 import { createTranslator, type StringKey } from "./i18n/strings";
 import { LanguageToggle } from "./components/LanguageToggle";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { PanelErrorBoundary } from "./components/PanelErrorBoundary";
 
 const OwnerAdminPanel = lazy(async () => ({ default: (await import("./components/OwnerAdminPanel")).OwnerAdminPanel }));
@@ -269,7 +270,7 @@ function OnlineStatus({
       title={lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : undefined}
     >
       <Icon size={16} />
-      {effectiveOnline ? t("common.online") : t("common.offline")}
+      <span className="status-pill-label">{effectiveOnline ? t("common.online") : t("common.offline")}</span>
       {effectiveOnline && realtimeMode ? (
         <small className="status-pill-synced">
           {realtimeMode === "live" ? t("common.live") : t("common.polling")}
@@ -1100,7 +1101,7 @@ function App() {
           <div className="brand-mark">
             <ReceiptText size={24} />
           </div>
-          <div>
+          <div className="brand-copy">
             <strong>NexaMint POS</strong>
             <span>{storeName} · {cashierName}</span>
           </div>
@@ -1131,6 +1132,7 @@ function App() {
           )}
 
           <LanguageToggle />
+          <ThemeToggle />
           <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} realtimeMode={sessionRole === "super_admin" ? undefined : realtimeMode} />
 
           <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>
@@ -1139,7 +1141,7 @@ function App() {
           </button>
 
           <button
-            className={`icon-toggle ${forceOffline ? "active" : ""}`}
+            className={`icon-toggle offline-toggle ${forceOffline ? "active" : ""}`}
             type="button"
             onClick={() => setForceOffline(!forceOffline)}
             title={t("app.toggleOfflineMode")} aria-label={t("app.toggleOfflineMode")}
