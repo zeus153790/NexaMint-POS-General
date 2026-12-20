@@ -57,7 +57,9 @@ describe("products stat cards", () => {
   });
 
   it("never truncates stat money with an ellipsis in the final cascade", () => {
-    const tail = globalCss.slice(globalCss.lastIndexOf("Products stat cards"));
+    const start = globalCss.lastIndexOf("Products stat cards");
+    const end = globalCss.indexOf("Liquid glass theme", start);
+    const tail = globalCss.slice(start, end === -1 ? undefined : end);
     expect(tail).toContain(".manager-summary strong");
     expect(tail).toContain("overflow-wrap: anywhere");
     expect(tail).toContain("text-overflow: clip");
