@@ -363,6 +363,8 @@ export interface Product {
   variants?: ProductVariant[];
   lots?: StockLot[];
   color: string;
+  /** False = retired/archived: hidden from sell grid/search, history kept. */
+  isActive?: boolean;
 }
 
 export interface CreateProductInput {

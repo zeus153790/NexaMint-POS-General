@@ -1,5 +1,6 @@
 import { isSupabaseUuid } from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
+import { unifiedExpenseTotals, type UnifiedExpenseTotals } from "../utils/expenseTotals";
 import type {
   BusinessTarget,
   BusinessCalculation,
@@ -495,4 +496,36 @@ export async function saveBusinessCalculation(
     notes_value: input.notes ?? null
   });
   return error ? { error: error.message } : { data: data as string };
+}
+
+/**
+ * Unified expense deduction (accrual + legacy - other income), the same
+ * source Finances P&L uses. Requires the U1 migration; callers fall back
+ * to getFinancialProfitLoss pre-migration.
+ */
+export async function getUnifiedExpenseTotals(
+  storeId: string,
+  startDate: string,
+  endDate: string,
+  branchId?: string
+): Promise<ServiceResult<UnifiedExpenseTotals>> {
+  const unavailable = ready(storeId);
+  if (unavailable) return { skippedReason: unavailable };
+  const { data, error } = await supabase!.rpc("get_unified_expense_totals", {
+    target_store_id: storeId,
+    start_date: startDate,
+    end_date: endDate,
+    target_branch_id: branchId && isSupabaseUuid(branchId) ? branchId : null
+  });
+  if (error) return { error: error.message };
+  const row = ((data ?? []) as Array<Record<string, number | string>>)[0];
+  if (!row) return { error: "Unified expense totals returned no data." };
+  return {
+    data: unifiedExpenseTotals({
+      legacyOperating: numberValue(row.legacy_operating),
+      accrualOperating: numberValue(row.accrual_operating),
+      accrualOther: numberValue(row.accrual_other),
+      otherIncome: numberValue(row.other_income)
+    })
+  };
 }

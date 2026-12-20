@@ -17,6 +17,7 @@ interface ProductRow {
   low_stock_threshold: number | string;
   tracking_modes: string[] | null;
   custom_fields: { color?: string; category?: string; unitLabel?: string; shelfCode?: string } | null;
+  is_active?: boolean | null;
 }
 
 interface InventoryMovementRow {
@@ -188,7 +189,8 @@ function mapProduct(row: ProductRow): Product {
     trackingModes: (row.tracking_modes?.length ? row.tracking_modes : ["simple"]) as Product["trackingModes"],
     unitLabel: row.custom_fields?.unitLabel ?? "pcs",
     shelfCode: row.custom_fields?.shelfCode ?? undefined,
-    color: row.custom_fields?.color ?? "#0f766e"
+    color: row.custom_fields?.color ?? "#0f766e",
+    isActive: row.is_active ?? true
   };
 }
 
@@ -603,4 +605,37 @@ export async function listStoreActivity(
   });
 
   return { activity: { salesLedger, inventoryMovements, truncated: salesResult.truncated || movementsResult.truncated } };
+}
+
+/** Retire (isActive=false) or restore a product. Owner RPC, U1 migration. */
+export async function setProductActiveInSupabase(
+  storeId: string,
+  productId: string,
+  isActive: boolean
+): Promise<{ error?: string; skippedReason?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Supabase is not configured." };
+  }
+  if (!isSupabaseUuid(storeId) || !isSupabaseUuid(productId)) {
+    return { skippedReason: "Product has no Supabase store or UUID id yet." };
+  }
+  const { error } = await supabase.rpc("set_product_active", {
+    target_store_id: storeId,
+    target_product_id: productId,
+    product_is_active: isActive
+  });
+  return error ? { error: error.message } : {};
+}
+
+/** Retired products for the owner restore list. Owner RPC, U1 migration. */
+export async function listRetiredProducts(storeId: string, branchId?: string): Promise<CatalogResult> {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { products: [] };
+  }
+  const { data, error } = await supabase.rpc("list_retired_products", {
+    target_store_id: storeId,
+    target_branch_id: branchId && isSupabaseUuid(branchId) ? branchId : null
+  });
+  if (error) return { error: error.message };
+  return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
 }

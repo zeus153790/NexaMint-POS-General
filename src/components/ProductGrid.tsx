@@ -89,6 +89,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
   const filteredProducts = useMemo(() => {
     const normalized = search.trim().toLowerCase();
     return products.filter((product) => {
+      if (product.isActive === false) return false;
       const matchesCounter = activeCounterId === "all" || product.counterId === activeCounterId;
       const matchesSearch =
         !normalized ||

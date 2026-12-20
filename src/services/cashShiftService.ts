@@ -267,3 +267,58 @@ export async function reverseCashDrawerExpense(
     expectedCash: row ? Number(row.expected_cash) : undefined
   };
 }
+
+export interface CashDrawerCashIn {
+  id: string;
+  amount: number;
+  description: string;
+  reference?: string;
+  note?: string;
+  createdAt: string;
+}
+
+/** Manager cash-in (float/change added mid-shift). U1 migration RPC. */
+export async function recordCashDrawerCashIn(
+  storeId: string,
+  terminalToken: string,
+  input: { amount: number; description: string; reference?: string; note?: string }
+) {
+  if (unsupported(storeId, terminalToken) || !terminalToken.trim()) {
+    return { skippedReason: "A connected manager terminal and open cash shift are required for cash in." };
+  }
+  if (!input.description.trim() || !Number.isFinite(input.amount) || input.amount <= 0) {
+    return { error: "Enter a cash-in reason and amount greater than zero." };
+  }
+  const { data, error } = await supabase!.rpc("record_terminal_cash_in", {
+    target_store_id: storeId,
+    terminal_token: terminalToken,
+    cash_in_amount: input.amount,
+    cash_in_description: input.description.trim(),
+    cash_in_reference: input.reference?.trim() || null,
+    cash_in_note: input.note?.trim() || null
+  });
+  if (error) return { error: error.message };
+  const row = (Array.isArray(data) ? data[0] : data) as { event_id: string; expected_cash: number | string } | null;
+  return { eventId: row?.event_id, expectedCash: row ? Number(row.expected_cash) : undefined };
+}
+
+export async function listCashDrawerCashIns(storeId: string, terminalToken: string) {
+  if (unsupported(storeId, terminalToken)) {
+    return { skippedReason: "A connected manager terminal and open cash shift are required for cash in." };
+  }
+  const { data, error } = await supabase!.rpc("list_terminal_cash_ins", {
+    target_store_id: storeId,
+    terminal_token: terminalToken
+  });
+  if (error) return { error: error.message };
+  return {
+    cashIns: ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      amount: Number(row.amount ?? 0),
+      description: String(row.description ?? ""),
+      reference: typeof row.reference === "string" ? row.reference : undefined,
+      note: typeof row.note === "string" ? row.note : undefined,
+      createdAt: String(row.created_at ?? "")
+    })) as CashDrawerCashIn[]
+  };
+}

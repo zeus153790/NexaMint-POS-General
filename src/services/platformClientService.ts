@@ -165,17 +165,50 @@ export async function updatePlatformClientModules(client: ClientAccount, modules
   }
 
   const supported = supportedModules(modules);
+  const previous = supportedModules(client.modules);
+
+  // Atomic path (U1 migration): platform_clients + store_modules change in
+  // one database transaction, so a failure can never leave zero modules.
+  const { error: rpcError } = await supabase.rpc("update_platform_client_modules", {
+    target_client_id: client.id,
+    module_keys: supported
+  });
+  if (!rpcError) {
+    return {};
+  }
+  const rpcMissing =
+    rpcError.code === "PGRST202" ||
+    /could not find the function|function .* does not exist|schema cache/i.test(rpcError.message ?? "");
+  if (!rpcMissing) {
+    return { error: rpcError.message };
+  }
+
+  // Pre-migration fallback: old three-step sequence, but every failure
+  // rolls back to the previous module set instead of stranding the shop.
+  const rollback = async () => {
+    await supabase!
+      .from("platform_clients")
+      .update({ modules: previous, updated_at: new Date().toISOString() })
+      .eq("id", client.id);
+    await supabase!.from("store_modules").delete().eq("store_id", client.storeId);
+    if (previous.length) {
+      await supabase!.from("store_modules").insert(
+        previous.map((moduleKey) => ({ store_id: client.storeId, module_key: moduleKey, is_enabled: true }))
+      );
+    }
+  };
+
   const { error: clientError } = await supabase
     .from("platform_clients")
     .update({ modules: supported, updated_at: new Date().toISOString() })
     .eq("id", client.id);
-
   if (clientError) {
     return { error: clientError.message };
   }
 
   const { error: deleteError } = await supabase.from("store_modules").delete().eq("store_id", client.storeId);
   if (deleteError) {
+    await rollback();
     return { error: deleteError.message };
   }
 
@@ -186,8 +219,8 @@ export async function updatePlatformClientModules(client: ClientAccount, modules
       is_enabled: true
     }))
   );
-
   if (insertError) {
+    await rollback();
     return { error: insertError.message };
   }
 

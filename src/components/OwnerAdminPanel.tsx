@@ -24,6 +24,7 @@ import {
   updatePlatformClientStatus
 } from "../services/platformClientService";
 import { usePOSStore } from "../stores/posStore";
+import { useT } from "../i18n/language";
 import type { ClientAccount, PosModule } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { isWeakPin } from "../lib/pinPolicy";
@@ -52,6 +53,7 @@ function createInitialForm() {
 }
 
 export function OwnerAdminPanel() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const createClient = usePOSStore((state) => state.createClient);
@@ -164,13 +166,21 @@ export function OwnerAdminPanel() {
   useLiveRefresh(useCallback(() => refreshClients(true), [refreshClients]), { intervalMs: 60000, runImmediately: false });
 
   const toggleClientModule = async (client: ClientAccount, module: PosModule) => {
+    const previousModules = client.modules;
     const nextModules = client.modules.includes(module)
       ? client.modules.filter((item) => item !== module)
       : [...client.modules, module];
     updateClientModules(client.id, nextModules);
     const result = await updatePlatformClientModules(client, nextModules);
     if (result.error || result.skippedReason) {
-      setProvisionNote(result.error ?? result.skippedReason ?? "");
+      // Roll the optimistic toggle back: UI must never show modules the
+      // server did not accept.
+      updateClientModules(client.id, previousModules);
+      setProvisionNote(
+        result.error
+          ? t("platform.modulesRolledBack", { message: result.error })
+          : result.skippedReason ?? ""
+      );
     } else {
       setProvisionNote("Client modules updated in Supabase.");
     }
@@ -181,6 +191,7 @@ export function OwnerAdminPanel() {
     toggleClientActive(client.id);
     const result = await updatePlatformClientStatus(client, nextActive);
     if (result.error || result.skippedReason) {
+      toggleClientActive(client.id);
       setProvisionNote(result.error ?? result.skippedReason ?? "");
     } else {
       setProvisionNote(`${client.businessName} ${nextActive ? "activated" : "deactivated"} in Supabase.`);

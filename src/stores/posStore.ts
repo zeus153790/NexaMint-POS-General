@@ -98,6 +98,7 @@ interface POSState {
   setForceOffline: (forceOffline: boolean) => void;
   createProduct: (input: CreateProductInput) => Product;
   updateProduct: (productId: string, input: UpdateProductInput) => Product | undefined;
+  setProductActive: (productId: string, isActive: boolean) => Product | undefined;
   adjustStock: (productId: string, quantityChange: number, reason?: string) => InventoryMovement | undefined;
   receiveStock: (
     productId: string,
@@ -1205,6 +1206,30 @@ export const usePOSStore = create<POSState>()(
 
         return updatedProduct;
       },
+      setProductActive: (productId, isActive) => {
+        let updatedProduct: Product | undefined;
+        set((state) => {
+          const activeTenant = currentTenantInventory(state);
+          const products = state.products.map((product) => {
+            if (product.id !== productId) return product;
+            updatedProduct = { ...product, isActive };
+            return updatedProduct;
+          });
+          if (!updatedProduct) return {};
+          return {
+            products,
+            tenantInventory: {
+              ...activeTenant.tenantInventory,
+              [activeTenant.tenantId]: {
+                products,
+                inventoryMovements: state.inventoryMovements,
+                salesLedger: state.salesLedger
+              }
+            }
+          };
+        });
+        return updatedProduct;
+      },
       adjustStock: (productId, quantityChange, reason) => {
         const amount = boundedNumber(quantityChange);
         const currentProduct = get().products.find((product) => product.id === productId);
@@ -1448,6 +1473,7 @@ export const usePOSStore = create<POSState>()(
         }
         const allowVariants = state.enabledModules.includes("variants");
         const product = state.products.find((item) => {
+          if (item.isActive === false) return false;
           const variantMatch = allowVariants && item.variants?.some(
             (variant) => scannedCodeMatches(variant.barcode, candidates) || scannedCodeMatches(variant.sku, candidates)
           );
