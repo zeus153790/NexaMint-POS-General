@@ -10,13 +10,19 @@ import {
   visibleProducts
 } from "../utils/productGridWindow";
 import { normalizeScannedCode } from "../utils/scanner";
+import { firstAddableMatch, rankProductMatches } from "../utils/productSearch";
+import {
+  frequentStripProducts,
+  loadFrequentCounts,
+  type FrequentCounts
+} from "../utils/frequentProducts";
 import { useT } from "../i18n/language";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
 }
 
-function ProductTile({ product }: { product: Product }) {
+function ProductTile({ product, isFirstMatch = false }: { product: Product; isFirstMatch?: boolean }) {
   const t = useT();
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
   const outOfStock = product.stock <= 0;
@@ -29,7 +35,7 @@ function ProductTile({ product }: { product: Product }) {
     .toUpperCase();
 
   return (
-    <article className="product-tile">
+    <article className={isFirstMatch ? "product-tile first-match" : "product-tile"}>
       <button
         className="product-main"
         type="button"
@@ -74,7 +80,18 @@ export function ProductGrid({ onScan }: ProductGridProps) {
   const search = usePOSStore((state) => state.search);
   const setSearch = usePOSStore((state) => state.setSearch);
   const addManualItem = usePOSStore((state) => state.addManualItem);
+  const addProductToCart = usePOSStore((state) => state.addProductToCart);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
   const enabledModules = usePOSStore((state) => state.enabledModules);
+  const [frequentCounts, setFrequentCounts] = useState<FrequentCounts>(() =>
+    loadFrequentCounts(activeClientId)
+  );
+  useEffect(() => {
+    const refresh = () => setFrequentCounts(loadFrequentCounts(activeClientId));
+    refresh();
+    window.addEventListener("nexamint:frequent-changed", refresh);
+    return () => window.removeEventListener("nexamint:frequent-changed", refresh);
+  }, [activeClientId]);
   const activeCounter = activeCounterId === "all" ? counters[0]?.id ?? "general" : activeCounterId;
 
   // Render cap: only the first page of tiles becomes DOM nodes so a
@@ -87,20 +104,24 @@ export function ProductGrid({ onScan }: ProductGridProps) {
   }, [activeCounterId, search]);
 
   const filteredProducts = useMemo(() => {
-    const normalized = search.trim().toLowerCase();
-    return products.filter((product) => {
-      if (product.isActive === false) return false;
-      const matchesCounter = activeCounterId === "all" || product.counterId === activeCounterId;
-      const matchesSearch =
-        !normalized ||
-        product.name.toLowerCase().includes(normalized) ||
-        product.nameMm?.toLowerCase().includes(normalized) ||
-        product.sku.toLowerCase().includes(normalized) ||
-        product.barcode?.toLowerCase().includes(normalized) ||
-        product.qrCode?.toLowerCase().includes(normalized);
-      return matchesCounter && matchesSearch;
-    });
+    const counterProducts = products.filter(
+      (product) => activeCounterId === "all" || product.counterId === activeCounterId
+    );
+    return rankProductMatches(counterProducts, search);
   }, [activeCounterId, products, search]);
+  const enterMatch = useMemo(() => firstAddableMatch(filteredProducts, search), [filteredProducts, search]);
+  const frequentProducts = useMemo(
+    () =>
+      search.trim()
+        ? []
+        : frequentStripProducts(
+            products.filter(
+              (product) => activeCounterId === "all" || product.counterId === activeCounterId
+            ),
+            frequentCounts
+          ),
+    [activeCounterId, frequentCounts, products, search]
+  );
 
   const submitManualItem = () => {
     const price = Number(manualPrice);
@@ -131,6 +152,12 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             data-cashier-search
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && enterMatch) {
+                event.preventDefault();
+                addProductToCart(enterMatch);
+              }
+            }}
             placeholder={t("sell.searchPlaceholder")}
           />
           <kbd className="search-shortcut-hint" aria-hidden="true">
@@ -157,6 +184,24 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           </label>
         )}
       </div>
+
+      {enterMatch && (
+        <p className="enter-adds-hint">{t("sell.enterAdds", { name: enterMatch.name })}</p>
+      )}
+
+      {frequentProducts.length > 0 && (
+        <section className="frequent-strip" aria-label={t("sell.frequent")}>
+          <strong>{t("sell.frequent")}</strong>
+          <div className="frequent-chips">
+            {frequentProducts.map((product) => (
+              <button key={product.id} type="button" onClick={() => addProductToCart(product)}>
+                <span>{product.name}</span>
+                <strong>{formatMoney(product.price)}</strong>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {enabledModules.includes("counters") && (
         <div className="counter-tabs">
@@ -237,7 +282,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
 
       <div className="product-grid">
         {visibleProducts(filteredProducts, visibleLimit).map((product) => (
-          <ProductTile key={product.id} product={product} />
+          <ProductTile key={product.id} product={product} isFirstMatch={product.id === enterMatch?.id} />
         ))}
       </div>
 

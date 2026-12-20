@@ -5,8 +5,15 @@ const STORAGE_PREFIX = "nexamint-pos-receipt-settings:";
 export const defaultPrinterSettings: PrinterSettings = {
   printerType: "browser",
   paperWidth: "80mm",
-  receiptFooter: "Thank you. Please come again."
+  receiptFooter: "Thank you. Please come again.",
+  logoText: "",
+  shopAddress: "",
+  shopPhone: ""
 };
+
+function optionalText(value: unknown, maxLength: number): string {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
 
 function storageKey(storeId: string) {
   return `${STORAGE_PREFIX}${storeId}`;
@@ -38,7 +45,10 @@ export function getReceiptSettings(storeId?: string): PrinterSettings {
       receiptFooter:
         typeof saved.receiptFooter === "string" && saved.receiptFooter.trim()
           ? saved.receiptFooter.trim().slice(0, 180)
-          : defaultPrinterSettings.receiptFooter
+          : defaultPrinterSettings.receiptFooter,
+      logoText: optionalText(saved.logoText, 60),
+      shopAddress: optionalText(saved.shopAddress, 180),
+      shopPhone: optionalText(saved.shopPhone, 40)
     };
   } catch {
     return { ...defaultPrinterSettings };

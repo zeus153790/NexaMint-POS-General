@@ -47,7 +47,8 @@ describe("dictionary completeness", () => {
       "lock.adminPassword",
       "lock.adminPin",
       "pay.thermalPrint",
-      "sync.backend"
+      "sync.backend",
+      "cart.discountPercent" // "%" symbol is identical in both languages
     ]);
     for (const key of enKeys) {
       if (sharedTerms.has(key)) continue;

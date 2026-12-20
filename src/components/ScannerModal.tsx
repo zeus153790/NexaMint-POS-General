@@ -12,6 +12,13 @@ import { ScanCooldownSetting } from "./ScanCooldownSetting";
 import { createTranslator, type Translator } from "../i18n/strings";
 import { useLanguageStore, useT } from "../i18n/language";
 
+export interface ScannerCartSummary {
+  itemCount: number;
+  totalLabel: string;
+  lastItemName?: string;
+  lastItemQuantity?: string;
+}
+
 interface ScannerModalProps {
   open: boolean;
   onClose: () => void;
@@ -20,6 +27,8 @@ interface ScannerModalProps {
   manualPlaceholder?: string;
   manualActionLabel?: string;
   continuous?: boolean;
+  /** Sell-screen cart strip so the cashier sees the running sale without closing the scanner. */
+  cartSummary?: ScannerCartSummary;
 }
 
 type BarcodeDetectorResult = {
@@ -104,7 +113,8 @@ export function ScannerModal({
   title,
   manualPlaceholder,
   manualActionLabel,
-  continuous = false
+  continuous = false,
+  cartSummary
 }: ScannerModalProps) {
   const t = useT();
   const heading = title ?? t("scanner.title");
@@ -488,6 +498,21 @@ export function ScannerModal({
             </div>
           )}
         </div>
+        {cartSummary && (
+          <div className="scanner-cart-strip" role="status">
+            <strong>
+              {t("scanner.cartStrip", { count: cartSummary.itemCount, total: cartSummary.totalLabel })}
+            </strong>
+            {cartSummary.lastItemName && (
+              <span>
+                {t("scanner.lastItem", {
+                  name: cartSummary.lastItemName,
+                  quantity: cartSummary.lastItemQuantity ?? "1"
+                })}
+              </span>
+            )}
+          </div>
+        )}
         {error && <p className="scanner-error">{error}</p>}
         {continuous && !error && showSameItemHint && (
           <p className="scanner-error scanner-same-item-hint" role="status">

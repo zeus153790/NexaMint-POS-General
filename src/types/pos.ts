@@ -602,6 +602,12 @@ export interface POSTransaction {
   /** Bound to the terminal branch before the transaction enters the offline queue. */
   branchId?: string;
   branchName?: string;
+  /** Receipt header snapshot at sale time (branch address/phone when known). */
+  branchAddress?: string;
+  branchPhone?: string;
+  /** Manager discount approval token (U2); consumed server-side on sync. */
+  discountApprovalToken?: string;
+  discountApprovedBy?: string;
   /** Set by the terminal, then verified against the store's shift on sync. */
   cashierMemberId?: string;
   cashShiftId?: string;
@@ -618,4 +624,8 @@ export interface PrinterSettings {
   printerType: "browser" | "escpos_serial";
   paperWidth: "58mm" | "80mm";
   receiptFooter: string;
+  /** Receipt header text lines, device-local like the footer (U2). */
+  logoText?: string;
+  shopAddress?: string;
+  shopPhone?: string;
 }

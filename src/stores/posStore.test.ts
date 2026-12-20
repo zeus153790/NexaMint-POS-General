@@ -1146,3 +1146,124 @@ describe("cart persistence across power cut (Batch S3)", () => {
     expect(restoredCart("cart")).toEqual([]);
   });
 });
+
+describe("cart survives lock (U2)", () => {
+  const makeClient = () =>
+    usePOSStore.getState().createClient({
+      businessName: "Lock Shop",
+      ownerName: "Owner",
+      ownerEmail: "owner@lock.test",
+      plan: "starter",
+      presetId: defaultPreset.id,
+      modules: defaultPreset.modules,
+      monthlyPrice: 70000,
+      setupFee: 100000,
+      trialDays: 30,
+      cashierPin: "1234"
+    });
+  const line = {
+    lineId: "l1",
+    productId: "p1",
+    productName: "Rice",
+    sku: "RICE",
+    counterId: "food",
+    unitPrice: 1000,
+    unitCost: 700,
+    quantity: 2,
+    roundNumber: 1
+  };
+
+  it("hides the cart while locked and restores it for the same cashier only", () => {
+    const client = makeClient();
+    usePOSStore.setState({
+      isUnlocked: true,
+      sessionRole: "client",
+      cart: [line],
+      cartOwnerKey: "cashier:member-1",
+      discount: 500
+    });
+    usePOSStore.getState().lockTerminal();
+    const locked = usePOSStore.getState();
+    expect(locked.isUnlocked).toBe(false);
+    expect(locked.cart).toEqual([]);
+    expect(locked.discount).toBe(0);
+    expect(locked.lockedCart?.items).toHaveLength(1);
+    expect(locked.lockedCart?.items[0].unitCost).toBeUndefined();
+
+    // Owner visit: cart stays hidden, not destroyed, owner starts empty.
+    expect(usePOSStore.getState().unlockShopOwnerSession(client.id)).toBe(true);
+    expect(usePOSStore.getState().cart).toEqual([]);
+    expect(usePOSStore.getState().lockedCart?.items).toHaveLength(1);
+    usePOSStore.getState().lockTerminal();
+
+    // Same cashier: the sale comes back, discount does not.
+    expect(usePOSStore.getState().unlockVerifiedClientSession(client.id, "member-1")).toBe(true);
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(usePOSStore.getState().cart[0].quantity).toBe(2);
+    expect(usePOSStore.getState().discount).toBe(0);
+    expect(usePOSStore.getState().lockedCart).toBeNull();
+  });
+
+  it("clears the hidden cart for a different cashier and on logout", () => {
+    const client = makeClient();
+    usePOSStore.setState({ isUnlocked: true, sessionRole: "client", cart: [line], cartOwnerKey: "cashier:member-1" });
+    usePOSStore.getState().lockTerminal();
+    expect(usePOSStore.getState().unlockVerifiedClientSession(client.id, "member-2")).toBe(true);
+    expect(usePOSStore.getState().cart).toEqual([]);
+    expect(usePOSStore.getState().lockedCart).toBeNull();
+
+    usePOSStore.setState({ cart: [line], cartOwnerKey: "cashier:member-2" });
+    usePOSStore.getState().lockTerminal({ clearLockedCart: true });
+    expect(usePOSStore.getState().lockedCart).toBeNull();
+    expect(usePOSStore.getState().cart).toEqual([]);
+  });
+
+  it("expires a hidden cart after 12 hours", () => {
+    const client = makeClient();
+    usePOSStore.setState({
+      lockedCart: {
+        items: [{ ...line, unitCost: undefined }],
+        ownerKey: "cashier:member-1",
+        savedAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString(),
+        activeOrderId: "",
+        activeOrderRound: 1
+      }
+    });
+    expect(usePOSStore.getState().unlockVerifiedClientSession(client.id, "member-1")).toBe(true);
+    expect(usePOSStore.getState().cart).toEqual([]);
+    expect(usePOSStore.getState().lockedCart).toBeNull();
+  });
+
+  it("keeps decimal quantities at 3dp and voids discount approval when raised past the approved max", () => {
+    makeClient();
+    const product = usePOSStore.getState().createProduct({
+      name: "Rice by kg",
+      sku: "RICE-KG",
+      counterId: defaultPreset.counters[0].id,
+      category: "General",
+      price: 4000,
+      cost: 3000,
+      stock: 50,
+      lowStockThreshold: 5,
+      trackingModes: ["simple"],
+      unitLabel: "kg"
+    });
+    usePOSStore.getState().addProductToCart(product);
+    const lineId = usePOSStore.getState().cart[0].lineId;
+    usePOSStore.getState().updateQuantity(lineId, 0.35);
+    expect(usePOSStore.getState().cart[0].quantity).toBe(0.35);
+    usePOSStore.getState().updateQuantity(lineId, 0.1 + 0.2);
+    expect(usePOSStore.getState().cart[0].quantity).toBe(0.3);
+
+    usePOSStore.getState().setDiscountApproval({
+      token: "approval-token",
+      managerName: "Manager",
+      maxDiscount: 500,
+      expiresAt: new Date(Date.now() + 60000).toISOString()
+    });
+    usePOSStore.getState().setDiscount(400);
+    expect(usePOSStore.getState().discountApproval?.maxDiscount).toBe(500);
+    usePOSStore.getState().setDiscount(600);
+    expect(usePOSStore.getState().discountApproval).toBeNull();
+  });
+});

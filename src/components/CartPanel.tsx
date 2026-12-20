@@ -8,6 +8,14 @@ import { printReceipt } from "../services/receiptPrinter";
 import { usePOSStore } from "../stores/posStore";
 import type { CartTotals } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import {
+  discountAmountForPercent,
+  formatQuantity,
+  parsePercentInput,
+  parseQuantityInput,
+  quantityStep
+} from "../utils/cartMath";
+import { approveTerminalDiscount, discountApprovalCovers } from "../services/discountApprovalService";
 import { useT } from "../i18n/language";
 
 interface CartPanelProps {
@@ -40,7 +48,65 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
       isSupabaseUuid(activeClient.storeId) &&
       cashierSession
   );
-  const canApplyDiscount = !isManagedCashier || cashierSession?.cashierRole === "manager";
+  const discountApproval = usePOSStore((state) => state.discountApproval);
+  const setDiscountApproval = usePOSStore((state) => state.setDiscountApproval);
+  const products = usePOSStore((state) => state.products);
+  // A non-manager cashier may enter a discount, but it only becomes
+  // payable with a manager PIN approval in place (U2); the server
+  // consumes the approval token on sync and rejects unapproved discounts.
+  const needsManagerApproval = isManagedCashier && cashierSession?.cashierRole !== "manager";
+  const approvalCovers = discountApprovalCovers(discountApproval, discount);
+  const [discountMode, setDiscountMode] = useState<"amount" | "percent">("amount");
+  const [percentText, setPercentText] = useState("");
+  const [managerPin, setManagerPin] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
+
+  // Percent mode keeps the amount in step with the cart: adding another
+  // item re-derives the whole-kyat discount from the same percent.
+  useEffect(() => {
+    if (discountMode !== "percent") return;
+    if (!percentText.trim()) {
+      if (discount !== 0) setDiscount(0);
+      return;
+    }
+    const percent = parsePercentInput(percentText);
+    if (percent === null) return;
+    const amount = discountAmountForPercent(totals.subtotal, percent);
+    if (amount !== discount) {
+      setDiscount(amount);
+    }
+  }, [discount, discountMode, percentText, setDiscount, totals.subtotal]);
+
+  const approveDiscount = async () => {
+    if (!activeClient?.storeId || !cashierSession?.token || !managerPin.trim() || discount <= 0) {
+      return;
+    }
+    setApprovalBusy(true);
+    setApprovalError("");
+    try {
+      const result = await approveTerminalDiscount(
+        activeClient.storeId,
+        cashierSession.token,
+        managerPin.trim(),
+        discount
+      );
+      if (result.approval) {
+        setDiscountApproval(result.approval);
+        setManagerPin("");
+      } else {
+        setApprovalError(
+          result.errorKind === "unavailable"
+            ? t("cart.discountApprovalUnavailable")
+            : t("cart.discountApprovalFailed")
+        );
+      }
+    } catch {
+      setApprovalError(t("cart.discountApprovalFailed"));
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
   // Reprint recovery: the last completed sale's receipt stays on this
   // terminal (printer jam after checkout used to be a dead end).
   const receiptStoreId = activeClient?.storeId ?? activeClientId;
@@ -63,12 +129,6 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
       );
     }
   };
-
-  useEffect(() => {
-    if (!canApplyDiscount && discount > 0) {
-      setDiscount(0);
-    }
-  }, [canApplyDiscount, discount, setDiscount]);
 
   return (
     <section className="cart-panel">
@@ -103,11 +163,51 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
               </span>
             </div>
             <div className="qty-stepper">
-              <button type="button" onClick={() => updateQuantity(item.lineId, item.quantity - 1)}>
+              <button
+                type="button"
+                aria-label="-"
+                onClick={() =>
+                  updateQuantity(
+                    item.lineId,
+                    item.quantity - quantityStep(products.find((product) => product.id === item.productId)?.unitLabel, item.quantity)
+                  )
+                }
+              >
                 <Minus size={14} />
               </button>
-              <span>{item.quantity}</span>
-              <button type="button" onClick={() => updateQuantity(item.lineId, item.quantity + 1)}>
+              <input
+                key={`${item.lineId}:${item.quantity}`}
+                className="qty-input"
+                inputMode="decimal"
+                defaultValue={formatQuantity(item.quantity)}
+                aria-label={t("cart.quantity")}
+                onBlur={(event) => {
+                  const parsed = parseQuantityInput(event.target.value);
+                  if (parsed === null) {
+                    event.target.value = formatQuantity(item.quantity);
+                    return;
+                  }
+                  updateQuantity(item.lineId, parsed);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.currentTarget.blur();
+                  } else if (event.key === "Escape") {
+                    event.currentTarget.value = formatQuantity(item.quantity);
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                aria-label="+"
+                onClick={() =>
+                  updateQuantity(
+                    item.lineId,
+                    item.quantity + quantityStep(products.find((product) => product.id === item.productId)?.unitLabel, item.quantity)
+                  )
+                }
+              >
                 <Plus size={14} />
               </button>
             </div>
@@ -119,20 +219,87 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
         ))}
       </div>
 
-      <label className="discount-field">
+      <div className="discount-field">
         <span>
           {t("cart.discount")}
-          {!canApplyDiscount && <ShieldCheck size={15} aria-label={t("cart.managerApprovalRequired")} />}
+          {needsManagerApproval && <ShieldCheck size={15} aria-label={t("cart.managerApprovalRequired")} />}
         </span>
-        <input
-          inputMode="numeric"
-          value={discount || ""}
-          onChange={(event) => setDiscount(Number(event.target.value) || 0)}
-          placeholder="0"
-          disabled={!canApplyDiscount}
-        />
-        {!canApplyDiscount && <small>{t("cart.managerPinForDiscount")}</small>}
-      </label>
+        <div className="discount-entry">
+          {discountMode === "amount" ? (
+            <input
+              inputMode="numeric"
+              value={discount || ""}
+              onChange={(event) => setDiscount(Number(event.target.value) || 0)}
+              placeholder="0"
+              aria-label={t("cart.discount")}
+            />
+          ) : (
+            <input
+              inputMode="decimal"
+              value={percentText}
+              onChange={(event) => setPercentText(event.target.value)}
+              placeholder="0"
+              aria-label={t("cart.discount")}
+            />
+          )}
+          <div className="discount-mode-toggle" role="group" aria-label={t("cart.discount")}>
+            <button
+              type="button"
+              className={discountMode === "amount" ? "active" : ""}
+              onClick={() => setDiscountMode("amount")}
+            >
+              {t("cart.discountAmount")}
+            </button>
+            <button
+              type="button"
+              className={discountMode === "percent" ? "active" : ""}
+              onClick={() => {
+                setPercentText(
+                  totals.subtotal > 0 && discount > 0
+                    ? String(Math.round((discount / totals.subtotal) * 1000) / 10)
+                    : ""
+                );
+                setDiscountMode("percent");
+              }}
+            >
+              {t("cart.discountPercent")}
+            </button>
+          </div>
+        </div>
+        {needsManagerApproval && discount > 0 && approvalCovers && (
+          <small className="discount-approved">
+            {t("cart.discountApprovedBy", { name: discountApproval?.managerName ?? "" })}
+          </small>
+        )}
+        {needsManagerApproval && discount > 0 && !approvalCovers && (
+          <div className="manager-pin-entry">
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              value={managerPin}
+              onChange={(event) => setManagerPin(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void approveDiscount();
+              }}
+              placeholder={t("cart.managerPin")}
+              aria-label={t("cart.managerPin")}
+              disabled={approvalBusy}
+            />
+            <button type="button" onClick={() => void approveDiscount()} disabled={approvalBusy || !managerPin.trim()}>
+              {t("cart.approveDiscount")}
+            </button>
+          </div>
+        )}
+        {needsManagerApproval && discount > 0 && !approvalCovers && !approvalError && (
+          <small>{t("cart.managerPinForDiscount")}</small>
+        )}
+        {approvalError && (
+          <small className="discount-approval-error" role="alert">
+            {approvalError}
+          </small>
+        )}
+      </div>
 
       <footer className="cart-totals">
         <div>

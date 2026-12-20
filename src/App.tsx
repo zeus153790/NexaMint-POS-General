@@ -637,7 +637,7 @@ function App() {
     (notice: "expired" | "revoked") => {
       clearCashierTerminalSession();
       setCashierSessionNotice(notice);
-      lockTerminal();
+      lockTerminal({ clearLockedCart: true });
       setActiveView("pos");
     },
     [lockTerminal]
@@ -807,7 +807,9 @@ function App() {
       // Idle locks, never logs out: branch/shift context is retained and
       // the same cashier PIN reopens the terminal.
       lockCashierTerminalSession();
-      lockTerminal();
+      lockTerminal({
+        ownerKey: terminalSession?.cashierId ? `cashier:${terminalSession.cashierId}` : undefined
+      });
       setActiveView("pos");
     };
 
@@ -1098,7 +1100,17 @@ function App() {
       }
       await signOutPlatformSession();
     }
-    lockTerminal();
+    // Lock hides the cart for the same identity; an admin lock clears the
+    // cashier session above, so its hidden cart goes too.
+    lockTerminal({
+      ownerKey:
+        sessionRole === "client" && terminalSession?.cashierId
+          ? `cashier:${terminalSession.cashierId}`
+          : sessionRole === "shop_owner"
+            ? `owner:${activeClientId}`
+            : undefined,
+      clearLockedCart: sessionRole === "super_admin"
+    });
     setActiveView("pos");
   };
 
@@ -1106,7 +1118,8 @@ function App() {
     clearRememberedOwnerWorkspace();
     clearCashierTerminalSession();
     await signOutPlatformSession();
-    lockTerminal();
+    // Logout is a handover: the hidden cart never passes to the next cashier.
+    lockTerminal({ clearLockedCart: true });
     setActiveView("pos");
   };
 
@@ -1330,7 +1343,19 @@ function App() {
 
       {visibleView === "pos" && scannerOpen && (
         <Suspense fallback={null}>
-          <ScannerModal open onClose={() => setScannerOpen(false)} onScan={handleScan} continuous />
+          <ScannerModal
+            open
+            onClose={() => setScannerOpen(false)}
+            onScan={handleScan}
+            continuous
+            cartSummary={{
+              itemCount: cart.reduce((sum, item) => sum + item.quantity, 0),
+              totalLabel: formatMoney(totals.total),
+              lastItemName: cart[cart.length - 1]?.productName,
+              lastItemQuantity:
+                cart.length > 0 ? String(Math.round(cart[cart.length - 1].quantity * 1000) / 1000) : undefined
+            }}
+          />
         </Suspense>
       )}
       {paymentOpen && (

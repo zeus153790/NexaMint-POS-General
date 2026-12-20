@@ -66,6 +66,7 @@ export function LockScreen() {
   const setStoreProfile = usePOSStore((state) => state.setStoreProfile);
   const unlockClientSession = usePOSStore((state) => state.unlockClientSession);
   const unlockVerifiedClientSession = usePOSStore((state) => state.unlockVerifiedClientSession);
+  const clearLockedCart = usePOSStore((state) => state.clearLockedCart);
   const unlockShopOwnerSession = usePOSStore((state) => state.unlockShopOwnerSession);
   const unlockAdmin = usePOSStore((state) => state.unlockAdmin);
   const demoAdminPin = usePOSStore((state) => state.demoAdminPin);
@@ -342,7 +343,7 @@ export function LockScreen() {
   };
 
   const finishCashierRestore = (session: CashierTerminalSession, taxRate: number) => {
-    if (!activeClient || !unlockVerifiedClientSession(activeClient.id)) {
+    if (!activeClient || !unlockVerifiedClientSession(activeClient.id, session.cashierId)) {
       return false;
     }
     // Unlocking resets checkout state; restore server/cached values after it.
@@ -494,6 +495,9 @@ export function LockScreen() {
   // retains the session and only asks for the same PIN again.
   const logoutCashier = () => {
     clearCashierTerminalSession();
+    // Logout hands the terminal over: a cart hidden by Lock is cleared,
+    // never restored for the next cashier.
+    clearLockedCart();
     setLockedSession(undefined);
     cashierRestoreAttemptRef.current = "";
     setPin("");
@@ -645,7 +649,7 @@ export function LockScreen() {
 
             // A cashier terminal gets an expiring restricted session and catalog,
             // never the owner's browser session or its cost data.
-            if (unlockVerifiedClientSession(clientId)) {
+            if (unlockVerifiedClientSession(clientId, result.cashierId)) {
               // Unlocking clears checkout state to prevent tenant leakage, so
               // restore the server-owned rate only after that reset.
               setTaxRate(checkoutResult.settings.taxRate);
