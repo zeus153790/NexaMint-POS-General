@@ -14,6 +14,7 @@ interface CustomerRow {
   credit_enabled?: boolean | null;
   credit_limit?: number | string | null;
   credit_balance?: number | string | null;
+  price_tier?: string | null;
   transaction_count: number | string | null;
   total_spent: number | string | null;
   last_purchase_at: string | null;
@@ -39,6 +40,7 @@ interface TerminalCustomerRow {
   credit_enabled?: boolean | null;
   credit_limit?: number | string | null;
   credit_balance?: number | string | null;
+  price_tier?: string | null;
 }
 
 export interface SaveCustomerInput {
@@ -68,6 +70,7 @@ function mapCustomer(row: CustomerRow): Customer {
     creditEnabled: row.credit_enabled === undefined || row.credit_enabled === null ? undefined : Boolean(row.credit_enabled),
     creditLimit: row.credit_limit === undefined || row.credit_limit === null ? undefined : Number(row.credit_limit),
     creditBalance: row.credit_balance === undefined || row.credit_balance === null ? undefined : Number(row.credit_balance),
+    priceTier: row.price_tier === "wholesale" ? "wholesale" : row.price_tier === "retail" ? "retail" : undefined,
     transactionCount: Number(row.transaction_count ?? 0),
     totalSpent: Number(row.total_spent ?? 0),
     lastPurchaseAt: row.last_purchase_at ?? undefined,
@@ -179,7 +182,8 @@ export async function listTerminalCustomers(storeId: string, terminalToken: stri
         phone: row.phone ?? undefined,
         creditEnabled: row.credit_enabled === undefined || row.credit_enabled === null ? undefined : Boolean(row.credit_enabled),
         creditLimit: row.credit_limit === undefined || row.credit_limit === null ? undefined : Number(row.credit_limit),
-        creditBalance: row.credit_balance === undefined || row.credit_balance === null ? undefined : Number(row.credit_balance)
+        creditBalance: row.credit_balance === undefined || row.credit_balance === null ? undefined : Number(row.credit_balance),
+        priceTier: row.price_tier === "wholesale" ? "wholesale" : row.price_tier === "retail" ? "retail" : undefined
       })
     )
   };

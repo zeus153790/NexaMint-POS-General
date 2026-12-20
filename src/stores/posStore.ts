@@ -27,6 +27,7 @@ import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary, fefoLots } from "../utils/exp
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 import { roundQuantity } from "../utils/cartMath";
 import { noteFrequentAdd } from "../utils/frequentProducts";
+import { hasPack, lineBaseQuantity, repriceCart, resolveUnitPrice, subscriptionAllowsOpen, type PriceTier } from "../utils/pricing";
 
 /**
  * Cart hidden by Lock/idle. The visible cart is always empty while locked;
@@ -92,6 +93,8 @@ interface POSState {
   activeOrderId: string;
   activeOrderRound: number;
   discount: number;
+  /** Retail/wholesale price tier for the current cart (U4b). */
+  priceTier: PriceTier;
   taxRate: number;
   forceOffline: boolean;
   /** Demo-only admin PIN, seeded at startup in demo mode. Never persisted. */
@@ -153,6 +156,8 @@ interface POSState {
     activity: Pick<TenantInventorySnapshot, "inventoryMovements" | "salesLedger"> & { truncated?: boolean }
   ) => void;
   addProductToCart: (product: Product, variant?: ProductVariant) => void;
+  addPackToCart: (product: Product) => void;
+  setPriceTier: (tier: PriceTier) => void;
   addManualItem: (name: string, price: number, counterId: string) => void;
   addByScannedCode: (code: string) => Product | undefined;
   updateQuantity: (lineId: string, quantity: number) => void;
@@ -518,6 +523,7 @@ function applyClient(
     activeOrderId: "",
     activeOrderRound: 1,
     discount: 0,
+    priceTier: "retail" as PriceTier,
     discountApproval: null
   };
 }
@@ -612,7 +618,7 @@ function canFulfillCart(products: Product[], cart: CartItem[], expiryOverridePro
       continue;
     }
 
-    productQuantities.set(line.productId, (productQuantities.get(line.productId) ?? 0) + line.quantity);
+    productQuantities.set(line.productId, (productQuantities.get(line.productId) ?? 0) + lineBaseQuantity(line));
     if (line.variantId) {
       variantQuantities.set(line.variantId, (variantQuantities.get(line.variantId) ?? 0) + line.quantity);
     }
@@ -639,12 +645,9 @@ export function canClientOpen(client: ClientAccount | undefined) {
   if (!client?.isActive) {
     return false;
   }
-
-  if (client.trialEndsAt && new Date(client.trialEndsAt).getTime() < Date.now()) {
-    return false;
-  }
-
-  return true;
+  // U4b billing: suspended/cancelled, or past period end + grace, cannot
+  // open. Absent billing fields (pre-migration) fall back to trial end.
+  return subscriptionAllowsOpen(client);
 }
 
 /**
@@ -686,6 +689,7 @@ function emptyPersistedSession(previous: Partial<POSState>) {
     activeOrderId: "",
     activeOrderRound: 1,
     discount: 0,
+    priceTier: "retail" as PriceTier,
     taxRate: 0,
     forceOffline: previous.forceOffline ?? false,
     demoAdminPin: "",
@@ -723,6 +727,7 @@ export const usePOSStore = create<POSState>()(
       activeOrderId: "",
       activeOrderRound: 1,
       discount: 0,
+    priceTier: "retail" as PriceTier,
       taxRate: 0,
       forceOffline: false,
       demoAdminPin: "",
@@ -1326,6 +1331,11 @@ export const usePOSStore = create<POSState>()(
           trackingModes: normalizedTrackingModes(input.trackingModes),
           unitLabel: input.unitLabel?.trim() || "pcs",
           shelfCode: input.shelfCode?.trim() || undefined,
+          wholesalePrice: input.wholesalePrice,
+          packLabel: input.packLabel?.trim() || undefined,
+          packSize: input.packSize,
+          packPrice: input.packPrice,
+          packBarcode: input.packBarcode?.trim() || undefined,
           color: input.color || productColor(`${name}-${sku}`)
         };
 
@@ -1379,6 +1389,11 @@ export const usePOSStore = create<POSState>()(
               trackingModes: normalizedTrackingModes(input.trackingModes),
               unitLabel: input.unitLabel?.trim() || "pcs",
               shelfCode: input.shelfCode?.trim() || undefined,
+              wholesalePrice: input.wholesalePrice,
+              packLabel: input.packLabel?.trim() || undefined,
+              packSize: input.packSize,
+              packPrice: input.packPrice,
+              packBarcode: input.packBarcode?.trim() || undefined,
               color: input.color || product.color
             };
             return updatedProduct;
@@ -1638,7 +1653,7 @@ export const usePOSStore = create<POSState>()(
           const availableStock = variant?.stock ?? sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id));
           const existingQuantity = state.cart
             .filter((item) => item.productId === product.id && item.variantId === variant?.id)
-            .reduce((sum, item) => sum + item.quantity, 0);
+            .reduce((sum, item) => sum + lineBaseQuantity(item), 0);
           if (availableStock <= existingQuantity) {
             return {};
           }
@@ -1660,7 +1675,7 @@ export const usePOSStore = create<POSState>()(
             productName: product.name,
             sku: variant?.sku ?? product.sku,
             counterId: product.counterId,
-            unitPrice: product.price + (variant?.priceDelta ?? 0),
+            unitPrice: resolveUnitPrice({ product, variant, tier: state.priceTier }),
             unitCost: product.cost,
             quantity: 1,
             roundNumber,
@@ -1672,6 +1687,42 @@ export const usePOSStore = create<POSState>()(
 
           return { cart: [...state.cart, newLine] };
         }),
+      addPackToCart: (product) =>
+        set((state) => {
+          if (!hasPack(product) || product.isActive === false) return {};
+          const roundNumber = state.activeOrderId ? state.activeOrderRound : 1;
+          const lineId = `${product.id}:pack${roundNumber > 1 ? `:round:${roundNumber}` : ""}`;
+          const existing = state.cart.find((item) => item.lineId === lineId);
+          const usedBase = state.cart
+            .filter((item) => item.productId === product.id)
+            .reduce((sum, item) => sum + lineBaseQuantity(item), 0);
+          if (usedBase + (product.packSize ?? 1) > sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id))) {
+            return {};
+          }
+          noteFrequentAdd(state.activeClientId, product.id);
+          if (existing) {
+            return { cart: state.cart.map((item) => item.lineId === lineId ? { ...item, quantity: item.quantity + 1 } : item) };
+          }
+          return {
+            cart: [...state.cart, {
+              lineId,
+              productId: product.id,
+              productName: product.name,
+              sku: product.packBarcode ?? product.sku,
+              counterId: product.counterId,
+              unitPrice: product.packPrice ?? 0,
+              unitCost: product.cost * (product.packSize ?? 1),
+              quantity: 1,
+              roundNumber,
+              unitType: "pack" as const,
+              packSize: product.packSize,
+              packLabel: product.packLabel ?? "Pack",
+              variantLabel: product.packLabel ?? "Pack"
+            }]
+          };
+        }),
+      setPriceTier: (tier) =>
+        set((state) => ({ priceTier: tier, cart: repriceCart(state.cart, state.products, tier) })),
       addManualItem: (name, price, counterId) =>
         set((state) => ({
           cart: [
@@ -1704,6 +1755,7 @@ export const usePOSStore = create<POSState>()(
             scannedCodeMatches(item.barcode, candidates) ||
             scannedCodeMatches(item.qrCode, candidates) ||
             scannedCodeMatches(item.sku, candidates) ||
+            scannedCodeMatches(item.packBarcode, candidates) ||
             variantMatch
           );
         });
@@ -1717,6 +1769,10 @@ export const usePOSStore = create<POSState>()(
               (item) => scannedCodeMatches(item.barcode, candidates) || scannedCodeMatches(item.sku, candidates)
             )
           : undefined;
+        if (!variant && hasPack(product) && scannedCodeMatches(product.packBarcode, candidates)) {
+          state.addPackToCart(product);
+          return product;
+        }
         state.addProductToCart(product, variant);
         return product;
       },
@@ -1732,7 +1788,7 @@ export const usePOSStore = create<POSState>()(
               const variant = item.variantId
                 ? product?.variants?.find((variant) => variant.id === item.variantId)
                 : undefined;
-              const availableStock = item.productId === "manual" ? quantity : variant?.stock ?? (product ? sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id)) : 0);
+              const availableStock = item.productId === "manual" ? quantity : item.unitType === "pack" && product ? Math.floor(sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id)) / (item.packSize ?? 1)) : variant?.stock ?? (product ? sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id)) : 0);
               return {
                 ...item,
                 quantity: roundQuantity(Math.min(Math.max(0, quantity), availableStock))
@@ -1803,11 +1859,11 @@ export const usePOSStore = create<POSState>()(
           let ownerVariants = ownerProduct.variants;
 
           for (const line of productLines) {
-            const quantity = Math.max(0, line.quantity);
+            const quantity = Math.max(0, lineBaseQuantity(line));
             const revenue = netRevenueByLineId.get(line.lineId) ?? line.unitPrice * quantity;
             // Cashier catalogs never retain cost data. Supabase derives the authoritative
             // cost and profit during sync from the store-owned product record.
-            const unitCost = isCashierSession ? 0 : line.unitCost ?? ownerProduct.cost;
+            const unitCost = isCashierSession ? 0 : line.unitType === "pack" ? ownerProduct.cost : line.unitCost ?? ownerProduct.cost;
             const cost = unitCost * quantity;
             const grossProfit = isCashierSession ? 0 : revenue - cost;
             saleEntries.push({
@@ -1861,7 +1917,7 @@ export const usePOSStore = create<POSState>()(
             }
           }
 
-          const soldQuantity = productLines.reduce((sum, line) => sum + Math.max(0, line.quantity), 0);
+          const soldQuantity = productLines.reduce((sum, line) => sum + Math.max(0, lineBaseQuantity(line)), 0);
           updatedOwnerProducts.set(product.id, {
             ...ownerProduct,
             stock: nextOwnerStock,
@@ -1935,7 +1991,7 @@ export const usePOSStore = create<POSState>()(
 
         return saleEntries;
       },
-      clearCart: () => set({ cart: [], discount: 0, discountApproval: null, expiryOverrideProductIds: [], activeOrderId: "", activeOrderRound: 1 }),
+      clearCart: () => set({ cart: [], discount: 0, priceTier: "retail" as PriceTier, discountApproval: null, expiryOverrideProductIds: [], activeOrderId: "", activeOrderRound: 1 }),
       setCartFromOpenOrder: (order, items = order.items) => {
         const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
         const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);

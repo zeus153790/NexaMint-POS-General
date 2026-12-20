@@ -209,7 +209,8 @@ describe("POS store behavior", () => {
 
     expect(usePOSStore.getState().clients[0].businessName).toBe("New Clothes Shop");
     expect(usePOSStore.getState().activeClientId).toBe(client.id);
-    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "browser_print"]);
+    // variants became a sellable module in U4b, so it is kept now.
+    expect(usePOSStore.getState().enabledModules).toEqual(["manual_sales", "variants", "browser_print"]);
   });
 
   it("owner admin PIN unlock fails closed until demo data is seeded", () => {

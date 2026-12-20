@@ -33,6 +33,7 @@ export interface KhaataBalance {
   creditEnabled: boolean;
   creditLimit: number;
   creditBalance: number;
+  priceTier?: "retail" | "wholesale";
 }
 
 export interface SupplierPayableBalance {
@@ -123,7 +124,8 @@ export async function listKhaataBalances(storeId: string): Promise<Result<Khaata
       phone: (row.phone as string | null) ?? undefined,
       creditEnabled: Boolean(row.credit_enabled),
       creditLimit: Number(row.credit_limit ?? 0),
-      creditBalance: Number(row.credit_balance ?? 0)
+      creditBalance: Number(row.credit_balance ?? 0),
+      priceTier: row.price_tier === "wholesale" ? "wholesale" : "retail"
     }))
   };
 }

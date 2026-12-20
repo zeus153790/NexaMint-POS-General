@@ -19,6 +19,7 @@ import {
   type FrequentCounts
 } from "../utils/frequentProducts";
 import { useT } from "../i18n/language";
+import { hasPack, resolveUnitPrice } from "../utils/pricing";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
@@ -55,6 +56,15 @@ function useAddWithExpiryGuard() {
 function ProductTile({ product, isFirstMatch = false }: { product: Product; isFirstMatch?: boolean }) {
   const t = useT();
   const addWithGuard = useAddWithExpiryGuard();
+  const addProductToCart = usePOSStore((state) => state.addProductToCart);
+  const addPackToCart = usePOSStore((state) => state.addPackToCart);
+  const priceTier = usePOSStore((state) => state.priceTier);
+  const enabledModules = usePOSStore((state) => state.enabledModules);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const variants = enabledModules.includes("variants")
+    ? (product.variants ?? []).filter((variant) => variant.isActive !== false)
+    : [];
+  const displayPrice = resolveUnitPrice({ product, tier: priceTier });
   const outOfStock = product.stock <= 0;
   const expiry = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
   const initials = product.name
@@ -70,7 +80,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
       <button
         className="product-main"
         type="button"
-        onClick={() => addWithGuard(product)}
+        onClick={() => (variants.length ? setPickerOpen((open) => !open) : addWithGuard(product))}
         disabled={outOfStock}
         style={{ "--tile-accent": product.color } as CSSProperties}
       >
@@ -86,7 +96,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
         <span className="product-name">{product.name}</span>
         {product.nameMm && <span className="product-native-name">{product.nameMm}</span>}
         <span className="product-meta">{product.sku}</span>
-        <strong>{formatMoney(product.price)}</strong>
+        <strong>{formatMoney(displayPrice)}</strong>
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
           {outOfStock ? t("sell.outOfStock") : t("sell.stockLeft", { count: product.stock, unit: product.unitLabel ?? "pcs" })}
         </span>
@@ -97,9 +107,35 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
         ) : null}
         <span className="product-add-cta">
           <Plus size={15} />
-          {t("sell.add")}
+          {variants.length ? t("trade.chooseVariant") : t("sell.add")}
         </span>
       </button>
+      {pickerOpen && variants.length > 0 && (
+        <div className="variant-picker">
+          {variants.map((variant) => (
+            <button
+              key={variant.id}
+              type="button"
+              disabled={variant.stock <= 0}
+              onClick={() => addProductToCart(product, variant)}
+            >
+              <span>{variant.label} · {variant.sku}</span>
+              <strong>{formatMoney(resolveUnitPrice({ product, variant, tier: priceTier }))}</strong>
+              <small>{variant.stock}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {hasPack(product) && enabledModules.includes("wholesale") && (
+        <button
+          className="pack-add-button"
+          type="button"
+          disabled={product.stock < (product.packSize ?? 1)}
+          onClick={() => addPackToCart(product)}
+        >
+          {t("trade.addPack")}: {product.packLabel ?? "Pack"} ×{product.packSize} · {formatMoney(product.packPrice ?? 0)}
+        </button>
+      )}
     </article>
   );
 }

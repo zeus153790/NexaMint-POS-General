@@ -12,6 +12,7 @@ import { isSupabaseConfigured, supabase } from "./supabase";
 export interface ReceiveLineInput {
   movementId: string;
   productId: string;
+  variantId?: string;
   quantity: number;
   unitCost: number;
   expiryDate?: string;
@@ -42,6 +43,7 @@ export async function receiveStockBatch(input: {
     lines: input.lines.map((line) => ({
       movementId: line.movementId,
       productId: line.productId,
+      variantId: line.variantId || null,
       quantity: line.quantity,
       unitCost: line.unitCost,
       expiryDate: line.expiryDate || null,

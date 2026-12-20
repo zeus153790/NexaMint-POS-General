@@ -18,6 +18,7 @@ import {
   type ReturnableSale
 } from "../services/returnService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { queueCatalogOperation } from "../services/offlineQueue";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { usePOSStore } from "../stores/posStore";
 import type { PaymentMethod } from "../types/pos";
@@ -179,6 +180,35 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
       returnAttemptFingerprint(sale.id, selectedLines, refundMethod, reason)
     );
     returnAttemptRef.current = attempt;
+    // Offline return (U4b): the receipt was already looked up; queue the
+    // return with its idempotency key for the next manager sync instead
+    // of losing it. Refund cash handling stays the manager's call.
+    if (!navigator.onLine) {
+      await queueCatalogOperation({
+        localId: `return:${attempt.clientReturnId}`,
+        storeId,
+        operation: "pos_return",
+        payload: {
+          originalTransactionId: sale.id,
+          receiptNumber: sale.transactionNumber,
+          lines: selectedLines,
+          refundMethod,
+          reason: reason.trim(),
+          clientReturnId: attempt.clientReturnId,
+          estimatedRefund
+        },
+        createdAt: new Date().toISOString(),
+        syncStatus: "queued"
+      });
+      returnAttemptRef.current = null;
+      setStatus(t("returns.queuedOffline", { amount: formatMoney(estimatedRefund) }));
+      setSale(undefined);
+      setLineQuantities({});
+      setRestockLines({});
+      setReason("");
+      setReceiptNumber("");
+      return;
+    }
     setLoading(true);
     try {
       const result = await processPosReturn(
@@ -238,6 +268,31 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
         setReason("");
         setReceiptNumber("");
         onCompleted?.();
+      } else if (result.error && /fetch|network|offline/i.test(result.error)) {
+        browserReceiptWindow?.close();
+        await queueCatalogOperation({
+          localId: `return:${attempt.clientReturnId}`,
+          storeId,
+          operation: "pos_return",
+          payload: {
+            originalTransactionId: sale.id,
+            receiptNumber: sale.transactionNumber,
+            lines: selectedLines,
+            refundMethod,
+            reason: reason.trim(),
+            clientReturnId: attempt.clientReturnId,
+            estimatedRefund
+          },
+          createdAt: new Date().toISOString(),
+          syncStatus: "queued"
+        });
+        returnAttemptRef.current = null;
+        setStatus(t("returns.queuedOffline", { amount: formatMoney(estimatedRefund) }));
+        setSale(undefined);
+        setLineQuantities({});
+        setRestockLines({});
+        setReason("");
+        setReceiptNumber("");
       } else {
         browserReceiptWindow?.close();
         setStatus(result.error ?? result.skippedReason ?? t("returns.failed"));

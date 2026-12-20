@@ -185,3 +185,31 @@ begin
   end if;
   raise notice 'SMOKE PASS: U4a khaata payables';
 end $$;
+
+-- U4b 2026-12-20: wholesale/pack/variants/billing (20261220190000).
+do $$
+declare fn text;
+begin
+  foreach fn in array array[
+    'public.set_product_trade_fields(uuid,uuid,numeric,text,numeric,numeric,text)',
+    'public.save_product_variant(uuid,uuid,uuid,uuid,text,text,text,numeric,numeric,numeric,boolean)',
+    'public.set_customer_price_tier(uuid,uuid,text)',
+    'public.create_platform_invoice(uuid,numeric,date,date,date,text,uuid)',
+    'public.list_platform_invoices(uuid)'
+  ] loop
+    if to_regprocedure(fn) is null then
+      raise exception 'SMOKE FAIL: U4b RPC % missing', fn;
+    end if;
+    if has_function_privilege('anon', fn, 'execute') then
+      raise exception 'SMOKE FAIL: anon can execute U4b owner RPC %', fn;
+    end if;
+  end loop;
+  if pg_get_functiondef('public.record_offline_transaction_base(jsonb,text)'::regprocedure)
+       not like '%customer_product_prices%' then
+    raise exception 'SMOKE FAIL: sale base lost customer override pricing';
+  end if;
+  if 'khaata' = any (app.plan_modules('starter')) then
+    raise exception 'SMOKE FAIL: khaata leaked into starter plan';
+  end if;
+  raise notice 'SMOKE PASS: U4b wholesale variants billing';
+end $$;

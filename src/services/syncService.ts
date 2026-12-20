@@ -22,6 +22,8 @@ import { getCashierTerminalSession } from "./terminalSession";
 import { syncQueuedOpenOrders } from "./openOrderService";
 import { isSyncableSaleStatus, statusAfterSyncFailure } from "./syncFailure";
 import { recordCustomerRepayment, recordSupplierPayable, recordTerminalCustomerRepayment } from "./khaataService";
+import { processPosReturn } from "./returnService";
+import type { PaymentMethod } from "../types/pos";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -116,6 +118,25 @@ async function syncCatalogOperation(operation: CatalogOperation) {
         : await recordCustomerRepayment({ storeId: operation.storeId, ...operation.payload });
       return result.unavailable ? { error: "Khaata repayments need the U4a database migration." } : result;
     }
+    case "pos_return": {
+      // Offline return (U4b): syncs only under a manager terminal session;
+      // the clientReturnId makes retries idempotent server-side.
+      const terminal = getCashierTerminalSession(operation.storeId);
+      if (!terminal) return { error: "Queued return needs a manager terminal session to sync." };
+      if (terminal.cashierRole !== "manager") {
+        return { error: "Queued return needs a manager PIN session to sync." };
+      }
+      const result = await processPosReturn(
+        operation.storeId,
+        operation.payload.originalTransactionId,
+        operation.payload.lines,
+        operation.payload.refundMethod as Exclude<PaymentMethod, "split">,
+        operation.payload.reason,
+        terminal.token,
+        operation.payload.clientReturnId
+      );
+      return result.transactionNumber ? {} : { error: result.error ?? result.skippedReason ?? "Return sync failed." };
+    }
     case "counter_retire":
       return retireCounterInSupabase(
         operation.storeId,
@@ -160,7 +181,9 @@ export async function syncQueuedCatalogOperations(storeId?: string): Promise<Cat
   if (sessionError || !session) {
     // Khaata repayments taken at the till sync with the terminal session;
     // everything else still needs the owner account.
-    const repayments = queued.filter((operation) => operation.operation === "customer_repayment");
+    const repayments = queued.filter(
+      (operation) => operation.operation === "customer_repayment" || operation.operation === "pos_return"
+    );
     if (!repayments.length || !getCashierTerminalSession(storeId)) {
       return {
         attempted: queued.length,

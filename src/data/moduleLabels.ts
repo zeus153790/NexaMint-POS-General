@@ -21,5 +21,7 @@ export const moduleNames: Record<PosModule, string> = {
   profit_loss_reports: "Profit & Loss",
   open_orders: "Open orders",
   business_calculator: "Business calculator",
-  business_targets: "Business targets"
+  business_targets: "Business targets",
+  khaata: "Khaata customer credit",
+  wholesale: "Wholesale & pack pricing"
 };

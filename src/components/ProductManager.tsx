@@ -9,6 +9,7 @@ import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { ProductCsvPanel } from "./ProductCsvPanel";
+import { VariantEditor } from "./VariantEditor";
 import { ScannerModal } from "./ScannerModal";
 import { usePOSStore } from "../stores/posStore";
 import type { Product, TrackingMode } from "../types/pos";
@@ -32,6 +33,11 @@ function emptyProductForm(counterId: string): {
   lowStockThreshold: string;
   unitLabel: string;
   shelfCode: string;
+  wholesalePrice: string;
+  packLabel: string;
+  packSize: string;
+  packPrice: string;
+  packBarcode: string;
   trackingModes: TrackingMode[];
 } {
   return {
@@ -48,6 +54,11 @@ function emptyProductForm(counterId: string): {
     lowStockThreshold: "5",
     unitLabel: "pcs",
     shelfCode: "",
+    wholesalePrice: "",
+    packLabel: "",
+    packSize: "",
+    packPrice: "",
+    packBarcode: "",
     trackingModes: ["simple"]
   };
 }
@@ -69,6 +80,11 @@ function productToForm(product: Product): ReturnType<typeof emptyProductForm> {
     lowStockThreshold: String(product.lowStockThreshold),
     unitLabel: product.unitLabel ?? "pcs",
     shelfCode: product.shelfCode ?? "",
+    wholesalePrice: product.wholesalePrice !== undefined ? String(product.wholesalePrice) : "",
+    packLabel: product.packLabel ?? "",
+    packSize: product.packSize !== undefined ? String(product.packSize) : "",
+    packPrice: product.packPrice !== undefined ? String(product.packPrice) : "",
+    packBarcode: product.packBarcode ?? "",
     // Product edits must never erase existing tracking configuration.
     trackingModes: product.trackingModes.length ? [...product.trackingModes] : ["simple"]
   };
@@ -256,6 +272,11 @@ export function ProductManager() {
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
           unitLabel: form.unitLabel,
           shelfCode: form.shelfCode,
+          wholesalePrice: form.wholesalePrice.trim() ? Number(form.wholesalePrice) : undefined,
+          packLabel: form.packLabel.trim() || undefined,
+          packSize: form.packSize.trim() ? Number(form.packSize) : undefined,
+          packPrice: form.packPrice.trim() ? Number(form.packPrice) : undefined,
+          packBarcode: form.packBarcode.trim() || undefined,
           trackingModes: form.trackingModes,
           color: editingProduct.color
         })
@@ -273,6 +294,11 @@ export function ProductManager() {
           lowStockThreshold: Number.isNaN(lowStockThreshold) ? 0 : lowStockThreshold,
           unitLabel: form.unitLabel,
           shelfCode: form.shelfCode,
+          wholesalePrice: form.wholesalePrice.trim() ? Number(form.wholesalePrice) : undefined,
+          packLabel: form.packLabel.trim() || undefined,
+          packSize: form.packSize.trim() ? Number(form.packSize) : undefined,
+          packPrice: form.packPrice.trim() ? Number(form.packPrice) : undefined,
+          packBarcode: form.packBarcode.trim() || undefined,
           trackingModes: form.trackingModes
         });
 
@@ -558,6 +584,31 @@ export function ProductManager() {
             onChange={(event) => setForm((current) => ({ ...current, shelfCode: event.target.value }))}
             placeholder={t("products.shelfPlaceholder")}
           />
+          <input
+            inputMode="numeric" type="number" min="0" value={form.wholesalePrice}
+            onChange={(event) => setForm((current) => ({ ...current, wholesalePrice: event.target.value }))}
+            placeholder={t("trade.wholesalePrice")}
+          />
+          <input
+            value={form.packLabel} maxLength={40}
+            onChange={(event) => setForm((current) => ({ ...current, packLabel: event.target.value }))}
+            placeholder={t("trade.packLabel")}
+          />
+          <input
+            inputMode="numeric" type="number" min="0" value={form.packSize}
+            onChange={(event) => setForm((current) => ({ ...current, packSize: event.target.value }))}
+            placeholder={t("trade.packSize")}
+          />
+          <input
+            inputMode="numeric" type="number" min="0" value={form.packPrice}
+            onChange={(event) => setForm((current) => ({ ...current, packPrice: event.target.value }))}
+            placeholder={t("trade.packPrice")}
+          />
+          <input
+            value={form.packBarcode} maxLength={80}
+            onChange={(event) => setForm((current) => ({ ...current, packBarcode: event.target.value }))}
+            placeholder={t("trade.packBarcode")}
+          />
         </div>
         <div className="product-form-actions">
           <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
@@ -573,6 +624,8 @@ export function ProductManager() {
         </div>
         {formNote && <p className="admin-provision-note">{formNote}</p>}
       </article>
+
+      {editingProduct && enabledModules.includes("variants") && <VariantEditor product={editingProduct} />}
 
       <ProductCsvPanel />
 

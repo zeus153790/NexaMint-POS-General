@@ -1,6 +1,6 @@
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { receiveStockBatch, writeOffStockLot } from "./ownerOpsService";
-import type { Counter, InventoryMovement, Product, SalesLedgerEntry, StockLot } from "../types/pos";
+import type { Counter, InventoryMovement, Product, ProductVariant, SalesLedgerEntry, StockLot } from "../types/pos";
 
 interface ProductRow {
   id: string;
@@ -21,6 +21,12 @@ interface ProductRow {
   is_active?: boolean | null;
   /** U3 lot overlay; absent before the U3 migration. */
   lots?: unknown;
+  variants?: unknown;
+  wholesale_price?: number | string | null;
+  pack_label?: string | null;
+  pack_size?: number | string | null;
+  pack_price?: number | string | null;
+  pack_barcode?: string | null;
   expiry_alert_days?: number | string | null;
   expired_sale_policy?: string | null;
 }
@@ -45,6 +51,29 @@ function mapLots(raw: unknown): StockLot[] | undefined {
     });
   }
   return lots.length ? lots : undefined;
+}
+
+function mapVariants(raw: unknown): ProductVariant[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const variants: ProductVariant[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.id !== "string" || typeof row.label !== "string") continue;
+    variants.push({
+      id: row.id,
+      label: row.label,
+      sku: typeof row.sku === "string" ? row.sku : "",
+      barcode: typeof row.barcode === "string" ? row.barcode : undefined,
+      priceDelta: Number(row.priceDelta ?? 0),
+      price: row.price === null || row.price === undefined ? undefined : Number(row.price),
+      wholesalePrice:
+        row.wholesalePrice === null || row.wholesalePrice === undefined ? undefined : Number(row.wholesalePrice),
+      stock: Number(row.stock ?? 0),
+      isActive: row.isActive === undefined ? true : Boolean(row.isActive)
+    });
+  }
+  return variants.length ? variants : undefined;
 }
 
 interface InventoryMovementRow {
@@ -170,7 +199,7 @@ export function catalogFingerprint(products: Product[]): string {
   mix(String(products.length));
   for (const product of products) {
     mix(
-      `${product.id}|${product.name}|${product.price}|${product.cost}|${product.stock}|${product.sku}|${product.barcode ?? ""}|${product.counterId}|${product.category}|${(product.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expiryDate ?? ""}`).join(",")};`
+      `${product.id}|${product.name}|${product.price}|${product.cost}|${product.stock}|${product.sku}|${product.barcode ?? ""}|${product.counterId}|${product.category}|${product.wholesalePrice ?? ""}|${product.packSize ?? ""}:${product.packPrice ?? ""}|${(product.variants ?? []).map((v) => `${v.id}:${v.stock}:${v.price ?? ""}`).join(",")}|${(product.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expiryDate ?? ""}`).join(",")};`
     );
   }
   return `${products.length}:${(hash >>> 0).toString(16)}`;
@@ -219,6 +248,13 @@ function mapProduct(row: ProductRow): Product {
     color: row.custom_fields?.color ?? "#0f766e",
     isActive: row.is_active ?? true,
     lots: mapLots(row.lots),
+    variants: mapVariants(row.variants),
+    wholesalePrice:
+      row.wholesale_price === null || row.wholesale_price === undefined ? undefined : Number(row.wholesale_price),
+    packLabel: row.pack_label ?? undefined,
+    packSize: row.pack_size === null || row.pack_size === undefined ? undefined : Number(row.pack_size),
+    packPrice: row.pack_price === null || row.pack_price === undefined ? undefined : Number(row.pack_price),
+    packBarcode: row.pack_barcode ?? undefined,
     expiryAlertDays: row.expiry_alert_days === null || row.expiry_alert_days === undefined
       ? undefined
       : Number(row.expiry_alert_days),
@@ -314,6 +350,41 @@ export async function saveProductToSupabase(product: Product): Promise<{ error?:
     return { error: error.message };
   }
 
+  return syncProductTradeFields(product);
+}
+
+/**
+ * Wholesale/pack fields (U4b) live behind their own RPC so the product
+ * create/update payloads stay compatible with older servers. Pre-migration
+ * the RPC is missing: report an error so the queued operation retries
+ * after the migration instead of silently dropping the fields. Products
+ * with no trade fields set skip the call entirely.
+ */
+export async function syncProductTradeFields(
+  product: Product
+): Promise<{ error?: string; skippedReason?: string }> {
+  const hasTradeFields =
+    product.wholesalePrice !== undefined || product.packSize !== undefined || product.packPrice !== undefined;
+  if (!hasTradeFields) return {};
+  if (!isSupabaseConfigured || !supabase || !product.storeId || !isSupabaseUuid(product.id)) {
+    return { skippedReason: "Product has no Supabase store or UUID id yet." };
+  }
+  const { error } = await supabase.rpc("set_product_trade_fields", {
+    target_store_id: product.storeId,
+    target_product_id: product.id,
+    wholesale_price_value: product.wholesalePrice ?? null,
+    pack_label_value: product.packLabel ?? null,
+    pack_size_value: product.packSize ?? null,
+    pack_price_value: product.packPrice ?? null,
+    pack_barcode_value: product.packBarcode ?? null
+  });
+  if (error) {
+    return {
+      error: error.message.includes("set_product_trade_fields")
+        ? "Wholesale/pack fields need the U4b database migration; they stay queued."
+        : error.message
+    };
+  }
   return {};
 }
 
@@ -353,7 +424,8 @@ export async function updateProductInSupabase(product: Product): Promise<{ error
     product_payload: productPayload(product)
   });
 
-  return error ? { error: error.message } : {};
+  if (error) return { error: error.message };
+  return syncProductTradeFields(product);
 }
 
 export async function saveInventoryMovementToSupabase(
@@ -449,6 +521,27 @@ export async function receiveStockWithCostToSupabase(
 export async function receiveStockWithSupplierToSupabase(
   movement: InventoryMovement
 ): Promise<{ error?: string; skippedReason?: string }> {
+  // Queued variant receipt (U4b): batch RPC moves branch variant stock.
+  if (movement.variantId && isSupabaseUuid(movement.variantId) && movement.storeId) {
+    const result = await receiveStockBatch({
+      storeId: movement.storeId,
+      branchId: movement.branchId,
+      supplierId: movement.supplierId,
+      reference: movement.reference,
+      note: movement.reason,
+      lines: [{
+        movementId: movement.id,
+        productId: movement.productId,
+        variantId: movement.variantId,
+        quantity: movement.quantityChange,
+        unitCost: movement.unitCost,
+        expiryDate: movement.expiryDate,
+        batchNumber: movement.batchNumber
+      }]
+    });
+    if (result.unavailable) return { error: "Apply the U4b migration, then sync this variant receipt again." };
+    return result.error ? { error: result.error } : {};
+  }
   // Queued receipt carrying expiry/batch (U3): batch RPC captures the lot.
   // Pre-migration this errors and stays queued rather than dropping expiry.
   if ((movement.expiryDate || movement.batchNumber) && movement.storeId) {

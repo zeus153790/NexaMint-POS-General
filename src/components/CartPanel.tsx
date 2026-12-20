@@ -31,6 +31,8 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
   const removeLine = usePOSStore((state) => state.removeLine);
   const clearCart = usePOSStore((state) => state.clearCart);
   const discount = usePOSStore((state) => state.discount);
+  const priceTier = usePOSStore((state) => state.priceTier);
+  const setPriceTier = usePOSStore((state) => state.setPriceTier);
   const activeOrderId = usePOSStore((state) => state.activeOrderId);
   const setDiscount = usePOSStore((state) => state.setDiscount);
   const clients = usePOSStore((state) => state.clients);
@@ -231,6 +233,16 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
         ))}
       </div>
 
+      {enabledModules.includes("wholesale") && (
+        <div className="price-tier-toggle" role="group" aria-label={t("trade.priceTier")}>
+          <button type="button" className={priceTier === "retail" ? "active" : ""} onClick={() => setPriceTier("retail")}>
+            {t("trade.retail")}
+          </button>
+          <button type="button" className={priceTier === "wholesale" ? "active" : ""} onClick={() => setPriceTier("wholesale")}>
+            {t("trade.wholesale")}
+          </button>
+        </div>
+      )}
       <div className="discount-field">
         <span>
           {t("cart.discount")}

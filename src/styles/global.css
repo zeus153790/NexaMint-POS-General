@@ -9846,3 +9846,13 @@ textarea:focus-visible {
 .customer-list article.selected-row { outline: 2px solid var(--accent, #0f766e); }
 .khaata-repayment-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
 .khaata-repayment-row label { display: grid; gap: 4px; }
+
+/* U4b wholesale/pack/variants/billing */
+.variant-picker { display: grid; gap: 4px; padding: 8px; }
+.variant-picker button { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; text-align: left; }
+.pack-add-button { width: 100%; padding: 8px; font-weight: 600; }
+.price-tier-toggle { display: flex; gap: 6px; margin: 8px 0; }
+.price-tier-toggle button { flex: 1; padding: 8px; }
+.price-tier-toggle button.active { outline: 2px solid var(--accent, #0f766e); font-weight: 700; }
+.variant-editor, .billing-panel { display: grid; gap: 12px; margin-top: 16px; }
+.variant-editor header, .billing-panel header { display: flex; gap: 10px; align-items: center; }

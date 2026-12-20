@@ -27,6 +27,8 @@ import { usePOSStore } from "../stores/posStore";
 import { useT } from "../i18n/language";
 import type { ClientAccount, PosModule } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import { BillingPanel } from "./BillingPanel";
+import { PLAN_MODULES, planAllowsModule } from "../utils/pricing";
 import { isWeakPin } from "../lib/pinPolicy";
 
 function daysLeft(value: string) {
@@ -183,6 +185,19 @@ export function OwnerAdminPanel() {
       );
     } else {
       setProvisionNote("Client modules updated in Supabase.");
+    }
+  };
+
+  const applyPlanModules = async (client: ClientAccount) => {
+    const previousModules = client.modules;
+    const nextModules = supportedModules(PLAN_MODULES[client.plan] as PosModule[]);
+    updateClientModules(client.id, nextModules);
+    const result = await updatePlatformClientModules(client, nextModules);
+    if (result.error || result.skippedReason) {
+      updateClientModules(client.id, previousModules);
+      setProvisionNote(result.error ?? result.skippedReason ?? "");
+    } else {
+      setProvisionNote(t("billing.planModulesApplied", { plan: client.plan }));
     }
   };
 
@@ -442,18 +457,30 @@ export function OwnerAdminPanel() {
             )}
 
             <div className="admin-module-grid compact">
-              {SELLABLE_POS_MODULES.map((module) => (
-                <button
-                  key={module}
-                  className={selectedClient.modules.includes(module) ? "active" : ""}
-                  type="button"
-                  onClick={() => toggleClientModule(selectedClient, module)}
-                >
-                  {moduleNames[module]}
-                </button>
-              ))}
+              {SELLABLE_POS_MODULES.map((module) => {
+                const inPlan = planAllowsModule(selectedClient.plan, module);
+                const enabled = selectedClient.modules.includes(module);
+                return (
+                  <button
+                    key={module}
+                    className={enabled ? "active" : ""}
+                    type="button"
+                    disabled={!inPlan && !enabled}
+                    title={!inPlan ? t("billing.moduleNotInPlan", { plan: selectedClient.plan }) : undefined}
+                    onClick={() => toggleClientModule(selectedClient, module)}
+                  >
+                    {moduleNames[module]}
+                  </button>
+                );
+              })}
             </div>
 
+            <div className="customer-form-actions">
+              <button className="form-secondary-action" type="button" onClick={() => void applyPlanModules(selectedClient)}>
+                {t("billing.applyPlanModules")} ({selectedClient.plan})
+              </button>
+            </div>
+            <BillingPanel client={selectedClient} onChanged={() => void refreshClients(true)} />
             <div className="selected-client-actions">
               <button type="button" onClick={() => toggleActive(selectedClient)}>
                 {selectedClient.isActive ? <CircleOff size={18} /> : <Power size={18} />}

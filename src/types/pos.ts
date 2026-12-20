@@ -19,7 +19,9 @@ export const POS_MODULES = [
   "profit_loss_reports",
   "open_orders",
   "business_calculator",
-  "business_targets"
+  "business_targets",
+  "khaata",
+  "wholesale"
 ] as const;
 
 export type PosModule = (typeof POS_MODULES)[number];
@@ -88,6 +90,7 @@ export interface Customer {
   creditEnabled?: boolean;
   creditLimit?: number;
   creditBalance?: number;
+  priceTier?: "retail" | "wholesale";
   lastPurchaseAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -102,6 +105,7 @@ export interface TerminalCustomer {
   creditEnabled?: boolean;
   creditLimit?: number;
   creditBalance?: number;
+  priceTier?: "retail" | "wholesale";
 }
 
 export interface CustomerPurchase {
@@ -337,7 +341,11 @@ export interface ProductVariant {
   sku: string;
   barcode?: string;
   priceDelta: number;
+  /** Absolute variant price (U4b); when set it wins over price + priceDelta. */
+  price?: number;
+  wholesalePrice?: number;
   stock: number;
+  isActive?: boolean;
 }
 
 export interface StockLot {
@@ -378,6 +386,13 @@ export interface Product {
   /** Optional shelf/bin reference to speed up stock counts and replenishment. */
   shelfCode?: string;
   variants?: ProductVariant[];
+  /** Wholesale tier price (U4b); absent pre-migration / not set. */
+  wholesalePrice?: number;
+  /** Pack/carton selling unit (U4b): 1 pack = packSize base units. */
+  packLabel?: string;
+  packSize?: number;
+  packPrice?: number;
+  packBarcode?: string;
   /** Received lots with stock (FEFO overlay on branch stock, U3). */
   lots?: StockLot[];
   /** Shop-wide near-expiry alert window in days (U3, default 30). */
@@ -405,6 +420,11 @@ export interface CreateProductInput {
   unitLabel?: string;
   shelfCode?: string;
   color?: string;
+  wholesalePrice?: number;
+  packLabel?: string;
+  packSize?: number;
+  packPrice?: number;
+  packBarcode?: string;
 }
 
 /** Product edits deliberately exclude stock so every quantity change remains auditable. */
@@ -467,6 +487,10 @@ export interface CartItem {
   unitCost?: number;
   quantity: number;
   variantLabel?: string;
+  /** Pack/carton line (U4b): quantity counts packs, stock moves packSize each. */
+  unitType?: "base" | "pack";
+  packSize?: number;
+  packLabel?: string;
   batchNumber?: string;
   serialNumber?: string;
   warrantyMonths?: number;
@@ -583,6 +607,10 @@ export interface ClientAccount {
   trialEndsAt: string;
   isActive: boolean;
   cashierPin: string;
+  /** Super-admin billing (U4b); absent pre-migration. */
+  subscriptionStatus?: "trial" | "active" | "grace" | "past_due" | "suspended" | "cancelled";
+  currentPeriodEnd?: string;
+  graceDays?: number;
   provisionStatus?: "local" | "pending" | "provisioned" | "failed";
   provisionError?: string;
   notes?: string;
@@ -633,6 +661,8 @@ export interface POSTransaction {
   branchPhone?: string;
   /** Product ids a manager explicitly approved selling past expiry (U3). */
   expiryOverrideProductIds?: string[];
+  /** Price tier the sale was rung at (U4b); server re-validates wholesale. */
+  priceTier?: "retail" | "wholesale";
   /** Manager discount approval token (U2); consumed server-side on sync. */
   discountApprovalToken?: string;
   discountApprovedBy?: string;

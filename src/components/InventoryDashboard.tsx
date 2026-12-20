@@ -57,10 +57,12 @@ interface ReceiveLine {
   unitCost: string;
   expiryDate: string;
   batchNumber: string;
+  unit: "base" | "pack";
+  variantId: string;
 }
 
 function emptyLine(): ReceiveLine {
-  return { key: crypto.randomUUID(), productId: "", quantity: "", unitCost: "", expiryDate: "", batchNumber: "" };
+  return { key: crypto.randomUUID(), productId: "", quantity: "", unitCost: "", expiryDate: "", batchNumber: "", unit: "base", variantId: "" };
 }
 
 /** Search/scan product picker that scales past a native select (U3). */
@@ -287,12 +289,19 @@ export function InventoryDashboard() {
   };
 
   const submitReceive = async () => {
-    const parsed = filledLines.map((line) => ({
-      line,
-      product: products.find((product) => product.id === line.productId),
-      qty: numberFromInput(line.quantity),
-      cost: numberFromInput(line.unitCost)
-    }));
+    const parsed = filledLines.map((line) => {
+      const product = products.find((entry) => entry.id === line.productId);
+      const packSize = line.unit === "pack" && product?.packSize ? product.packSize : 1;
+      return {
+        line,
+        product,
+        // Pack receiving converts to base units; cost per pack becomes
+        // cost per base unit so weighted-average cost stays correct.
+        qty: numberFromInput(line.quantity) * packSize,
+        cost: numberFromInput(line.unitCost) / packSize,
+        variantId: line.variantId || undefined
+      };
+    });
     if (!parsed.length || parsed.some((entry) => !entry.product || !Number.isFinite(entry.qty) || entry.qty <= 0 || !Number.isFinite(entry.cost) || entry.cost < 0)) {
       setNote(t("stock.invalidLine"));
       return;
@@ -319,6 +328,7 @@ export function InventoryDashboard() {
           lines: parsed.map((entry) => ({
             movementId: crypto.randomUUID(),
             productId: entry.product!.id,
+            variantId: entry.variantId,
             quantity: entry.qty,
             unitCost: entry.cost,
             expiryDate: entry.line.expiryDate || undefined,
@@ -352,7 +362,7 @@ export function InventoryDashboard() {
         const movement = receiveStock(entry.product!.id, entry.qty, entry.cost, reason.trim() || "Supplier delivery",
           reference.trim(), supplierId || undefined, selectedSupplier?.name,
           { expiryDate: entry.line.expiryDate || undefined, batchNumber: entry.line.batchNumber.trim() || undefined });
-        if (movement) movements.push(movement);
+        if (movement) movements.push(entry.variantId ? { ...movement, variantId: entry.variantId } : movement);
       }
       if (remoteStore) {
         for (const movement of movements) await queueMovement(movement);
@@ -551,6 +561,33 @@ export function InventoryDashboard() {
                       <input value={line.batchNumber} maxLength={80}
                         onChange={(event) => updateLine(line.key, { batchNumber: event.target.value })} disabled={isSubmitting} />
                     </label>
+                    {(() => {
+                      const lineProduct = products.find((entry) => entry.id === line.productId);
+                      return (
+                        <>
+                          {lineProduct?.packSize ? (
+                            <label>
+                              <span>{t("stock.receiveUnit")}</span>
+                              <select value={line.unit} onChange={(event) => updateLine(line.key, { unit: event.target.value as "base" | "pack" })} disabled={isSubmitting}>
+                                <option value="base">{t("stock.unitBase")}</option>
+                                <option value="pack">{lineProduct.packLabel ?? t("stock.unitPack")} ×{lineProduct.packSize}</option>
+                              </select>
+                            </label>
+                          ) : null}
+                          {lineProduct?.variants?.length ? (
+                            <label>
+                              <span>{t("stock.receiveVariant")}</span>
+                              <select value={line.variantId} onChange={(event) => updateLine(line.key, { variantId: event.target.value })} disabled={isSubmitting}>
+                                <option value="">—</option>
+                                {lineProduct.variants.filter((variant) => variant.isActive !== false).map((variant) => (
+                                  <option key={variant.id} value={variant.id}>{variant.label}</option>
+                                ))}
+                              </select>
+                            </label>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                   </div>
                   {lines.length > 1 && (
                     <button type="button" className="receive-line-remove" onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}

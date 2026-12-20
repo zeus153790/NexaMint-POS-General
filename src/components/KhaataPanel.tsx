@@ -15,6 +15,7 @@ import { usePOSStore } from "../stores/posStore";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { validateLedgerPayment } from "../utils/khaata";
 import { localizeServiceError } from "../utils/serviceErrors";
+import { setCustomerPriceTier, setCustomerProductPrice } from "../services/tradeService";
 
 const METHODS = ["cash", "kbzpay", "wavepay", "mmqr", "aya_pay", "cb_pay", "bank_transfer"];
 
@@ -38,6 +39,10 @@ export function KhaataPanel() {
   const [note, setNote] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tierInput, setTierInput] = useState<"retail" | "wholesale">("retail");
+  const [overrideProductId, setOverrideProductId] = useState("");
+  const [overridePrice, setOverridePrice] = useState("");
+  const products = usePOSStore((state) => state.products);
 
   const selected = balances.find((row) => row.customerId === selectedId);
   const totalOwed = balances.reduce((sum, row) => sum + row.creditBalance, 0);
@@ -67,6 +72,7 @@ export function KhaataPanel() {
       return;
     }
     setLimitInput(String(selected.creditLimit || ""));
+    setTierInput(selected.priceTier ?? "retail");
     setEnabledInput(selected.creditEnabled);
     void listCustomerCreditStatement(storeId, selected.customerId).then((result) => {
       if (result.data) setEntries(result.data);
@@ -189,6 +195,60 @@ export function KhaataPanel() {
                     ))}
                   </select>
                 </label>
+              </div>
+              <div className="customer-form-grid">
+                <label>
+                  <span>{t("trade.customerTier")}</span>
+                  <select
+                    value={tierInput}
+                    onChange={(e) => {
+                      const tier = e.target.value as "retail" | "wholesale";
+                      setTierInput(tier);
+                      void setCustomerPriceTier(storeId, selected.customerId, tier).then((result) => {
+                        if (result.unavailable) setUnavailable(true);
+                        else if (result.error) setNote(localizeServiceError(t, result.error) ?? result.error);
+                        else {
+                          setNote(t("trade.tierSaved"));
+                          void refresh();
+                        }
+                      });
+                    }}
+                  >
+                    <option value="retail">{t("trade.retail")}</option>
+                    <option value="wholesale">{t("trade.wholesale")}</option>
+                  </select>
+                </label>
+                <label>
+                  <span>{t("trade.overridePrice")}</span>
+                  <select value={overrideProductId} onChange={(e) => setOverrideProductId(e.target.value)}>
+                    <option value="">—</option>
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>{product.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>{t("billing.invoiceAmount")}</span>
+                  <input inputMode="numeric" value={overridePrice} onChange={(e) => setOverridePrice(e.target.value)} />
+                </label>
+              </div>
+              <div className="customer-form-actions">
+                <button
+                  className="form-secondary-action"
+                  type="button"
+                  disabled={busy || !overrideProductId || !overridePrice.trim()}
+                  onClick={() =>
+                    void setCustomerProductPrice(storeId, selected.customerId, overrideProductId, Number(overridePrice)).then(
+                      (result) => {
+                        if (result.unavailable) setUnavailable(true);
+                        else if (result.error) setNote(localizeServiceError(t, result.error) ?? result.error);
+                        else setNote(t("trade.overrideSaved"));
+                      }
+                    )
+                  }
+                >
+                  {t("trade.overridePrice")}
+                </button>
               </div>
               <div className="customer-form-actions">
                 <button className="admin-primary" type="button" onClick={() => void saveSettings()} disabled={busy}>

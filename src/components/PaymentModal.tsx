@@ -5,6 +5,8 @@ import { listTerminalCustomers } from "../services/customerService";
 import { deleteTransaction, getQueuedOpenOrders, queueCatalogOperation, queueTransaction } from "../services/offlineQueue";
 import { recordTerminalCustomerRepayment } from "../services/khaataService";
 import { creditAvailable, validateCreditTender, validateLedgerPayment } from "../utils/khaata";
+import { repriceCart } from "../utils/pricing";
+import { listTerminalCustomerPrices } from "../services/tradeService";
 import { markOpenOrderCheckoutPending, saveOpenOrder } from "../services/openOrderService";
 import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
 import {
@@ -158,10 +160,13 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [customersLoading, setCustomersLoading] = useState(false);
   const [repaymentAmount, setRepaymentAmount] = useState("");
   const [repaymentNote, setRepaymentNote] = useState("");
+  const [customerOverrides, setCustomerOverrides] = useState<Map<string, number>>(new Map());
   // State updates are asynchronous; this closes the tiny gap between two rapid clicks.
   const completionInFlightRef = useRef(false);
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(defaultPrinterSettings);
   const cart = usePOSStore((state) => state.cart);
+  const products = usePOSStore((state) => state.products);
+  const storePriceTier = usePOSStore((state) => state.priceTier);
   const discount = usePOSStore((state) => state.discount);
   const discountApproval = usePOSStore((state) => state.discountApproval);
   const expiryOverrideProductIds = usePOSStore((state) => state.expiryOverrideProductIds);
@@ -188,7 +193,15 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const customerDirectoryEnabled = enabledModules.includes("customers");
   const customerSearchQuery = customerQuery.trim();
   const customerSearchActive = customerSearchQuery.length >= 2;
-  const totals = useMemo(() => calculateCartTotals(cart, discount, taxRate), [cart, discount, taxRate]);
+  const effectiveTier = selectedCustomer?.priceTier === "wholesale" ? "wholesale" : storePriceTier;
+  const effectiveCart = useMemo(
+    () => repriceCart(cart, products, effectiveTier, customerOverrides),
+    [cart, products, effectiveTier, customerOverrides]
+  );
+  const totals = useMemo(
+    () => calculateCartTotals(effectiveCart, discount, taxRate),
+    [effectiveCart, discount, taxRate]
+  );
   const cashTenderOptions = useMemo(() => getCashTenderOptions(totals.total), [totals.total]);
   const cashReceived = method === "cash" && cashMode === "custom" ? Number(amountReceived || totals.total) : totals.total;
   const change = method === "cash" ? Math.max(0, cashReceived - totals.total) : 0;
@@ -311,6 +324,23 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       cancelled = true;
     };
   }, [activeClient?.storeId, open]);
+
+  useEffect(() => {
+    if (!open || !selectedCustomer) {
+      setCustomerOverrides(new Map());
+      return;
+    }
+    const storeId = activeClient?.storeId ?? "";
+    const terminal = getCashierTerminalSession(storeId);
+    if (!terminal) return;
+    let cancelled = false;
+    void listTerminalCustomerPrices(storeId, terminal.token, selectedCustomer.id).then((prices) => {
+      if (!cancelled) setCustomerOverrides(prices);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedCustomer, activeClient?.storeId]);
 
   useEffect(() => {
     if (!open || !customerDirectoryEnabled || selectedCustomer) {
@@ -487,7 +517,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       }
     }
 
-    const saleCart = cart.map((item) => ({ ...item }));
+    const saleCart = effectiveCart.map((item) => ({ ...item }));
     const saleTotals = { ...totals };
     if (!canCompleteSale(saleCart)) {
       setStatus(t("pay.stockChanged"));
@@ -605,6 +635,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           ? discountApproval?.managerName
           : undefined,
       expiryOverrideProductIds: expiryOverrideProductIds.length ? expiryOverrideProductIds : undefined,
+      priceTier: effectiveTier,
       createdAt,
       items: saleCart,
       totals: saleTotals,
@@ -1060,6 +1091,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 <div>
                   <strong>{selectedCustomer.name}</strong>
                   <span>{selectedCustomer.phone ?? t("pay.noPhone")}</span>
+                  {selectedCustomer.priceTier === "wholesale" && <span>{t("trade.wholesaleCustomer")}</span>}
                   {selectedCustomer.creditEnabled && (
                     <span>
                       {t("pay.creditAvailable", {

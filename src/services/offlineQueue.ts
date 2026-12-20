@@ -83,6 +83,23 @@ export type CatalogOperation =
   | {
       localId: string;
       storeId: string;
+      operation: "pos_return";
+      payload: {
+        originalTransactionId: string;
+        receiptNumber: string;
+        lines: Array<{ originalTransactionItemId: string; quantity: number; restock: boolean }>;
+        refundMethod: string;
+        reason: string;
+        clientReturnId: string;
+        estimatedRefund: number;
+      };
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
       operation: "counter_retire";
       payload: { counterId: string; fallbackCounterId: string };
       createdAt: string;
