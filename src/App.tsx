@@ -14,6 +14,7 @@ import {
   ReceiptText,
   RotateCcw,
   LockKeyhole,
+  LogOut,
   ShieldCheck,
   SlidersHorizontal,
   ShoppingCart,
@@ -40,7 +41,15 @@ import { syncQueuedTransactions } from "./services/syncService";
 import { getStoreCheckoutSettings } from "./services/storeSettingsService";
 import { listStoreBranches } from "./services/branchService";
 import { formatSyncedTime, useLiveRefresh } from "./hooks/useLiveRefresh";
-import { clearCashierTerminalSession, getCashierTerminalSession } from "./services/terminalSession";
+import {
+  TERMINAL_IDLE_TIMEOUT_MS,
+  classifyTerminalSessionError,
+  clearCashierTerminalSession,
+  getCashierTerminalSession,
+  lockCashierTerminalSession,
+  setCashierSessionNotice,
+  touchCashierTerminalSessionActivity
+} from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
 import { formatMoney } from "./utils/currency";
@@ -103,9 +112,8 @@ const superAdminNavItems: NavItem[] = [
   adminNavItem
 ];
 
-// Shared shop terminals should not remain open indefinitely when a cashier
-// walks away, while normal scanning and checkout interactions keep them awake.
-const TERMINAL_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+// Shared shop terminals lock after TERMINAL_IDLE_TIMEOUT_MS (20 min) of
+// inactivity; the session is retained and the same cashier PIN reopens it.
 
 const viewMeta: Record<View, { eyebrow: string; title: string; description: string }> = {
   admin: {
@@ -378,7 +386,8 @@ function App() {
       const current = usePOSStore.getState();
       if (!current.isUnlocked || (current.sessionRole !== "shop_owner" && current.sessionRole !== "super_admin")) return;
       clearRememberedOwnerWorkspace();
-      clearCashierTerminalSession();
+      // A retained (locked) cashier session survives an owner visit; it
+      // still needs the same cashier PIN to reopen.
       current.lockTerminal();
       setActiveView("pos");
     });
@@ -575,6 +584,19 @@ function App() {
   // branches + checkout settings 60s. Cart/local edits are never touched:
   // catalog refresh replaces the product list only, cart lines keep their
   // snapshot prices until checkout re-derives them server-side.
+  // Session ended server-side (expired/revoked): clear it and explain on
+  // the lock screen instead of silently logging the cashier out. This is
+  // also the online revalidation for an offline-restored session.
+  const endCashierSession = useCallback(
+    (notice: "expired" | "revoked") => {
+      clearCashierTerminalSession();
+      setCashierSessionNotice(notice);
+      lockTerminal();
+      setActiveView("pos");
+    },
+    [lockTerminal]
+  );
+
   const refreshCatalog = useCallback(async () => {
     if (!isUnlocked || !isSupabaseConfigured || !isSupabaseUuid(activeStoreId) || forceOffline) return;
     if (sessionRole === "shop_owner") {
@@ -588,9 +610,11 @@ function App() {
       const result = await listTerminalStoreProducts(activeStoreId, terminalSession.token);
       if (result.products) {
         setProductsForActiveTenant(result.products, "cashier");
+      } else if (classifyTerminalSessionError(result.error) === "revoked") {
+        endCashierSession("revoked");
       }
     }
-  }, [activeBranch?.id, activeStoreId, forceOffline, isUnlocked, sessionRole, setProductsForActiveTenant, terminalSession?.token]);
+  }, [activeBranch?.id, activeStoreId, endCashierSession, forceOffline, isUnlocked, sessionRole, setProductsForActiveTenant, terminalSession?.token]);
 
   const refreshActivity = useCallback(async () => {
     if (
@@ -623,8 +647,9 @@ function App() {
     } else if (sessionRole === "client" && terminalSession?.token) {
       const settingsResult = await getStoreCheckoutSettings(activeStoreId, terminalSession.token);
       if (settingsResult.settings) setTaxRate(settingsResult.settings.taxRate);
+      else if (classifyTerminalSessionError(settingsResult.error) === "revoked") endCashierSession("revoked");
     }
-  }, [activeStoreId, forceOffline, isUnlocked, refreshActiveClientProfile, sessionRole, setBranches, setTaxRate, terminalSession?.token]);
+  }, [activeStoreId, endCashierSession, forceOffline, isUnlocked, refreshActiveClientProfile, sessionRole, setBranches, setTaxRate, terminalSession?.token]);
 
   const refreshOwnerBranchData = useCallback(async () => {
     await Promise.all([refreshCatalog(), refreshActivity()]);
@@ -662,17 +687,15 @@ function App() {
     const expiresAt = terminalSession?.expiresAt ? new Date(terminalSession.expiresAt).getTime() : 0;
     const delay = expiresAt - Date.now();
     if (!Number.isFinite(expiresAt) || delay <= 0) {
-      clearCashierTerminalSession();
-      lockTerminal();
+      endCashierSession("expired");
       return;
     }
 
     const timer = window.setTimeout(() => {
-      clearCashierTerminalSession();
-      lockTerminal();
+      endCashierSession("expired");
     }, delay + 100);
     return () => window.clearTimeout(timer);
-  }, [isUnlocked, lockTerminal, sessionRole, terminalSession?.expiresAt]);
+  }, [endCashierSession, isUnlocked, sessionRole, terminalSession?.expiresAt]);
 
   useEffect(() => {
     if (!isUnlocked || sessionRole !== "client" || !isSupabaseConfigured || !terminalSession) {
@@ -687,8 +710,11 @@ function App() {
       if (disposed) {
         return;
       }
-      clearCashierTerminalSession();
+      // Idle locks, never logs out: branch/shift context is retained and
+      // the same cashier PIN reopens the terminal.
+      lockCashierTerminalSession();
       lockTerminal();
+      setActiveView("pos");
     };
 
     const scheduleIdleLock = () => {
@@ -699,6 +725,7 @@ function App() {
 
     const recordActivity = () => {
       lastActivityAt = Date.now();
+      touchCashierTerminalSessionActivity(lastActivityAt);
       scheduleIdleLock();
     };
 
@@ -893,7 +920,25 @@ function App() {
     }
     setActiveBranch(branchId);
   };
-  const lockAndSignOut = async () => {
+  // Lock retains the cashier session (PIN of the same cashier reopens it,
+  // shift context intact). Logout clears it so another cashier can sign in.
+  const lockOnly = async () => {
+    if (sessionRole === "client") {
+      lockCashierTerminalSession();
+    } else {
+      // Owner/admin lock signs that broader session out; a retained locked
+      // cashier session survives an owner visit, an admin visit clears it.
+      clearRememberedOwnerWorkspace();
+      if (sessionRole === "super_admin") {
+        clearCashierTerminalSession();
+      }
+      await signOutPlatformSession();
+    }
+    lockTerminal();
+    setActiveView("pos");
+  };
+
+  const logoutTerminal = async () => {
     clearRememberedOwnerWorkspace();
     clearCashierTerminalSession();
     await signOutPlatformSession();
@@ -964,8 +1009,11 @@ function App() {
           >
             <CloudOff size={18} />
           </button>
-          <button className="icon-toggle" type="button" onClick={() => void lockAndSignOut()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
+          <button className="icon-toggle" type="button" onClick={() => void lockOnly()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
             <LockKeyhole size={18} />
+          </button>
+          <button className="icon-toggle" type="button" onClick={() => void logoutTerminal()} title={t("app.logoutTerminal")} aria-label={t("app.logoutTerminal")}>
+            <LogOut size={18} />
           </button>
         </div>
       </header>

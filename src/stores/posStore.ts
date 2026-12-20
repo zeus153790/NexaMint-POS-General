@@ -295,6 +295,38 @@ function branchStateForClient(
   return { branches, activeBranchId };
 }
 
+/**
+ * The branch persisted with the cached catalog, when it really belongs to
+ * this shop. Refresh must keep the terminal's real branch context instead
+ * of resetting to a synthetic "Main branch"; authorization still comes
+ * from the cashier session / owner sign-in, never from this cache.
+ */
+function persistedBranchForClient(
+  branchState: Pick<POSState, "branches" | "activeBranchId"> | undefined,
+  client: ClientAccount
+): Branch {
+  const storeId = client.storeId ?? tenantKeyForClient(client);
+  const persisted = (branchState?.branches ?? []).find(
+    (branch) =>
+      branch &&
+      typeof branch.id === "string" &&
+      branch.id &&
+      typeof branch.name === "string" &&
+      branch.storeId === storeId &&
+      branch.isActive !== false &&
+      branch.id === branchState?.activeBranchId
+  ) ?? (branchState?.branches ?? []).find(
+    (branch) =>
+      branch &&
+      typeof branch.id === "string" &&
+      branch.id &&
+      typeof branch.name === "string" &&
+      branch.storeId === storeId &&
+      branch.isActive !== false
+  );
+  return persisted ? { ...persisted, isActive: true } : localMainBranch(client);
+}
+
 function applyClient(
   client: ClientAccount,
   cashierName?: string,
@@ -1620,7 +1652,10 @@ export const usePOSStore = create<POSState>()(
           return { ...previous, ...emptyPersistedSession(previous) };
         }
         const activeClient = cashierSafeClient(previousActiveClient);
-        const branch = localMainBranch(activeClient);
+        const branch = persistedBranchForClient(
+          { branches: previous.branches ?? [], activeBranchId: previous.activeBranchId ?? "" },
+          activeClient
+        );
         const safeInventory = cashierSafeInventory({
           products: previous.products ?? [],
           inventoryMovements: [],
@@ -1647,7 +1682,9 @@ export const usePOSStore = create<POSState>()(
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
-          taxRate: 0,
+          // Cached checkout tax so an offline cashier-session restore sells
+          // with the shop's real rate; online restore overwrites from server.
+          taxRate: normalizedTaxRate(previous.taxRate ?? 0),
           forceOffline: previous.forceOffline ?? false,
           demoAdminPin: "",
           isUnlocked: false,
@@ -1664,7 +1701,7 @@ export const usePOSStore = create<POSState>()(
           return { ...merged, ...emptyPersistedSession(merged) };
         }
         const activeClient = cashierSafeClient(previousActiveClient);
-        const branch = localMainBranch(activeClient);
+        const branch = persistedBranchForClient(merged, activeClient);
         const safeInventory = cashierSafeInventory({
           products: merged.products ?? [],
           inventoryMovements: [],
@@ -1686,14 +1723,15 @@ export const usePOSStore = create<POSState>()(
           tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
           demoAdminPin: "",
-          // A restored browser tab must always pass the lock screen again.
+          // Starts locked; LockScreen restores a valid unlocked cashier
+          // session (or owner intent) without a PIN, else shows the PIN.
           isUnlocked: false,
           sessionRole: "client",
           cart: [],
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
-          taxRate: 0
+          taxRate: normalizedTaxRate(merged.taxRate ?? 0)
         };
       },
       partialize: (state) => {
@@ -1728,7 +1766,7 @@ export const usePOSStore = create<POSState>()(
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
-          taxRate: 0,
+          taxRate: clientScopedState ? normalizedTaxRate(state.taxRate) : 0,
           forceOffline: state.forceOffline
         };
       }

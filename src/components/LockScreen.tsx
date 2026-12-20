@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, LockKeyhole, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
+import { Building2, LockKeyhole, LogOut, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
 import {
   listPlatformClients,
   registerCashierTerminalDevice,
@@ -17,11 +17,21 @@ import { IS_DEMO_MODE } from "../config/appMode";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { clearRememberedOwnerWorkspace, getRememberedOwnerWorkspace, rememberOwnerWorkspace } from "../services/ownerWorkspaceSession";
 import {
+  cashierSessionMatchesPinResult,
+  classifyTerminalSessionError,
   clearCashierTerminalSession,
   clearCashierTerminalDevice,
+  consumeCashierSessionNotice,
   getCashierTerminalDevice,
+  getCashierTerminalSession,
+  inspectCashierTerminalSession,
+  isCashierSessionIdleLocked,
+  isCashierSessionRestoreEligible,
+  lockCashierTerminalSession,
+  markCashierTerminalSessionUnlocked,
   saveCashierTerminalDevice,
-  saveCashierTerminalSession
+  saveCashierTerminalSession,
+  type CashierTerminalSession
 } from "../services/terminalSession";
 import { canClientOpen, usePOSStore } from "../stores/posStore";
 import type { Branch, SessionRole } from "../types/pos";
@@ -68,6 +78,9 @@ export function LockScreen() {
   const [adminPassword, setAdminPassword] = useState("");
   const [accountNote, setAccountNote] = useState("");
   const [loadingAccount, setLoadingAccount] = useState(false);
+  const [restoringCashier, setRestoringCashier] = useState(false);
+  const [lockedSession, setLockedSession] = useState<CashierTerminalSession | undefined>(undefined);
+  const cashierRestoreAttemptRef = useRef("");
   const [loadedClientId, setLoadedClientId] = useState("");
   const [ownerAuthenticatedClientId, setOwnerAuthenticatedClientId] = useState("");
   const activeClient = clients.find((client) => client.id === activeClientId) ?? clients[0];
@@ -298,11 +311,194 @@ export function LockScreen() {
     }
   };
 
+  const branchFromSession = (session: CashierTerminalSession): Branch | undefined =>
+    session.branchId && session.branchName
+      ? {
+          id: session.branchId,
+          storeId: session.storeId,
+          name: session.branchName,
+          isActive: true,
+          isDefault: false,
+          createdAt: session.issuedAt ?? new Date().toISOString(),
+          updatedAt: session.issuedAt ?? new Date().toISOString()
+        }
+      : undefined;
+
+  // Put the terminal back on the session's branch without losing the cached
+  // catalog for that branch (setBranches alone clears products on a branch
+  // change, which would break offline restore after an upgrade refresh).
+  const applySessionBranch = (session: CashierTerminalSession) => {
+    const branch = branchFromSession(session);
+    if (!branch) return;
+    const cachedForBranch = usePOSStore
+      .getState()
+      .products.filter((product) => !product.branchId || product.branchId === branch.id);
+    setBranches([branch], branch.id);
+    if (cachedForBranch.length) {
+      setProductsForActiveTenant(cachedForBranch, "cashier");
+    }
+  };
+
+  const finishCashierRestore = (session: CashierTerminalSession, taxRate: number) => {
+    if (!activeClient || !unlockVerifiedClientSession(activeClient.id)) {
+      return false;
+    }
+    // Unlocking resets checkout state; restore server/cached values after it.
+    setTaxRate(taxRate);
+    const restoredName = session.cashierName?.trim() || t("lock.cashier");
+    setStoreProfile(activeClient.businessName, restoredName);
+    setDraftCashierName(restoredName);
+    markCashierTerminalSessionUnlocked();
+    setPin("");
+    return true;
+  };
+
+  // One-shot notice left by the expiry timer / revoked revalidation in App.
+  useEffect(() => {
+    const notice = consumeCashierSessionNotice();
+    if (notice) {
+      setError(t(notice === "expired" ? "lock.sessionExpired" : "lock.sessionRevoked"));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cashier session persistence: a refresh/restart restores a valid,
+  // unlocked, recently active cashier session without a PIN. Owner intent
+  // takes precedence (checked first, and this waits while it loads), demo
+  // mode is untouched, locked/idle sessions stay on the PIN screen, and
+  // expired/revoked sessions are cleared with a notice. Offline, the
+  // cached catalog is restored and App revalidates when back online.
+  useEffect(() => {
+    if (IS_DEMO_MODE || !isSupabaseConfigured || mode !== "client" || loadingAccount) return;
+    // Owner intent wins outright: while it is present, and after an owner
+    // restore attempt in this mount, never auto-open the cashier terminal.
+    if (getRememberedOwnerWorkspace() || ownerRestoreStarted.current) return;
+    if (ownerAuthenticatedClientId) return;
+    const storeId = activeClient?.storeId;
+    const inspection = inspectCashierTerminalSession(storeId);
+    if (inspection.status === "none") return;
+    if (inspection.status === "expired") {
+      clearCashierTerminalSession();
+      setLockedSession(undefined);
+      setError(t("lock.sessionExpired"));
+      return;
+    }
+    if (inspection.status === "invalid") {
+      clearCashierTerminalSession();
+      setLockedSession(undefined);
+      setError(t("lock.sessionRevoked"));
+      return;
+    }
+    const session = inspection.session;
+    if (!storeId || !activeClient) return;
+    const attemptKey = `${session.storeId}:${session.token}:${session.locked ? "locked" : "open"}`;
+    if (cashierRestoreAttemptRef.current === attemptKey) return;
+
+    if (isCashierSessionIdleLocked(session)) {
+      cashierRestoreAttemptRef.current = attemptKey;
+      const locked = session.locked ? session : (lockCashierTerminalSession() ?? { ...session, locked: true });
+      applySessionBranch(locked);
+      setLockedSession(locked);
+      if (locked.cashierName) {
+        setStoreProfile(activeClient.businessName, locked.cashierName);
+        setDraftCashierName(locked.cashierName);
+      }
+      return;
+    }
+
+    if (!isCashierSessionRestoreEligible(session, storeId)) {
+      // Missing branch/role context cannot be trusted for auto-restore;
+      // clear it and let the cashier sign in with a PIN.
+      cashierRestoreAttemptRef.current = attemptKey;
+      clearCashierTerminalSession();
+      setError(t("lock.sessionRevoked"));
+      return;
+    }
+
+    const device = getCashierTerminalDevice(storeId);
+    if (device?.deviceId && session.deviceId && device.deviceId !== session.deviceId) {
+      cashierRestoreAttemptRef.current = attemptKey;
+      clearCashierTerminalSession();
+      setError(t("lock.sessionRevoked"));
+      return;
+    }
+
+    cashierRestoreAttemptRef.current = attemptKey;
+    const cachedTaxRate = usePOSStore.getState().taxRate;
+    applySessionBranch(session);
+
+    if (!navigator.onLine || usePOSStore.getState().forceOffline) {
+      finishCashierRestore(session, cachedTaxRate);
+      return;
+    }
+
+    setRestoringCashier(true);
+    void (async () => {
+      try {
+        const [catalogResult, checkoutResult] = await Promise.all([
+          listTerminalStoreProducts(storeId, session.token).catch(
+            (error): Awaited<ReturnType<typeof listTerminalStoreProducts>> => ({
+              error: readableError(error, t("lock.couldNotLoadCatalog"))
+            })
+          ),
+          getStoreCheckoutSettings(storeId, session.token).catch(
+            (error): Awaited<ReturnType<typeof getStoreCheckoutSettings>> => ({
+              error: readableError(error, t("lock.couldNotLoadCheckoutSettings"))
+            })
+          )
+        ]);
+        const failure = catalogResult.error ?? checkoutResult.error;
+        if (failure || !catalogResult.products || !checkoutResult.settings) {
+          const kind = classifyTerminalSessionError(failure);
+          if (kind === "revoked") {
+            clearCashierTerminalSession();
+            setLockedSession(undefined);
+            setTaxRate(0);
+            setError(t("lock.sessionRevoked"));
+          } else if (kind === "offline" || !navigator.onLine) {
+            finishCashierRestore(session, cachedTaxRate);
+          } else {
+            // Unknown server problem: keep the session, stay on PIN screen.
+            setError(failure ?? t("lock.couldNotLoadCashierData"));
+          }
+          return;
+        }
+        // Never carry a broader owner Supabase session into a cashier
+        // terminal, mirroring the PIN sign-in flow.
+        clearRememberedOwnerWorkspace();
+        const signOutResult = await signOutPlatformSession();
+        if (signOutResult.error) {
+          setError(t("lock.couldNotSecureSession", { message: signOutResult.error }));
+          return;
+        }
+        setProductsForActiveTenant(catalogResult.products, "cashier");
+        setOwnerAuthenticatedClientId("");
+        finishCashierRestore(session, checkoutResult.settings.taxRate);
+      } finally {
+        setRestoringCashier(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeClient?.id, activeClient?.storeId, loadingAccount, mode, ownerAuthenticatedClientId]);
+
   useEffect(() => {
     if (mode !== "client" || !getRememberedOwnerWorkspace() || ownerRestoreStarted.current) return;
     ownerRestoreStarted.current = true;
     void loadClientOwnerAccount(true);
   }, []);
+
+  // Logout is the explicit end of a cashier session: clear it (shift
+  // context included) so another cashier can sign in. Lock, by contrast,
+  // retains the session and only asks for the same PIN again.
+  const logoutCashier = () => {
+    clearCashierTerminalSession();
+    setLockedSession(undefined);
+    cashierRestoreAttemptRef.current = "";
+    setPin("");
+    setError("");
+    setAccountNote("");
+    void signOutPlatformSession();
+  };
 
   const submit = async () => {
     setAccountNote("");
@@ -333,12 +529,36 @@ export function LockScreen() {
 
         setLoadingAccount(true);
         setError("");
+        const previousSession = getCashierTerminalSession(activeClient.storeId);
+        const lockedForCashier =
+          lockedSession ?? (previousSession && isCashierSessionIdleLocked(previousSession) ? previousSession : undefined);
+        // A failed catalog/sign-out step must not destroy a locked session
+        // (and its shift context); put it back instead of clearing it.
+        const restorePreviousSession = () => {
+          if (previousSession) {
+            saveCashierTerminalSession(previousSession);
+          } else {
+            clearCashierTerminalSession();
+          }
+        };
         try {
           const result = await verifyPlatformClientCashierPin(activeClient.storeId, pin, terminalDevice.token);
           if (result.valid && result.sessionToken && result.expiresAt) {
             if (!result.branchId || !result.branchName || !result.deviceId || !result.cashierRole) {
-              clearCashierTerminalSession();
+              restorePreviousSession();
               setError(t("lock.applyBranchMigration"));
+              return;
+            }
+            if (lockedForCashier && !cashierSessionMatchesPinResult(lockedForCashier, result)) {
+              // Locked terminal: only the same cashier reopens it. The
+              // discarded server token is never stored, so it cannot be
+              // used; switching cashier requires an explicit logout first.
+              setPin("");
+              setError(
+                t("lock.lockedDifferentCashier", {
+                  name: lockedForCashier.cashierName?.trim() || t("lock.cashier")
+                })
+              );
               return;
             }
             const verifiedCashierName = result.cashierName?.trim() || t("lock.cashier");
@@ -363,7 +583,18 @@ export function LockScreen() {
               branchId: result.branchId,
               branchName: result.branchName,
               deviceId: result.deviceId,
-              terminalLabel: result.terminalLabel
+              terminalLabel: result.terminalLabel,
+              issuedAt: now,
+              locked: false,
+              lastActivityAt: now,
+              // Reopening a locked terminal (or re-signing-in as the same
+              // cashier) keeps the open cash shift attached to the session.
+              activeShiftId:
+                previousSession &&
+                previousSession.storeId === activeClient.storeId &&
+                (!previousSession.cashierId || !result.cashierId || previousSession.cashierId === result.cashierId)
+                  ? previousSession.activeShiftId
+                  : undefined
             });
 
             // The owner signs in only to register this device. Clear that broader
@@ -371,7 +602,7 @@ export function LockScreen() {
             clearRememberedOwnerWorkspace();
             const signOutResult = await signOutPlatformSession();
             if (signOutResult.error) {
-              clearCashierTerminalSession();
+              restorePreviousSession();
               setError(t("lock.couldNotSecureSession", { message: signOutResult.error }));
               return;
             }
@@ -381,7 +612,7 @@ export function LockScreen() {
               getStoreCheckoutSettings(activeClient.storeId, result.sessionToken)
             ]);
             if (catalogResult.error || !catalogResult.products || checkoutResult.error || !checkoutResult.settings) {
-              clearCashierTerminalSession();
+              restorePreviousSession();
               setTaxRate(0);
               setError(
                 catalogResult.error ?? checkoutResult.error ?? t("lock.couldNotLoadCashierData")
@@ -402,6 +633,8 @@ export function LockScreen() {
               // never from free-form text entered at the lock screen.
               setStoreProfile(activeClient.businessName, verifiedCashierName);
               setDraftCashierName(verifiedCashierName);
+              setLockedSession(undefined);
+              cashierRestoreAttemptRef.current = "";
               setPin("");
               return;
             }
@@ -508,6 +741,21 @@ export function LockScreen() {
               </p>
             )}
 
+            {restoringCashier && <p className="lock-demo">{t("lock.restoringCashierSession")}</p>}
+
+            {lockedSession && (
+              <>
+                <p className="lock-shop-badge">
+                  <LockKeyhole size={16} />
+                  {t("lock.lockedAs", { name: lockedSession.cashierName?.trim() || t("lock.cashier") })}
+                </p>
+                <button className="account-load-button secondary" type="button" onClick={logoutCashier} disabled={loadingAccount}>
+                  <LogOut size={17} />
+                  {t("lock.logoutSwitchCashier")}
+                </button>
+              </>
+            )}
+
             {clientAccountLoaded && terminalReady && (
               <label className="lock-field pin-first">
                 <LockKeyhole size={18} />
@@ -520,6 +768,7 @@ export function LockScreen() {
                     }
                   }}
                   autoFocus
+                  disabled={restoringCashier}
                   inputMode="numeric"
                   type="password"
                   placeholder={t("lock.cashierPin")}
@@ -704,7 +953,7 @@ export function LockScreen() {
           </label>
         )}
 
-        <button className="unlock-button" type="button" onClick={submit} disabled={loadingAccount}>
+        <button className="unlock-button" type="button" onClick={submit} disabled={loadingAccount || restoringCashier}>
           {mode === "super_admin" ? t("lock.openAdmin") : t("lock.openTerminal")}
         </button>
 
