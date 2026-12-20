@@ -1,6 +1,7 @@
 import { Banknote, CircleCheck, CircleDollarSign, LockKeyhole, Printer, RefreshCw, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import { POS_REALTIME_EVENT, pollingIntervalMs, useRealtimeMode } from "../services/terminalRealtime";
 import {
   closeCashShift,
   getActiveCashShift,
@@ -162,14 +163,26 @@ export function CashShiftPanel() {
   }, [loadShift]);
 
   // Cross-device: another till opening/closing/paying out of this shift
-  // appears within 15s; pauses while hidden.
-  useLiveRefresh(useCallback(() => loadShift(true), [loadShift]), { intervalMs: 15000, runImmediately: false });
+  // appears immediately via realtime when live (poll relaxes to 30s), or
+  // within 15s by polling; pauses while hidden.
+  const realtimeMode = useRealtimeMode();
+  useLiveRefresh(useCallback(() => loadShift(true), [loadShift]), {
+    intervalMs: pollingIntervalMs(15000, 30000, realtimeMode),
+    runImmediately: false
+  });
   useEffect(() => {
     const refresh = () => void loadShift(true);
+    const handleRealtime = (event: Event) => {
+      if ((event as CustomEvent<{ scope?: string }>).detail?.scope === "cash_shifts") {
+        void loadShift(true);
+      }
+    };
     window.addEventListener("nexamint:cash-shift-refresh", refresh);
+    window.addEventListener(POS_REALTIME_EVENT, handleRealtime);
     return () => {
       shiftLoadSequence.current += 1;
       window.removeEventListener("nexamint:cash-shift-refresh", refresh);
+      window.removeEventListener(POS_REALTIME_EVENT, handleRealtime);
     };
   }, [loadShift]);
 

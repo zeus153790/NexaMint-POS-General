@@ -7,6 +7,7 @@ import type { CartItem, OpenOrder } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT } from "../i18n/language";
 import { formatSyncedTime, useLiveRefresh } from "../hooks/useLiveRefresh";
+import { POS_REALTIME_EVENT, pollingIntervalMs, useRealtimeMode } from "../services/terminalRealtime";
 
 interface OpenOrdersPanelProps {
   onResume: () => void;
@@ -58,16 +59,27 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   }, [access, branch?.id, includeHistory, storeId, t]);
 
   // Cross-device: another till holding/updating/cancelling an order must
-  // appear here within seconds, without manual refresh. Poll every 5s
-  // while visible; focus/visibility/online refresh immediately.
+  // appear here within seconds, without manual refresh. Realtime Broadcast
+  // triggers an immediate refresh when live (poll relaxes to 30s safety
+  // net); otherwise poll every 5s while visible.
+  const realtimeMode = useRealtimeMode();
   const { lastSyncedAt, syncing } = useLiveRefresh(
     useCallback(() => refresh(true), [refresh]),
-    { intervalMs: 5000 }
+    { intervalMs: pollingIntervalMs(5000, 30000, realtimeMode) }
   );
   useEffect(() => {
     const handleRefresh = () => void refresh(true);
+    const handleRealtime = (event: Event) => {
+      if ((event as CustomEvent<{ scope?: string }>).detail?.scope === "open_orders") {
+        void refresh(true);
+      }
+    };
     window.addEventListener("nexamint:offline-queue-changed", handleRefresh);
-    return () => window.removeEventListener("nexamint:offline-queue-changed", handleRefresh);
+    window.addEventListener(POS_REALTIME_EVENT, handleRealtime);
+    return () => {
+      window.removeEventListener("nexamint:offline-queue-changed", handleRefresh);
+      window.removeEventListener(POS_REALTIME_EVENT, handleRealtime);
+    };
   }, [refresh]);
 
   const currentItems = (order: OpenOrder): { items: CartItem[]; priceChanges: number; missing: string[] } => {

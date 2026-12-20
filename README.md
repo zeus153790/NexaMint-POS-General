@@ -37,7 +37,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 Apply every file in `supabase/migrations` in filename order after creating the Supabase project. The latest migrations add protected terminal sessions, named staff PINs, cash shifts, trusted server-side sale calculation, manager returns, branch-scoped inventory and access, and a final rule that rejects any sale not submitted by a registered staff terminal with an open shift.
 The frontend intentionally does not use any service role key.
 
-For production setup, follow [docs/supabase-production-setup.md](docs/supabase-production-setup.md), then complete [docs/launch-readiness.md](docs/launch-readiness.md) before a shop goes live.
+For production setup, follow [docs/supabase-production-setup.md](docs/supabase-production-setup.md), then complete [docs/launch-readiness.md](docs/launch-readiness.md) before a shop goes live. Auth identities, terminal JWTs, and Realtime setup are documented in [docs/auth-model.md](docs/auth-model.md).
 After Supabase is configured, `npm run smoke:supabase` verifies the backend grants/RLS and can optionally run a full provisioning + sale sync smoke test.
 
 ## Local Demo Mode (explicit opt-in, fail-closed otherwise)

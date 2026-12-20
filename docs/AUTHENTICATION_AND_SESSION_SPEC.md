@@ -1,5 +1,8 @@
 # Authentication and Session Specification
 
+> Superseded by [auth-model.md](auth-model.md) for the current identity,
+> terminal-session, JWT, and Realtime model. Kept for historical context.
+
 ## Identity Boundaries
 
 - **Owner:** Supabase Auth identity, verified against the current platform-client

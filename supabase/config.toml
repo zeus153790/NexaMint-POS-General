@@ -1,2 +1,7 @@
 [functions.create-platform-client]
 verify_jwt = true
+
+# Cashier terminals have no Supabase Auth session; the function authorizes
+# the publishable apikey + terminal session token itself (docs/auth-model.md).
+[functions.mint-terminal-session]
+verify_jwt = false
