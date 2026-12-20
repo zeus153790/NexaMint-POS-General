@@ -9,6 +9,7 @@ import {
   saveCashierProfile
 } from "../services/staffService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { useT } from "../i18n/language";
 import { usePOSStore } from "../stores/posStore";
 import type { CashierProfile, CashierRole, CashierTerminalDevice } from "../types/pos";
 import { formatDateTime } from "../utils/currency";
@@ -18,6 +19,7 @@ function initialForm(branchIds: string[] = []) {
 }
 
 export function StaffManager() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const activeClient = clients.find((client) => client.id === activeClientId);
@@ -107,6 +109,10 @@ export function StaffManager() {
         setForm(initialForm(activeBranchId ? [activeBranchId] : []));
         setNote(`${result.profile.name} ${form.id ? "updated" : "created"}.`);
         await refresh();
+      } else if (result.error?.includes("DUPLICATE_STAFF_PIN")) {
+        // S2: server rejects a PIN shared with another active staff
+        // member; show the translated explanation, not the raw marker.
+        setNote(t("staff.duplicatePin"));
       } else {
         setNote(result.error ?? result.skippedReason ?? "Could not save the cashier profile.");
       }

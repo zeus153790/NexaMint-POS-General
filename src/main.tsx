@@ -4,9 +4,14 @@ import App from "./App";
 import { SetupErrorScreen } from "./components/SetupErrorScreen";
 import { IS_SETUP_ERROR } from "./config/appMode";
 import { usePOSStore } from "./stores/posStore";
+import { installErrorBeacon } from "./services/errorBeacon";
 import "./styles/global.css";
 
 async function bootstrap() {
+  // S2 observability: report uncaught errors to Supabase (fail-silent,
+  // no-op before the migration / in demo mode). Installed first so even
+  // bootstrap failures are captured.
+  installErrorBeacon();
   // Demo seed data (demo clients/products and their PINs) is loaded only
   // behind this explicit flag, and only when Supabase is not configured.
   // The condition is written directly against import.meta.env so Vite can

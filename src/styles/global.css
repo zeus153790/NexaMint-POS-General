@@ -9364,3 +9364,68 @@ kbd {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* Owner Activity view (Batch S2) */
+.activity-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.activity-filter {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: inherit;
+  padding: 0 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.activity-filter.active {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+}
+.activity-filter:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+.activity-list {
+  display: grid;
+  gap: 8px;
+}
+.activity-entry {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.activity-entry > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-entry small {
+  opacity: 0.75;
+}
+.activity-entry-meta {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+  font-size: 0.78rem;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .activity-entry {
+    flex-direction: column;
+  }
+  .activity-entry-meta {
+    text-align: left;
+  }
+}

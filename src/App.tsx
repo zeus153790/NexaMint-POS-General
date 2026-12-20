@@ -20,7 +20,8 @@ import {
   ShoppingCart,
   Wifi,
   WifiOff,
-  UsersRound
+  UsersRound,
+  ScrollText
 } from "lucide-react";
 import { CashShiftPanel } from "./components/CashShiftPanel";
 import { CartPanel } from "./components/CartPanel";
@@ -39,6 +40,7 @@ import { getQueuedOpenOrders } from "./services/offlineQueue";
 import { listOpenOrders, saveOpenOrder } from "./services/openOrderService";
 import { syncQueuedTransactions } from "./services/syncService";
 import { getStoreCheckoutSettings } from "./services/storeSettingsService";
+import { setErrorBeaconStoreId } from "./services/errorBeacon";
 import { listStoreBranches } from "./services/branchService";
 import { formatSyncedTime, useLiveRefresh } from "./hooks/useLiveRefresh";
 import {
@@ -80,11 +82,12 @@ const ShopSettingsPanel = lazy(async () => ({ default: (await import("./componen
 const OfflineSyncPanel = lazy(async () => ({ default: (await import("./components/OfflineSyncPanel")).OfflineSyncPanel }));
 const OpenOrdersPanel = lazy(async () => ({ default: (await import("./components/OpenOrdersPanel")).OpenOrdersPanel }));
 const CashShiftsDashboard = lazy(async () => ({ default: (await import("./components/CashShiftsDashboard")).CashShiftsDashboard }));
+const OwnerActivityPanel = lazy(async () => ({ default: (await import("./components/OwnerActivityPanel")).OwnerActivityPanel }));
 const ScannerModal = lazy(async () => ({ default: (await import("./components/ScannerModal")).ScannerModal }));
 const PaymentModal = lazy(async () => ({ default: (await import("./components/PaymentModal")).PaymentModal }));
 const QuickCalculator = lazy(async () => ({ default: (await import("./components/QuickCalculator")).QuickCalculator }));
 
-type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders" | "shifts";
+type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders" | "shifts" | "activity";
 type NavItem = { id: View; labelKey: StringKey; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
@@ -96,6 +99,7 @@ const shopOwnerNavItems: NavItem[] = [
   { id: "financial", labelKey: "nav.finances", icon: CircleDollarSign, module: "profit_loss_reports" },
   { id: "tools", labelKey: "nav.businessTools", icon: Calculator, module: "business_calculator" },
   { id: "team", labelKey: "nav.team", icon: UsersRound },
+  { id: "activity", labelKey: "nav.activity", icon: ScrollText },
   { id: "branches", labelKey: "nav.branches", icon: Building2, module: "multi_branch" },
   { id: "settings", labelKey: "nav.settings", icon: SlidersHorizontal },
   { id: "sync", labelKey: "nav.offline", icon: CloudOff }
@@ -189,6 +193,11 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
     title: "Held orders",
     description: "Resume saved orders for the active branch without reserving stock."
   },
+  activity: {
+    eyebrow: "Owner visibility",
+    title: "Activity",
+    description: "Price and cost changes, staff PIN and role changes, terminal registrations, returns, and app errors for this shop."
+  },
   shifts: {
     eyebrow: "Shop operations",
     title: "Cash shifts",
@@ -210,6 +219,7 @@ const cashierViewMetaKeys: Partial<Record<View, { eyebrow: StringKey; title: Str
   financial: { eyebrow: "view.financialEyebrow", title: "view.financialTitle", description: "view.financialDescription" },
   tools: { eyebrow: "view.toolsEyebrow", title: "view.toolsTitle", description: "view.toolsDescription" },
   team: { eyebrow: "view.teamEyebrow", title: "view.teamTitle", description: "view.teamDescription" },
+  activity: { eyebrow: "view.activityEyebrow", title: "view.activityTitle", description: "view.activityDescription" },
   branches: { eyebrow: "view.branchesEyebrow", title: "view.branchesTitle", description: "view.branchesDescription" },
   settings: { eyebrow: "view.settingsEyebrow", title: "view.settingsTitle", description: "view.settingsDescription" },
   admin: { eyebrow: "view.adminEyebrow", title: "view.adminTitle", description: "view.adminDescription" }
@@ -424,6 +434,9 @@ function App() {
     [activeBranchId, branches]
   );
   const terminalSession = getCashierTerminalSession(activeStoreId);
+  useEffect(() => {
+    setErrorBeaconStoreId(activeStoreId);
+  }, [activeStoreId]);
   const realtimeMode = useRealtimeMode();
   const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
   const visibleView: View =
@@ -440,6 +453,7 @@ function App() {
           activeView === "tools" ||
           activeView === "shifts" ||
           activeView === "team" ||
+          activeView === "activity" ||
           activeView === "branches" ||
           activeView === "settings" ||
           activeView === "sync"
@@ -1208,6 +1222,7 @@ function App() {
               {visibleView === "tools" && <BusinessToolsPanelLazy />}
               {visibleView === "returns" && <ReturnsPanel onCompleted={() => void refreshManagerTerminalCatalog()} />}
               {visibleView === "team" && <StaffManager />}
+              {visibleView === "activity" && <OwnerActivityPanel />}
               {visibleView === "branches" && <BranchManager onChanged={() => void refreshOwnerBranchData()} />}
               {visibleView === "settings" && <ShopSettingsPanel />}
               {visibleView === "sync" && <OfflineSyncPanel />}
