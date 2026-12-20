@@ -150,7 +150,7 @@ export function ReportsDashboard() {
       setOfflineAttention({
         sales: transactions.filter((transaction) => transaction.syncStatus !== "synced").length,
         catalog: catalogOperations.length,
-        failed: transactions.filter((transaction) => transaction.syncStatus === "failed").length + catalogOperations.filter((operation) => operation.syncStatus === "failed").length
+        failed: transactions.filter((transaction) => transaction.syncStatus === "failed" || transaction.syncStatus === "dead_letter").length + catalogOperations.filter((operation) => operation.syncStatus === "failed").length
       });
     } catch {
       setOfflineAttention({ sales: 0, catalog: 0, failed: 0 });

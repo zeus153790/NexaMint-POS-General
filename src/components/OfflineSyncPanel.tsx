@@ -3,11 +3,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, CircleAlert, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
 import {
   clearSyncedTransactions,
+  deleteTransaction,
   getQueuedCatalogOperations,
   getQueuedOpenOrders,
   getQueuedTransactions,
+  updateTransactionSyncStatus,
   type CatalogOperation
 } from "../services/offlineQueue";
+import { canDiscardSale, canRetrySale } from "../services/syncFailure";
+import { getCashierTerminalSession } from "../services/terminalSession";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions, type SyncResult } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
@@ -16,7 +20,7 @@ import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT, type Translator } from "../i18n/language";
 
 function syncStatusLabel(status: string, t: Translator) {
-  return status === "queued" ? t("sync.statusQueued") : status === "synced" ? t("sync.statusSynced") : status === "failed" ? t("sync.statusFailed") : status === "local" ? t("sync.statusLocal") : status;
+  return status === "queued" ? t("sync.statusQueued") : status === "synced" ? t("sync.statusSynced") : status === "failed" ? t("sync.statusFailed") : status === "dead_letter" ? t("sync.statusDeadLetter") : status === "local" ? t("sync.statusLocal") : status;
 }
 
 export function OfflineSyncPanel() {
@@ -26,6 +30,7 @@ export function OfflineSyncPanel() {
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
   const activeStoreId = useMemo(
@@ -74,9 +79,40 @@ export function OfflineSyncPanel() {
     await loadTransactions();
   };
 
+  // Discarding deletes the only record of a sale that never reached the
+  // server, so it is a manager/owner decision, never a cashier shortcut
+  // around a blocked shift close.
+  const canDiscard =
+    sessionRole === "shop_owner" ||
+    sessionRole === "super_admin" ||
+    getCashierTerminalSession(activeStoreId)?.cashierRole === "manager";
+
+  const retrySale = async (transaction: POSTransaction) => {
+    await updateTransactionSyncStatus(transaction.localId, "queued", undefined);
+    await loadTransactions();
+    await sync();
+  };
+
+  const discardSale = async (transaction: POSTransaction) => {
+    if (
+      !window.confirm(
+        t("sync.discardConfirm", {
+          number: transaction.transactionNumber,
+          total: formatMoney(transaction.totals.total)
+        })
+      )
+    ) {
+      return;
+    }
+    await deleteTransaction(transaction.localId);
+    await loadTransactions();
+  };
+
   const unsyncedSales = transactions.filter((transaction) => transaction.syncStatus !== "synced");
   const failedItems = [
-    ...transactions.filter((transaction) => transaction.syncStatus === "failed"),
+    ...transactions.filter(
+      (transaction) => transaction.syncStatus === "failed" || transaction.syncStatus === "dead_letter"
+    ),
     ...catalogOperations.filter((operation) => operation.syncStatus === "failed")
   ].length;
 
@@ -151,6 +187,38 @@ export function OfflineSyncPanel() {
             <div>
               <strong>{transaction.transactionNumber}</strong>
               <span>{formatDateTime(transaction.createdAt)}</span>
+              {transaction.syncError && transaction.syncStatus !== "synced" && (
+                <span className="sync-error">
+                  {t("sync.syncError", { message: transaction.syncError })}
+                </span>
+              )}
+              {transaction.syncStatus === "dead_letter" && (
+                <span className="sync-error">{t("sync.deadLetterHint")}</span>
+              )}
+              {(canRetrySale(transaction.syncStatus) || canDiscardSale(transaction.syncStatus)) && (
+                <div className="sync-row-actions">
+                  {canRetrySale(transaction.syncStatus) && (
+                    <button type="button" onClick={() => void retrySale(transaction)} disabled={loading}>
+                      <RotateCw size={15} />
+                      {t("sync.retrySale")}
+                    </button>
+                  )}
+                  {canDiscardSale(transaction.syncStatus) &&
+                    (canDiscard ? (
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => void discardSale(transaction)}
+                        disabled={loading}
+                      >
+                        <Trash2 size={15} />
+                        {t("sync.discardSale")}
+                      </button>
+                    ) : (
+                      <span>{t("sync.discardManagerOnly")}</span>
+                    ))}
+                </div>
+              )}
             </div>
             <div>
               <span>{t("sync.items", { count: transaction.items.length })}</span>
