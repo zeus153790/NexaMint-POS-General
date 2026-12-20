@@ -40,9 +40,10 @@ export type PaymentMethod =
   | "aya_pay"
   | "cb_pay"
   | "bank_transfer"
+  | "credit"
   | "split";
 
-export type DigitalPaymentMethod = Exclude<PaymentMethod, "cash" | "split">;
+export type DigitalPaymentMethod = Exclude<PaymentMethod, "cash" | "split" | "credit">;
 
 export type OperatingExpensePaymentMethod = "cash" | DigitalPaymentMethod | "external";
 
@@ -66,6 +67,8 @@ export interface Supplier {
   address?: string;
   note?: string;
   isActive: boolean;
+  /** Supplier payable balance owed (U4a); absent pre-migration. */
+  payableBalance?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -81,6 +84,10 @@ export interface Customer {
   isActive: boolean;
   transactionCount?: number;
   totalSpent?: number;
+  /** Khaata (U4a): present after the U4a migration; absent before it. */
+  creditEnabled?: boolean;
+  creditLimit?: number;
+  creditBalance?: number;
   lastPurchaseAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -91,6 +98,10 @@ export interface TerminalCustomer {
   id: string;
   name: string;
   phone?: string;
+  /** Khaata (U4a): absent pre-migration, which hides the credit tender. */
+  creditEnabled?: boolean;
+  creditLimit?: number;
+  creditBalance?: number;
 }
 
 export interface CustomerPurchase {

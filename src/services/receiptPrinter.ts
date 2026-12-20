@@ -90,6 +90,7 @@ function readablePaymentMethod(method: string) {
     aya_pay: "AYA Pay",
     cb_pay: "CB Pay",
     bank_transfer: "Bank transfer",
+    credit: "Credit (khaata)",
     split: "Split payment"
   };
   return labels[method] ?? method;

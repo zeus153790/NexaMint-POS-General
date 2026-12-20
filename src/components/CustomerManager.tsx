@@ -1,4 +1,5 @@
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import { KhaataPanel } from "./KhaataPanel";
 import { Archive, History, Pencil, Plus, RefreshCw, Save, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -40,7 +41,8 @@ function readablePaymentMethod(method: string | undefined, t: Translator) {
     wavepay: "WavePay",
     aya_pay: "AYA Pay",
     cb_pay: "CB Pay",
-    bank_transfer: t("settings.bank")
+    bank_transfer: t("settings.bank"),
+    credit: t("pay.credit")
   };
   return method?.split(", ").map((value) => labels[value] ?? value).join(", ") || t("settings.noPaymentRecord");
 }
@@ -324,6 +326,7 @@ export function CustomerManager() {
         </>
       )}
       {note && <p className="admin-provision-note">{note}</p>}
+      <KhaataPanel />
     </article>
   );
 }
