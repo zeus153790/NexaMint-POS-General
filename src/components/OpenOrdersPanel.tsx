@@ -46,7 +46,10 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
       setLoading(false);
       return;
     }
-    if (!silent) setLoading(true);
+    // Only the very first load shows the loading placeholder. Silent
+    // realtime/poll refreshes and manual refreshes keep the current list
+    // on screen instead of blanking it.
+    if (!silent && orders.length === 0) setLoading(true);
     try {
       const result = await listOpenOrders(storeId, branch.id, includeHistory, access);
       setOrders(result.orders.filter((order) => order.branchId === branch.id));
@@ -54,9 +57,14 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     } catch (error) {
       setNotice(error instanceof Error ? t("orders.loadFailedDetail", { message: error.message }) : t("orders.loadFailed"));
     } finally {
-      if (!silent) setLoading(false);
+      // Always clear loading, including silent refreshes: the initial load
+      // runs through useLiveRefresh as refresh(true), so gating this on
+      // !silent left the panel stuck on "Loading orders..." forever while
+      // the fetched orders sat hidden behind it (and the Refresh button
+      // stayed disabled, so there was no way out).
+      setLoading(false);
     }
-  }, [access, branch?.id, includeHistory, storeId, t]);
+  }, [access, branch?.id, includeHistory, orders.length, storeId, t]);
 
   // Cross-device: another till holding/updating/cancelling an order must
   // appear here within seconds, without manual refresh. Realtime Broadcast
@@ -257,7 +265,14 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
         </div>
       </header>
 
-      {notice && <p className="open-orders-notice" role="status"><CircleAlert size={17} />{notice}</p>}
+      {notice && (
+        <p className="open-orders-notice" role="status">
+          <CircleAlert size={17} />{notice}
+          <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading}>
+            <RefreshCw size={15} /> {t("common.refresh")}
+          </button>
+        </p>
+      )}
       {loading ? <p className="empty-state">{t("orders.loading")}</p> : orders.length === 0 ? (
         <div className="open-orders-empty">
           <Clock3 size={22} />
