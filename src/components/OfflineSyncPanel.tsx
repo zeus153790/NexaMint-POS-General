@@ -1,6 +1,6 @@
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, CircleAlert, Cloud, CloudOff, RotateCw, Trash2 } from "lucide-react";
+import { CheckCircle2, CircleAlert, Cloud, CloudOff, Printer, RotateCw, Trash2 } from "lucide-react";
 import {
   clearSyncedTransactions,
   deleteTransaction,
@@ -13,6 +13,8 @@ import {
 import { canDiscardSale, canRetrySale } from "../services/syncFailure";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { isSupabaseConfigured } from "../services/supabase";
+import { printReceipt } from "../services/receiptPrinter";
+import { getReceiptSettings } from "../services/receiptSettings";
 import { syncQueuedTransactions, type SyncResult } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
 import type { OpenOrder, POSTransaction } from "../types/pos";
@@ -31,6 +33,7 @@ export function OfflineSyncPanel() {
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [loading, setLoading] = useState(false);
   const sessionRole = usePOSStore((state) => state.sessionRole);
+  const [reprintError, setReprintError] = useState("");
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
   const activeStoreId = useMemo(
@@ -71,6 +74,19 @@ export function OfflineSyncPanel() {
       await loadTransactions();
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Reprint any sale still on this device (queued or synced), marked as a
+  // copy, using the terminal's current receipt settings.
+  const reprint = async (transaction: POSTransaction) => {
+    setReprintError("");
+    try {
+      await printReceipt(transaction, getReceiptSettings(activeStoreId), { reprint: true });
+    } catch (error) {
+      setReprintError(
+        t("sync.reprintFailed", { message: error instanceof Error ? error.message : t("pay.printFailed") })
+      );
     }
   };
 
@@ -180,6 +196,8 @@ export function OfflineSyncPanel() {
         </p>
       )}
 
+      {reprintError && <p className="sync-note" role="alert">{reprintError}</p>}
+
       <div className="sync-list">
         {transactions.length === 0 && <p className="empty-state">{t("sync.noOfflineSales")}</p>}
         {transactions.map((transaction) => (
@@ -225,6 +243,16 @@ export function OfflineSyncPanel() {
               <strong>{formatMoney(transaction.totals.total)}</strong>
             </div>
             <span className={`sync-status ${transaction.syncStatus}`}>{syncStatusLabel(transaction.syncStatus, t)}</span>
+            <button
+              type="button"
+              className="sync-reprint-button"
+              onClick={() => void reprint(transaction)}
+              title={t("sync.reprint")}
+              aria-label={`${t("sync.reprint")} ${transaction.transactionNumber}`}
+            >
+              <Printer size={16} />
+              <span>{t("sync.reprint")}</span>
+            </button>
           </article>
         ))}
       </div>

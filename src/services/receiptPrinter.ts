@@ -81,7 +81,16 @@ function receiptPaymentRows(transaction: POSTransaction) {
     .join("");
 }
 
-export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterSettings) {
+export interface ReceiptPrintOptions {
+  /** Marks the copy as a reprint so it cannot pass as the original. */
+  reprint?: boolean;
+}
+
+export function buildReceiptHtml(
+  transaction: POSTransaction,
+  settings: PrinterSettings,
+  options: ReceiptPrintOptions = {}
+) {
   const width = settings.paperWidth === "80mm" ? "302px" : "220px";
   const roundingAdjustment = transaction.totals.roundingAdjustment ?? 0;
 
@@ -94,6 +103,7 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
       body { margin: 0; background: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #111827; }
       .receipt { width: ${width}; padding: 14px; }
       h1 { font-size: 16px; margin: 0 0 6px; text-align: center; }
+      h2 { margin: 8px 0; color: #b91c1c; font-size: 14px; text-align: center; }
       .meta, .footer { font-size: 11px; text-align: center; color: #374151; }
       table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 12px; }
       td { padding: 4px 0; border-bottom: 1px dashed #d1d5db; vertical-align: top; }
@@ -108,6 +118,7 @@ export function buildReceiptHtml(transaction: POSTransaction, settings: PrinterS
     <main class="receipt">
       <h1>${escapeHtml(transaction.storeName)}</h1>
       <div class="meta">NexaMint POS</div>
+      ${options.reprint ? "<h2>REPRINT COPY</h2>" : ""}
       <div class="meta">${escapeHtml(transaction.transactionNumber)}</div>
       <div class="meta">${formatDateTime(transaction.createdAt)} · ${escapeHtml(transaction.cashierName)}</div>
       ${transaction.customerName ? `<div class="meta">Customer: ${escapeHtml(transaction.customerName)}${transaction.customerPhone ? ` · ${escapeHtml(transaction.customerPhone)}` : ""}</div>` : ""}
@@ -193,7 +204,8 @@ export function openBrowserReceiptWindow() {
 export function printBrowserReceipt(
   transaction: POSTransaction,
   settings: PrinterSettings,
-  preparedPrintWindow?: Window | null
+  preparedPrintWindow?: Window | null,
+  options: ReceiptPrintOptions = {}
 ) {
   const printWindow = preparedPrintWindow ?? openBrowserReceiptWindow();
   if (!printWindow) {
@@ -201,7 +213,7 @@ export function printBrowserReceipt(
   }
 
   printWindow.document.open();
-  printWindow.document.write(buildReceiptHtml(transaction, settings));
+  printWindow.document.write(buildReceiptHtml(transaction, settings, options));
   printWindow.document.close();
   let printed = false;
   const print = () => {
@@ -328,12 +340,13 @@ function escPosPaymentLines(transaction: POSTransaction) {
   });
 }
 
-export function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings) {
+export function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings, options: ReceiptPrintOptions = {}) {
   const lines = [
     "\x1b@",
     "\x1ba\x01",
     transaction.storeName.toUpperCase(),
     "NexaMint POS",
+    ...(options.reprint ? ["*** REPRINT COPY ***"] : []),
     transaction.transactionNumber,
     formatDateTime(transaction.createdAt),
     ...(transaction.customerName
@@ -402,7 +415,8 @@ export async function requestEscPosSerialPort() {
 export async function printEscPosSerialReceipt(
   transaction: POSTransaction,
   settings: PrinterSettings,
-  preparedPort?: SerialPort
+  preparedPort?: SerialPort,
+  options: ReceiptPrintOptions = {}
 ) {
   const port = preparedPort ?? await requestEscPosSerialPort();
   await port.open({ baudRate: 9600 });
@@ -414,7 +428,7 @@ export async function printEscPosSerialReceipt(
   }
 
   try {
-    await writer.write(encodeEscPos(transaction, settings));
+    await writer.write(encodeEscPos(transaction, settings, options));
   } finally {
     writer.releaseLock();
     await port.close();
@@ -441,4 +455,24 @@ export async function printEscPosSerialReturnReceipt(
     writer.releaseLock();
     await port.close();
   }
+}
+
+/**
+ * Print a sale receipt through whichever printer the terminal is set to.
+ * Used by reprint entry points (last sale, offline queue history); the
+ * checkout path keeps its gesture-preserving prepared window/port flow.
+ * Call from a click handler so the browser print window / serial port
+ * request keeps its user gesture. Throws on blocked window or printer
+ * failure so the caller can offer a retry.
+ */
+export async function printReceipt(
+  transaction: POSTransaction,
+  settings: PrinterSettings,
+  options: ReceiptPrintOptions = {}
+) {
+  if (settings.printerType === "escpos_serial") {
+    await printEscPosSerialReceipt(transaction, settings, undefined, options);
+    return;
+  }
+  printBrowserReceipt(transaction, settings, undefined, options);
 }

@@ -1,8 +1,10 @@
-import { useEffect, useMemo } from "react";
-import { Minus, Plus, ReceiptText, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Minus, Plus, Printer, ReceiptText, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { getCashierTerminalSession } from "../services/terminalSession";
+import { getLastReceipt, type LastReceipt } from "../services/lastReceipt";
+import { printReceipt } from "../services/receiptPrinter";
 import { usePOSStore } from "../stores/posStore";
 import type { CartTotals } from "../types/pos";
 import { formatMoney } from "../utils/currency";
@@ -39,6 +41,28 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
       cashierSession
   );
   const canApplyDiscount = !isManagedCashier || cashierSession?.cashierRole === "manager";
+  // Reprint recovery: the last completed sale's receipt stays on this
+  // terminal (printer jam after checkout used to be a dead end).
+  const receiptStoreId = activeClient?.storeId ?? activeClientId;
+  const [lastReceipt, setLastReceipt] = useState<LastReceipt | null>(() => getLastReceipt(receiptStoreId));
+  const [reprintError, setReprintError] = useState("");
+  useEffect(() => {
+    const refresh = () => setLastReceipt(getLastReceipt(receiptStoreId));
+    refresh();
+    window.addEventListener("nexamint:last-receipt-changed", refresh);
+    return () => window.removeEventListener("nexamint:last-receipt-changed", refresh);
+  }, [receiptStoreId]);
+  const reprintLast = async () => {
+    if (!lastReceipt) return;
+    setReprintError("");
+    try {
+      await printReceipt(lastReceipt.transaction, lastReceipt.printerSettings, { reprint: true });
+    } catch (error) {
+      setReprintError(
+        t("sync.reprintFailed", { message: error instanceof Error ? error.message : t("pay.printFailed") })
+      );
+    }
+  };
 
   useEffect(() => {
     if (!canApplyDiscount && discount > 0) {
@@ -136,6 +160,13 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <span>{t("cart.total")}</span>
           <strong>{formatMoney(totals.total)}</strong>
         </div>
+        {lastReceipt && (
+          <button className="reprint-last-button" type="button" onClick={() => void reprintLast()}>
+            <Printer size={16} />
+            <span>{t("cart.reprintLast")} · {lastReceipt.transaction.transactionNumber}</span>
+          </button>
+        )}
+        {reprintError && <p className="reprint-error" role="alert">{reprintError}</p>}
       </footer>
     </section>
   );

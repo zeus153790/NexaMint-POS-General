@@ -774,7 +774,7 @@ button:disabled {
 
 .qty-stepper {
   display: grid;
-  grid-template-columns: 28px 30px 28px;
+  grid-template-columns: 44px 34px 44px;
   align-items: center;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -785,8 +785,8 @@ button:disabled {
 
 .qty-stepper button {
   display: grid;
-  width: 28px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   background: transparent;
   cursor: pointer;
@@ -9427,5 +9427,93 @@ kbd {
   }
   .activity-entry-meta {
     text-align: left;
+/* Batch S3: time & failure UX (clock-skew banner, reprint, sync errors),
+   qty stepper already enlarged above, keyboard focus ring. */
+:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+.clock-skew-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 16px 0;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.13);
+  color: #92400e;
+  padding: 12px 14px;
+}
+.clock-skew-banner strong,
+.clock-skew-banner span {
+  display: block;
+}
+.clock-skew-banner button {
+  margin-left: auto;
+  flex: 0 0 auto;
+  min-height: 36px;
+  border: 1px solid rgba(146, 64, 14, 0.4);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0 12px;
+}
+
+.reprint-last-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 700;
+}
+.reprint-error {
+  color: #991b1b;
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.sync-row:has(.sync-reprint-button) {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+.sync-row-error {
+  color: #991b1b;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.sync-reprint-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0 12px;
+}
+@media (max-width: 640px) {
+  .sync-row:has(.sync-reprint-button) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sync-reprint-button {
+    grid-column: 1 / -1;
+    justify-content: center;
   }
 }
