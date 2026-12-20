@@ -65,6 +65,7 @@ import {
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
 import { formatMoney, yangonBusinessDate } from "./utils/currency";
+import { defaultViewForRole, isViewAllowed, resolveVisibleView, type PosView } from "./utils/viewAccess";
 import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "./utils/expiry";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
@@ -90,7 +91,7 @@ const ScannerModal = lazy(async () => ({ default: (await import("./components/Sc
 const PaymentModal = lazy(async () => ({ default: (await import("./components/PaymentModal")).PaymentModal }));
 const QuickCalculator = lazy(async () => ({ default: (await import("./components/QuickCalculator")).QuickCalculator }));
 
-type View = "admin" | "pos" | "products" | "inventory" | "reports" | "financial" | "tools" | "returns" | "settings" | "sync" | "team" | "branches" | "orders" | "shifts" | "activity";
+type View = PosView;
 type NavItem = { id: View; labelKey: StringKey; icon: typeof ShoppingCart; module?: PosModule };
 
 const shopOwnerNavItems: NavItem[] = [
@@ -443,27 +444,10 @@ function App() {
   }, [activeStoreId]);
   const realtimeMode = useRealtimeMode();
   const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
-  const visibleView: View =
-    sessionRole === "client"
-      ? activeView === "pos" || activeView === "sync" || activeView === "orders" || (activeView === "returns" && canProcessReturns) || (activeView === "shifts" && canProcessReturns)
-        ? activeView
-        : "pos"
-      : sessionRole === "shop_owner"
-        ? activeView === "orders" ||
-          activeView === "products" ||
-          activeView === "inventory" ||
-          activeView === "reports" ||
-          activeView === "financial" ||
-          activeView === "tools" ||
-          activeView === "shifts" ||
-          activeView === "team" ||
-          activeView === "activity" ||
-          activeView === "branches" ||
-          activeView === "settings" ||
-          activeView === "sync"
-          ? activeView
-          : "reports"
-        : "admin";
+  // One shared allow-list (utils/viewAccess) drives both the visible view
+  // and the redirect guard below; hand-written copies drifted once and
+  // locked the owner out of Activity.
+  const visibleView: View = resolveVisibleView(sessionRole, activeView, canProcessReturns);
 
   const scanEnabled =
     visibleView === "pos" && enabledModules.includes("hardware_scan") && !paymentOpen && !scannerOpen;
@@ -1024,42 +1008,12 @@ function App() {
     wasUnlockedRef.current = true;
 
     if (startedNewSession) {
-      setActiveView(sessionRole === "super_admin" ? "admin" : sessionRole === "shop_owner" ? "reports" : "pos");
+      setActiveView(defaultViewForRole(sessionRole));
       return;
     }
 
-    if (
-      sessionRole === "client" &&
-      activeView !== "pos" &&
-      activeView !== "sync" &&
-      activeView !== "orders" &&
-      !(activeView === "shifts" && canProcessReturns) &&
-      !(activeView === "returns" && canProcessReturns)
-    ) {
-      setActiveView("pos");
-      return;
-    }
-
-    if (
-      sessionRole === "shop_owner" &&
-      activeView !== "orders" &&
-      activeView !== "products" &&
-      activeView !== "inventory" &&
-      activeView !== "reports" &&
-      activeView !== "financial" &&
-      activeView !== "tools" &&
-      activeView !== "shifts" &&
-      activeView !== "team" &&
-      activeView !== "branches" &&
-      activeView !== "settings" &&
-      activeView !== "sync"
-    ) {
-      setActiveView("reports");
-      return;
-    }
-
-    if (sessionRole === "super_admin" && activeView !== "admin") {
-      setActiveView("admin");
+    if (!isViewAllowed(sessionRole, activeView, canProcessReturns)) {
+      setActiveView(defaultViewForRole(sessionRole));
     }
   }, [activeView, canProcessReturns, isUnlocked, sessionRole]);
 

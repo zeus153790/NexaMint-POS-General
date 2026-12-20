@@ -9856,3 +9856,90 @@ textarea:focus-visible {
 .price-tier-toggle button.active { outline: 2px solid var(--accent, #0f766e); font-weight: 700; }
 .variant-editor, .billing-panel { display: grid; gap: 12px; margin-top: 16px; }
 .variant-editor header, .billing-panel header { display: flex; gap: 10px; align-items: center; }
+
+/* ============================================================
+   Products stat cards + create-form fields (2026-12-20 fix)
+   Root cause of the desktop overflow: six cards in one row at
+   minmax(142px, 1fr), each card a flex row of icon + label +
+   money value, with the money set to word-break: keep-all and
+   card overflow visible — "MMK 1,726,000" could not break, so
+   it spilled out of its card and off the right edge.
+   Fix: cards wrap to the next row instead of squeezing, the
+   value sits on its own line under icon+label, and money may
+   wrap (never ellipsis) with a scaling font.
+   This section is last so it wins the cascade.
+   ============================================================ */
+.manager-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+}
+
+.manager-summary > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.manager-summary > div > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.manager-summary strong {
+  grid-column: 1 / -1;
+  margin-left: 0;
+  min-width: 0;
+  font-size: clamp(1rem, 1.6vw, 1.35rem);
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+@media (max-width: 760px) {
+  .manager-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .manager-summary strong {
+    font-size: clamp(0.85rem, 4vw, 1.05rem);
+  }
+}
+
+@media (max-width: 340px) {
+  .manager-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Create-product expiry field + edit-only pack section label. */
+.product-expiry-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.product-expiry-field span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.product-expiry-field input {
+  min-width: 0;
+  width: 100%;
+}
+
+.product-form-section {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}

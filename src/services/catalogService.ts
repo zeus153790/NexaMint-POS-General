@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { receiveStockBatch, writeOffStockLot } from "./ownerOpsService";
 import type { Counter, InventoryMovement, Product, ProductVariant, SalesLedgerEntry, StockLot } from "../types/pos";
+import { planOpeningStock } from "../utils/openingExpiry";
 
 interface ProductRow {
   id: string;
@@ -342,12 +343,34 @@ export async function saveProductToSupabase(product: Product): Promise<{ error?:
     return { skippedReason: "Product has no Supabase store or UUID id yet." };
   }
 
+  // With an opening expiry date the product is created at zero stock and
+  // the opening quantity is received as a dated FEFO lot (see
+  // utils/openingExpiry). The create RPC is idempotent by product id and
+  // the lot receipt by movement id, so queue retries never double stock.
+  // Pre-U3-migration the lot receipt is unavailable: return an error so
+  // the operation stays queued instead of silently losing the date.
+  const plan = planOpeningStock(product);
   const { error } = await supabase.rpc("create_product_with_opening_stock", {
-    product_payload: productPayload(product)
+    product_payload: productPayload(product, plan.createStock)
   });
 
   if (error) {
     return { error: error.message };
+  }
+
+  if (plan.receiveLine) {
+    const received = await receiveStockBatch({
+      storeId: product.storeId,
+      branchId: product.branchId,
+      reference: "Opening stock",
+      lines: [plan.receiveLine]
+    });
+    if (received.unavailable) {
+      return { error: "Opening-stock expiry needs the U3 database migration; it stays queued." };
+    }
+    if (received.error) {
+      return { error: received.error };
+    }
   }
 
   return syncProductTradeFields(product);
@@ -388,7 +411,7 @@ export async function syncProductTradeFields(
   return {};
 }
 
-function productPayload(product: Product) {
+function productPayload(product: Product, stockOverride?: number) {
   return {
     id: product.id,
     storeId: product.storeId,
@@ -401,7 +424,7 @@ function productPayload(product: Product) {
     qrCode: product.qrCode ?? null,
     price: product.price,
     cost: product.cost,
-    stock: product.stock,
+    stock: stockOverride ?? product.stock,
     lowStockThreshold: product.lowStockThreshold,
     trackingModes: product.trackingModes,
     color: product.color,
