@@ -15,14 +15,16 @@ import type { DigitalPaymentMethod, StorePaymentAccount, WalletReconciliation } 
 import { formatMoney, yangonBusinessDate } from "../utils/currency";
 import { parseActualAmount } from "../utils/cashCount";
 import { useT } from "../i18n/language";
+import type { StringKey } from "../i18n/strings";
+import { localizeServiceError } from "../utils/serviceErrors";
 
-const paymentMethodOptions: Array<{ id: DigitalPaymentMethod; label: string }> = [
-  { id: "mmqr", label: "MMQR" },
-  { id: "kbzpay", label: "KBZPay" },
-  { id: "wavepay", label: "WavePay" },
-  { id: "aya_pay", label: "AYA Pay" },
-  { id: "cb_pay", label: "CB Pay" },
-  { id: "bank_transfer", label: "Bank transfer" }
+const paymentMethodOptions: Array<{ id: DigitalPaymentMethod; labelKey: StringKey }> = [
+  { id: "mmqr", labelKey: "settings.brandMMQR" },
+  { id: "kbzpay", labelKey: "settings.brandKBZPay" },
+  { id: "wavepay", labelKey: "settings.brandWavePay" },
+  { id: "aya_pay", labelKey: "settings.brandAYAPay" },
+  { id: "cb_pay", labelKey: "settings.brandCBPay" },
+  { id: "bank_transfer", labelKey: "settings.bankTransfer" }
 ];
 
 function emptyAccountForm(branchId = "") {
@@ -86,7 +88,7 @@ export function PaymentOperationsPanel() {
     if (result.paymentAccounts) {
       setAccounts(result.paymentAccounts);
     } else {
-      setNote(result.error ?? result.skippedReason ?? "Could not load payment accounts.");
+      setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotLoadPaymentAccounts"));
     }
   }, [remoteStore, storeId]);
 
@@ -99,7 +101,7 @@ export function PaymentOperationsPanel() {
 
     const result = await getWalletReconciliation(storeId, branchId, businessDate);
     if (!result.reconciliations) {
-      setNote(result.error ?? result.skippedReason ?? "Could not load daily wallet totals.");
+      setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotLoadDailyWalletTotals"));
       return;
     }
 
@@ -140,11 +142,11 @@ export function PaymentOperationsPanel() {
 
   const saveAccount = async () => {
     if (!form.label.trim()) {
-      setNote("A merchant account label is required.");
+      setNote(t("settings.aMerchantAccountLabelIsRequired"));
       return;
     }
     if (!remoteStore) {
-      setNote("Connect this shop to Supabase before saving merchant payment accounts.");
+      setNote(t("settings.connectThisShopToSupabaseBefore3"));
       return;
     }
 
@@ -153,19 +155,19 @@ export function PaymentOperationsPanel() {
     try {
       const result = await saveStorePaymentAccount(storeId, form);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not save the merchant account.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotSaveTheMerchantAccount"));
         return;
       }
       setForm(emptyAccountForm());
       await refresh();
-      setNote("Merchant payment account saved. Cashier terminals will receive it after their next checkout opens.");
+      setNote(t("settings.merchantPaymentAccountSavedCashierTerminals"));
     } finally {
       setLoading(false);
     }
   };
 
   const retireAccount = async (account: StorePaymentAccount) => {
-    if (!window.confirm(`Retire ${account.label}? Past sale receipts and closeouts will remain unchanged.`)) {
+    if (!window.confirm(t("settings.retireConfirmAccount", { name: account.label }))) {
       return;
     }
 
@@ -173,14 +175,14 @@ export function PaymentOperationsPanel() {
     try {
       const result = await retireStorePaymentAccount(storeId, account.id);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not retire the merchant account.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotRetireTheMerchantAccount"));
         return;
       }
       if (form.id === account.id) {
         setForm(emptyAccountForm());
       }
       await refresh();
-      setNote(`${account.label} was retired. It cannot be selected for new sales.`);
+      setNote(t("settings.retiredAccount", { name: account.label }));
     } finally {
       setLoading(false);
     }
@@ -208,11 +210,11 @@ export function PaymentOperationsPanel() {
         reconciliationNotes[row.paymentAccountId]
       );
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not save the daily closeout.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotSaveTheDailyCloseout"));
         return;
       }
       await refreshReconciliation();
-      setNote(`${row.label} closeout saved for ${businessDate}.`);
+      setNote(t("settings.closeoutSaved", { name: row.label, date: businessDate }));
     } finally {
       setLoading(false);
     }
@@ -223,115 +225,116 @@ export function PaymentOperationsPanel() {
       <header>
         <WalletCards size={20} />
         <div>
-          <strong>Merchant payments and daily closeout</strong>
-          <span>Configure only this shop's wallets and reconcile what each branch actually received.</span>
+          <strong>{t("settings.merchantPaymentsAndDailyCloseout")}</strong>
+          <span>{t("settings.configureOnlyThisShopSWallets")}</span>
         </div>
-        <button className="icon-toggle" type="button" onClick={() => void refresh()} title="Refresh payment operations" disabled={loading}>
+        <button className="icon-toggle" type="button" onClick={() => void refresh()} title={t("settings.refreshPaymentOperations")} disabled={loading}>
           <RefreshCw size={17} />
         </button>
       </header>
 
       {!remoteStore ? (
-        <p className="empty-note">Connect this shop to Supabase before managing merchant wallets and daily reconciliation.</p>
+        <p className="empty-note">{t("settings.connectThisShopToSupabaseBefore2")}</p>
       ) : (
         <>
           <section className="payment-account-workspace">
             <div className="settings-section-heading">
-              <strong>{form.id ? "Edit merchant account" : "Add merchant account"}</strong>
-              <span>Use a branch scope only when a wallet is not shared by the whole shop.</span>
+              <strong>{form.id ? t("settings.editMerchantAccount") : t("settings.addMerchantAccount")}</strong>
+              <span>{t("settings.useABranchScopeOnlyWhen")}</span>
             </div>
             <div className="payment-account-form-grid">
               <label>
-                <span>Payment method</span>
+                <span>{t("settings.paymentMethod")}</span>
                 <select value={form.method} onChange={(event) => setForm((current) => ({ ...current, method: event.target.value as DigitalPaymentMethod }))}>
-                  {paymentMethodOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  {paymentMethodOptions.map((option) => <option key={option.id} value={option.id}>{t(option.labelKey)}</option>)}
                 </select>
               </label>
               <label>
-                <span>Scope</span>
+                <span>{t("settings.scope")}</span>
                 <select value={form.branchId} onChange={(event) => setForm((current) => ({ ...current, branchId: event.target.value }))}>
-                  <option value="">All branches</option>
+                  <option value="">{t("settings.allBranches")}</option>
                   {activeBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                 </select>
               </label>
               <label>
-                <span>Cashier label</span>
-                <input value={form.label} maxLength={100} onChange={(event) => setForm((current) => ({ ...current, label: event.target.value }))} placeholder="Main KBZPay QR" />
+                <span>{t("settings.cashierLabel")}</span>
+                <input value={form.label} maxLength={100} onChange={(event) => setForm((current) => ({ ...current, label: event.target.value }))} placeholder={t("settings.mainKbzpayQr")} />
               </label>
               <label>
-                <span>Account or merchant reference</span>
-                <input value={form.accountReference} maxLength={180} onChange={(event) => setForm((current) => ({ ...current, accountReference: event.target.value }))} placeholder="Phone, merchant ID, or bank account" />
+                <span>{t("settings.accountOrMerchantReference")}</span>
+                <input value={form.accountReference} maxLength={180} onChange={(event) => setForm((current) => ({ ...current, accountReference: event.target.value }))} placeholder={t("settings.phoneMerchantIdOrBankAccount")} />
               </label>
               <label className="payment-account-form-wide">
-                <span>Static QR payload</span>
-                <input value={form.qrPayload} maxLength={2000} onChange={(event) => setForm((current) => ({ ...current, qrPayload: event.target.value }))} placeholder="Optional payload from the merchant payment provider" />
+                <span>{t("settings.staticQrPayload")}</span>
+                <input value={form.qrPayload} maxLength={2000} onChange={(event) => setForm((current) => ({ ...current, qrPayload: event.target.value }))} placeholder={t("settings.optionalPayloadFromTheMerchantPayment")} />
               </label>
               <label className="payment-account-toggle">
                 <input type="checkbox" checked={form.isDefault} onChange={(event) => setForm((current) => ({ ...current, isDefault: event.target.checked }))} />
-                Default for this method and scope
+                {t("settings.defaultForThisMethodAndScope")}
               </label>
               {form.id && (
                 <label className="payment-account-toggle">
                   <input type="checkbox" checked={form.isActive} onChange={(event) => setForm((current) => ({ ...current, isActive: event.target.checked }))} />
-                  Active account
+                  {t("settings.activeAccount")}
                 </label>
               )}
             </div>
             <div className="supplier-form-actions">
               <button className="admin-primary" type="button" onClick={() => void saveAccount()} disabled={loading}>
                 {form.id ? <Save size={17} /> : <Plus size={17} />}
-                {form.id ? "Save account" : "Add account"}
+                {form.id ? t("settings.saveAccount") : t("settings.addAccount")}
               </button>
               {form.id && (
                 <button className="form-secondary-action" type="button" onClick={() => setForm(emptyAccountForm())} disabled={loading}>
                   <X size={17} />
-                  Cancel
+                  {t("settings.cancel")}
                 </button>
               )}
             </div>
 
-            <div className="payment-account-list" aria-label="Merchant payment accounts">
+            <div className="payment-account-list" aria-label={t("settings.merchantPaymentAccounts")}>
               {accounts.map((account) => {
-                const branchName = account.branchId ? activeBranches.find((branch) => branch.id === account.branchId)?.name ?? "Branch" : "All branches";
-                const methodName = paymentMethodOptions.find((option) => option.id === account.method)?.label ?? account.method;
+                const branchName = account.branchId ? activeBranches.find((branch) => branch.id === account.branchId)?.name ?? t("settings.branch") : t("settings.allBranches");
+                const methodOption = paymentMethodOptions.find((option) => option.id === account.method);
+                const methodName = methodOption ? t(methodOption.labelKey) : account.method;
                 return (
                   <article key={account.id} className={!account.isActive ? "inactive" : ""}>
                     <div>
                       <strong>{account.label}</strong>
-                      <span>{methodName} · {branchName}{account.isDefault ? " · Default" : ""}</span>
-                      <small>{account.accountReference ?? "No merchant reference saved"}</small>
+                      <span>{methodName} · {branchName}{account.isDefault ? t("settings.default") : ""}</span>
+                      <small>{account.accountReference ?? t("settings.noMerchantReferenceSaved")}</small>
                     </div>
                     <div>
-                      <span className={account.isActive ? "status-chip" : "status-chip muted"}>{account.isActive ? "Active" : "Retired"}</span>
-                      <button type="button" onClick={() => setForm(accountForm(account))} title={`Edit ${account.label}`} disabled={loading}><Pencil size={16} /></button>
-                      {account.isActive && <button type="button" onClick={() => void retireAccount(account)} title={`Retire ${account.label}`} disabled={loading}><Archive size={16} /></button>}
+                      <span className={account.isActive ? "status-chip" : "status-chip muted"}>{account.isActive ? t("settings.active") : t("settings.retired")}</span>
+                      <button type="button" onClick={() => setForm(accountForm(account))} title={t("settings.editNamed", { name: account.label })} disabled={loading}><Pencil size={16} /></button>
+                      {account.isActive && <button type="button" onClick={() => void retireAccount(account)} title={t("settings.retireNamed", { name: account.label })} disabled={loading}><Archive size={16} /></button>}
                     </div>
                   </article>
                 );
               })}
-              {!loading && !accounts.length && <p className="empty-note">No merchant payment accounts yet. Cashiers can still use cash and manually confirmed payments.</p>}
+              {!loading && !accounts.length && <p className="empty-note">{t("settings.noMerchantPaymentAccountsYetCashiers")}</p>}
             </div>
           </section>
 
           <section className="wallet-closeout-workspace">
             <div className="settings-section-heading">
-              <strong>Daily digital payment closeout</strong>
-              <span>Expected totals come from completed sales only. Enter the amount shown in the merchant app or bank.</span>
+              <strong>{t("settings.dailyDigitalPaymentCloseout")}</strong>
+              <span>{t("settings.expectedTotalsComeFromCompletedSales")}</span>
             </div>
             <div className="wallet-closeout-filters">
               <label>
-                <span>Branch</span>
+                <span>{t("settings.branch")}</span>
                 <select value={reconciliationBranchId || defaultBranchId} onChange={(event) => setReconciliationBranchId(event.target.value)}>
                   {activeBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                 </select>
               </label>
               <label>
-                <span>Business date</span>
+                <span>{t("settings.businessDate")}</span>
                 <input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} />
               </label>
               <button className="form-secondary-action" type="button" onClick={() => void refreshReconciliation()} disabled={loading}>
                 <RefreshCw size={17} />
-                Load totals
+                {t("settings.loadTotals")}
               </button>
             </div>
             <div className="wallet-reconciliation-list">
@@ -346,13 +349,13 @@ export function PaymentOperationsPanel() {
                     <div className="wallet-reconciliation-heading">
                       <div>
                         <strong>{row.label}</strong>
-                        <span>{paymentMethodOptions.find((option) => option.id === row.method)?.label ?? row.method}</span>
+                        <span>{(() => { const o = paymentMethodOptions.find((option) => option.id === row.method); return o ? t(o.labelKey) : row.method; })()}</span>
                       </div>
                       <strong>{formatMoney(row.expectedAmount)}</strong>
                     </div>
                     <div className="wallet-reconciliation-fields">
                       <label>
-                        <span>Actual received</span>
+                        <span>{t("settings.actualReceived")}</span>
                         <input
                           inputMode="decimal"
                           type="number"
@@ -360,28 +363,28 @@ export function PaymentOperationsPanel() {
                           step="0.01"
                           value={entered ?? ""}
                           onChange={(event) => setActualAmounts((current) => ({ ...current, [row.paymentAccountId]: event.target.value }))}
-                          placeholder="Amount in merchant app"
+                          placeholder={t("settings.amountInMerchantApp")}
                         />
                       </label>
                       <label>
-                        <span>Variance</span>
+                        <span>{t("settings.variance")}</span>
                         <output className={previewVariance === undefined || previewVariance === 0 ? "balanced" : previewVariance < 0 ? "short" : "over"}>
-                          {previewVariance === undefined ? "Not counted" : formatMoney(previewVariance)}
+                          {previewVariance === undefined ? t("settings.notCounted") : formatMoney(previewVariance)}
                         </output>
                       </label>
                       <label className="wallet-closeout-note">
-                        <span>Note</span>
-                        <input value={reconciliationNotes[row.paymentAccountId] ?? ""} maxLength={500} onChange={(event) => setReconciliationNotes((current) => ({ ...current, [row.paymentAccountId]: event.target.value }))} placeholder="Optional variance note" />
+                        <span>{t("settings.note")}</span>
+                        <input value={reconciliationNotes[row.paymentAccountId] ?? ""} maxLength={500} onChange={(event) => setReconciliationNotes((current) => ({ ...current, [row.paymentAccountId]: event.target.value }))} placeholder={t("settings.optionalVarianceNote")} />
                       </label>
                       <button type="button" className="wallet-closeout-save" onClick={() => void saveReconciliation(row)} disabled={loading || parseActualAmount(entered) === undefined}>
                         <CheckCircle2 size={17} />
-                        Save closeout
+                        {t("settings.saveCloseout")}
                       </button>
                     </div>
                   </article>
                 );
               })}
-              {!loading && !reconciliations.length && <p className="empty-note">No configured merchant wallets apply to this branch and date.</p>}
+              {!loading && !reconciliations.length && <p className="empty-note">{t("settings.noConfiguredMerchantWalletsApplyTo")}</p>}
             </div>
           </section>
         </>

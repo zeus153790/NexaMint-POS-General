@@ -4,11 +4,14 @@ import { isSupabaseUuid } from "../services/catalogService";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
+import { useT } from "../i18n/language";
+import { localizeServiceError } from "../utils/serviceErrors";
 import { usePOSStore } from "../stores/posStore";
 
 const counterColors = ["#0f766e", "#2563eb", "#16a34a", "#f59e0b", "#d946ef", "#64748b", "#dc2626"];
 
 export function CounterManager() {
+  const t = useT();
   const counters = usePOSStore((state) => state.counters);
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
@@ -24,7 +27,7 @@ export function CounterManager() {
   const persistCounter = async (counter: { id: string; name: string; accent: string }) => {
     const storeId = activeClient?.storeId;
     if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !isSupabaseUuid(counter.id)) {
-      setNote(`${counter.name} is saved locally.`);
+      setNote(t("settings.counterSavedLocal", { name: counter.name }));
       return;
     }
 
@@ -41,30 +44,30 @@ export function CounterManager() {
         const result = await syncQueuedCatalogOperations(storeId);
         setNote(
           result.failed || result.skippedReason || result.synced === 0
-            ? `${counter.name} is saved locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
-            : `${counter.name} counter is synced.`
+            ? `${t("settings.counterSavedQueued", { name: counter.name })} ${localizeServiceError(t, result.lastError) ?? t("settings.syncWillRetryLater")}`
+            : t("settings.counterSynced", { name: counter.name })
         );
       } else {
-        setNote(`${counter.name} is saved locally and queued for Supabase.`);
+        setNote(t("settings.counterSavedQueued", { name: counter.name }));
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Local queue unavailable.";
-      setNote(`${counter.name} is saved locally. Could not queue the Supabase sync: ${message}`);
+      const message = error instanceof Error ? error.message : t("settings.localQueueUnavailable");
+      setNote(t("settings.counterQueueFailed", { name: counter.name, message }));
     }
   };
 
   const submitCounter = async () => {
     const counterName = name.trim();
     if (!counterName) {
-      setNote("Counter name is required.");
+      setNote(t("settings.counterNameIsRequired"));
       return;
     }
     if (counterName.length > 80) {
-      setNote("Counter names can be up to 80 characters.");
+      setNote(t("settings.counterNamesCanBeUpTo"));
       return;
     }
     if (counters.some((counter) => counter.name.trim().toLowerCase() === counterName.toLowerCase())) {
-      setNote("A counter with this name already exists for this shop.");
+      setNote(t("settings.aCounterWithThisNameAlready"));
       return;
     }
 
@@ -83,7 +86,7 @@ export function CounterManager() {
       requestedName &&
       counters.some((counter) => counter.id !== counterId && counter.name.trim().toLowerCase() === requestedName.toLowerCase())
     ) {
-      setNote("Counter names must be unique for this shop.");
+      setNote(t("settings.counterNamesMustBeUniqueFor"));
       return;
     }
     const next = {
@@ -108,7 +111,7 @@ export function CounterManager() {
       return;
     }
 
-    if (!window.confirm(`Retire ${counter.name}? Products will move to ${fallback.name}.`)) {
+    if (!window.confirm(t("settings.counterRetireConfirm", { name: counter.name, fallback: fallback.name }))) {
       return;
     }
 
@@ -127,22 +130,22 @@ export function CounterManager() {
         if (!forceOffline && navigator.onLine) {
           const result = await syncQueuedCatalogOperations(storeId);
           resultNote = result.failed || result.skippedReason || result.synced === 0
-            ? `${counter.name} is retired locally and queued for Supabase. ${result.lastError ?? "Sync will retry later."}`
-            : `${counter.name} is retired and synced. Products moved to ${fallback.name}.`;
+            ? `${t("settings.counterRetiredQueued", { name: counter.name })} ${localizeServiceError(t, result.lastError) ?? t("settings.syncWillRetryLater")}`
+            : t("settings.counterRetiredSynced", { name: counter.name, fallback: fallback.name });
         } else {
-          resultNote = `${counter.name} is retired locally and queued for Supabase.`;
+          resultNote = t("settings.counterRetiredQueued", { name: counter.name });
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Local queue unavailable.";
-        resultNote = `${counter.name} is retired locally. Could not queue the Supabase sync: ${message}`;
+        const message = error instanceof Error ? error.message : t("settings.localQueueUnavailable");
+        resultNote = t("settings.counterRetireQueueFailed", { name: counter.name, message });
       }
     }
 
     deleteCounter(counterId);
     setNote(resultNote || (
       isSupabaseConfigured && isSupabaseUuid(storeId)
-        ? `${counter.name} retired. Products moved to ${fallback.name}; the change will sync when online.`
-        : `${counter.name} was removed locally and products moved to ${fallback.name}.`
+        ? t("settings.counterRetiredOnline", { name: counter.name, fallback: fallback.name })
+        : t("settings.counterRemovedLocal", { name: counter.name, fallback: fallback.name })
     ));
   };
 
@@ -151,8 +154,8 @@ export function CounterManager() {
       <header>
         <Check size={20} />
         <div>
-          <strong>Counters / departments</strong>
-          <span>Customize sections like clothing, accessories, food, parts, or upstairs counter.</span>
+          <strong>{t("settings.countersDepartments")}</strong>
+          <span>{t("settings.customizeSectionsLikeClothingAccessoriesFood")}</span>
         </div>
       </header>
 
@@ -160,10 +163,10 @@ export function CounterManager() {
         <input
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="New counter name"
+          placeholder={t("settings.newCounterName")}
           maxLength={80}
         />
-        <div className="color-swatches" aria-label="Counter color">
+        <div className="color-swatches" aria-label={t("settings.counterColor")}>
           {counterColors.map((color) => (
             <button
               key={color}
@@ -177,7 +180,7 @@ export function CounterManager() {
         </div>
         <button type="button" onClick={() => void submitCounter()}>
           <Plus size={18} />
-          Add counter
+          {t("settings.addCounter")}
         </button>
       </div>
 
@@ -188,21 +191,21 @@ export function CounterManager() {
               value={counter.name}
               onChange={(event) => changeCounter(counter.id, { name: event.target.value })}
               onBlur={(event) => changeCounter(counter.id, { name: event.target.value }, true)}
-              aria-label={`${counter.name} counter name`}
+              aria-label={t("settings.counterNameLabel", { name: counter.name })}
               maxLength={80}
             />
             <input
               type="color"
               value={counter.accent}
               onChange={(event) => changeCounter(counter.id, { accent: event.target.value }, true)}
-              aria-label={`${counter.name} counter color`}
+              aria-label={t("settings.counterColorLabel", { name: counter.name })}
             />
             <span style={{ "--counter-color": counter.accent } as CSSProperties}>{counter.name}</span>
             <button
               type="button"
               onClick={() => void removeCounter(counter.id)}
               disabled={counters.length <= 1}
-              title="Remove counter"
+              title={t("settings.removeCounter")}
             >
               <Trash2 size={16} />
             </button>

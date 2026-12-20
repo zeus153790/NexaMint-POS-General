@@ -9,6 +9,9 @@ import {
 } from "../services/customerService";
 import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { useT } from "../i18n/language";
+import type { Translator } from "../i18n/strings";
+import { localizeServiceError } from "../utils/serviceErrors";
 import { usePOSStore } from "../stores/posStore";
 import type { Customer, CustomerPurchase } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
@@ -29,20 +32,21 @@ function customerForm(customer: Customer) {
   };
 }
 
-function readablePaymentMethod(method?: string) {
+function readablePaymentMethod(method: string | undefined, t: Translator) {
   const labels: Record<string, string> = {
-    cash: "Cash",
+    cash: t("settings.cash"),
     mmqr: "MMQR",
     kbzpay: "KBZPay",
     wavepay: "WavePay",
     aya_pay: "AYA Pay",
     cb_pay: "CB Pay",
-    bank_transfer: "Bank"
+    bank_transfer: t("settings.bank")
   };
-  return method?.split(", ").map((value) => labels[value] ?? value).join(", ") || "No payment record";
+  return method?.split(", ").map((value) => labels[value] ?? value).join(", ") || t("settings.noPaymentRecord");
 }
 
 export function CustomerManager() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const activeClient = useMemo(
@@ -75,7 +79,7 @@ export function CustomerManager() {
             setNote("");
           }
         } else {
-          setNote(result.error ?? result.skippedReason ?? "Could not load customers.");
+          setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotLoadCustomers"));
         }
       } finally {
         setLoading(false);
@@ -93,11 +97,11 @@ export function CustomerManager() {
 
   const saveCustomer = async () => {
     if (!form.name.trim()) {
-      setNote("Customer name is required.");
+      setNote(t("settings.customerNameIsRequired"));
       return;
     }
     if (!remoteStore) {
-      setNote("Connect this shop to Supabase before saving customer records.");
+      setNote(t("settings.connectThisShopToSupabaseBefore8"));
       return;
     }
 
@@ -106,12 +110,12 @@ export function CustomerManager() {
     try {
       const result = await saveStoreCustomer(storeId, form);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not save the customer.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotSaveTheCustomer"));
         return;
       }
       setForm(emptyCustomerForm());
       await refresh(true);
-      setNote("Customer saved for this shop.");
+      setNote(t("settings.customerSavedForThisShop"));
     } finally {
       setLoading(false);
     }
@@ -123,7 +127,7 @@ export function CustomerManager() {
   };
 
   const retireCustomer = async (customer: Customer) => {
-    if (!window.confirm(`Retire ${customer.name}? Existing receipts will remain in the audit history.`)) {
+    if (!window.confirm(t("settings.retireConfirmCustomer", { name: customer.name }))) {
       return;
     }
 
@@ -131,7 +135,7 @@ export function CustomerManager() {
     try {
       const result = await retireStoreCustomer(storeId, customer.id);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not retire the customer.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotRetireTheCustomer"));
         return;
       }
       if (form.id === customer.id) {
@@ -141,7 +145,7 @@ export function CustomerManager() {
         setHistoryCustomer({ ...historyCustomer, isActive: false });
       }
       await refresh(true);
-      setNote(`${customer.name} was retired. Past receipts remain intact.`);
+      setNote(t("settings.retiredCustomer", { name: customer.name }));
     } finally {
       setLoading(false);
     }
@@ -160,7 +164,7 @@ export function CustomerManager() {
       if (result.purchases) {
         setPurchases(result.purchases);
       } else {
-        setNote(result.error ?? result.skippedReason ?? "Could not load customer receipt history.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotLoadCustomerReceiptHistory"));
       }
     } finally {
       setHistoryLoading(false);
@@ -172,64 +176,64 @@ export function CustomerManager() {
       <header>
         <UsersRound size={20} />
         <div>
-          <strong>Customers</strong>
-          <span>Save contact details once and attach the right customer to a receipt without exposing private notes at the till.</span>
+          <strong>{t("settings.customers")}</strong>
+          <span>{t("settings.saveContactDetailsOnceAndAttach")}</span>
         </div>
-        <button className="icon-toggle" type="button" onClick={() => void refresh()} title="Refresh customers" disabled={loading}>
+        <button className="icon-toggle" type="button" onClick={() => void refresh()} title={t("settings.refreshCustomers")} disabled={loading}>
           <RefreshCw size={17} />
         </button>
       </header>
 
       {!remoteStore ? (
-        <p className="empty-note">Connect this shop to Supabase before saving customer records for live receipts.</p>
+        <p className="empty-note">{t("settings.connectThisShopToSupabaseBefore7")}</p>
       ) : (
         <>
           <div className="customer-form-grid">
             <label>
-              <span>Customer name</span>
+              <span>{t("settings.customerName")}</span>
               <input
                 value={form.name}
                 maxLength={120}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-                placeholder="Customer name"
+                placeholder={t("settings.customerName")}
               />
             </label>
             <label>
-              <span>Phone</span>
+              <span>{t("settings.phone")}</span>
               <input
                 value={form.phone}
                 maxLength={60}
                 inputMode="tel"
                 onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label>
-              <span>Email</span>
+              <span>{t("settings.email")}</span>
               <input
                 value={form.email}
                 maxLength={255}
                 inputMode="email"
                 onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label>
-              <span>Address</span>
+              <span>{t("settings.address")}</span>
               <input
                 value={form.address}
                 maxLength={500}
                 onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label className="customer-form-wide">
-              <span>Internal note</span>
+              <span>{t("settings.internalNote")}</span>
               <input
                 value={form.note}
                 maxLength={1000}
                 onChange={(event) => setForm((current) => ({ ...current, note: event.target.value }))}
-                placeholder="Delivery preference, relationship note, or reminder"
+                placeholder={t("settings.deliveryPreferenceRelationshipNoteOrReminder")}
               />
             </label>
             {form.id && (
@@ -239,51 +243,51 @@ export function CustomerManager() {
                   checked={form.isActive}
                   onChange={(event) => setForm((current) => ({ ...current, isActive: event.target.checked }))}
                 />
-                Active customer
+                {t("settings.activeCustomer")}
               </label>
             )}
           </div>
           <div className="customer-form-actions">
             <button className="admin-primary" type="button" onClick={() => void saveCustomer()} disabled={loading}>
               {form.id ? <Save size={17} /> : <Plus size={17} />}
-              {form.id ? "Save customer" : "Add customer"}
+              {form.id ? t("settings.saveCustomer") : t("settings.addCustomer")}
             </button>
             {form.id && (
               <button className="form-secondary-action" type="button" onClick={() => setForm(emptyCustomerForm())} disabled={loading}>
                 <X size={17} />
-                Cancel
+                {t("settings.cancel")}
               </button>
             )}
           </div>
 
-          <div className="customer-list" aria-label="Customers for this shop">
+          <div className="customer-list" aria-label={t("settings.customersForThisShop")}>
             {customers.map((customer) => (
               <article key={customer.id} className={!customer.isActive ? "inactive" : ""}>
                 <div>
                   <strong>{customer.name}</strong>
-                  <span>{[customer.phone, customer.email].filter(Boolean).join(" · ") || "No contact details"}</span>
+                  <span>{[customer.phone, customer.email].filter(Boolean).join(" · ") || t("settings.noContactDetails")}</span>
                   <small>
                     {customer.transactionCount ?? 0} receipts · Net sales {formatMoney(customer.totalSpent ?? 0)}
-                    {customer.lastPurchaseAt ? ` · Last sale ${formatDateTime(customer.lastPurchaseAt)}` : ""}
+                    {customer.lastPurchaseAt ? t("settings.lastSale", { time: formatDateTime(customer.lastPurchaseAt) }) : ""}
                   </small>
                 </div>
                 <div>
-                  <span className={customer.isActive ? "status-chip" : "status-chip muted"}>{customer.isActive ? "Active" : "Retired"}</span>
-                  <button type="button" onClick={() => void openHistory(customer)} title={`View ${customer.name} receipt history`} disabled={loading}>
+                  <span className={customer.isActive ? "status-chip" : "status-chip muted"}>{customer.isActive ? t("settings.active") : t("settings.retired")}</span>
+                  <button type="button" onClick={() => void openHistory(customer)} title={t("settings.viewHistory", { name: customer.name })} disabled={loading}>
                     <History size={16} />
                   </button>
-                  <button type="button" onClick={() => editCustomer(customer)} title={`Edit ${customer.name}`} disabled={loading}>
+                  <button type="button" onClick={() => editCustomer(customer)} title={t("settings.editNamed", { name: customer.name })} disabled={loading}>
                     <Pencil size={16} />
                   </button>
                   {customer.isActive && (
-                    <button type="button" onClick={() => void retireCustomer(customer)} title={`Retire ${customer.name}`} disabled={loading}>
+                    <button type="button" onClick={() => void retireCustomer(customer)} title={t("settings.retireNamed", { name: customer.name })} disabled={loading}>
                       <Archive size={16} />
                     </button>
                   )}
                 </div>
               </article>
             ))}
-            {!loading && !customers.length && <p className="empty-note">No customers saved for this shop yet.</p>}
+            {!loading && !customers.length && <p className="empty-note">{t("settings.noCustomersSavedForThisShop")}</p>}
           </div>
 
           {historyCustomer && (
@@ -291,21 +295,21 @@ export function CustomerManager() {
               <div className="customer-history-heading">
                 <div>
                   <strong>{historyCustomer.name} receipt history</strong>
-                  <span>Sales and returns are shown together so net spend stays honest.</span>
+                  <span>{t("settings.salesAndReturnsAreShownTogether")}</span>
                 </div>
-                <button type="button" title="Close receipt history" onClick={() => setHistoryCustomer(null)}>
+                <button type="button" title={t("settings.closeReceiptHistory")} onClick={() => setHistoryCustomer(null)}>
                   <X size={17} />
                 </button>
               </div>
               {historyLoading ? (
-                <p className="empty-note">Loading receipt history...</p>
+                <p className="empty-note">{t("settings.loadingReceiptHistory")}</p>
               ) : purchases.length ? (
                 <div className="customer-history-list">
                   {purchases.map((purchase) => (
                     <article key={purchase.id} className={purchase.transactionType === "return" ? "return" : ""}>
                       <div>
                         <strong>{purchase.transactionNumber}</strong>
-                        <span>{[purchase.branchName, readablePaymentMethod(purchase.paymentMethod)].filter(Boolean).join(" · ")}</span>
+                        <span>{[purchase.branchName, readablePaymentMethod(purchase.paymentMethod, t)].filter(Boolean).join(" · ")}</span>
                         <small>{formatDateTime(purchase.createdAt)}</small>
                       </div>
                       <strong>{purchase.transactionType === "return" ? "-" : ""}{formatMoney(Math.abs(purchase.total))}</strong>
@@ -313,7 +317,7 @@ export function CustomerManager() {
                   ))}
                 </div>
               ) : (
-                <p className="empty-note">No completed receipts were found for this customer.</p>
+                <p className="empty-note">{t("settings.noCompletedReceiptsWereFoundFor")}</p>
               )}
             </section>
           )}

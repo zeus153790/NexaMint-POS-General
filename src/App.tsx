@@ -64,7 +64,8 @@ import {
 } from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
-import { formatMoney } from "./utils/currency";
+import { formatMoney, yangonBusinessDate } from "./utils/currency";
+import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "./utils/expiry";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
 import { createTranslator, type StringKey } from "./i18n/strings";
@@ -482,12 +483,17 @@ function App() {
     const product = addByScannedCode(code);
     const wasAdded = cartChanged(previousCart, usePOSStore.getState().cart);
     void playScanSound(wasAdded ? "success" : "error");
+    const expiredOnly = product
+      ? expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS).expiredOnly
+      : false;
     setToast(
       wasAdded
         ? t("toast.itemAdded", { name: product?.name ?? t("toast.item") })
-        : product
-          ? t("toast.stockUnavailable", { name: product.name })
-          : t("toast.noProductForCode", { code })
+        : product && expiredOnly
+          ? t("expiry.blockedToast", { name: product.name })
+          : product
+            ? t("toast.stockUnavailable", { name: product.name })
+            : t("toast.noProductForCode", { code })
     );
     window.setTimeout(() => setToast(""), 2200);
   }, [addByScannedCode, t]);

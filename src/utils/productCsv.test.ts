@@ -3,6 +3,7 @@ import type { Counter, Product } from "../types/pos";
 import {
   MAX_IMPORT_ROWS,
   parseCsv,
+  planPriceUpdate,
   planProductImport,
   productCsvTemplate,
   productsToCsv
@@ -261,5 +262,42 @@ describe("planProductImport duplicates", () => {
     const plan = planProductImport(csv, [], counters, "general");
     expect(plan.rows.map((row) => row.status)).toEqual(["error", "ready", "duplicate"]);
     expect(plan.rows[2].duplicateReason).toMatch(/row 3/);
+  });
+});
+
+describe("planPriceUpdate", () => {
+  const catalog = [product(), product({ id: "p-2", name: "Oil", sku: "OIL-1", barcode: "8850000000001", price: 6500, cost: 5400 })];
+
+  it("previews price/cost diffs and ignores stock", () => {
+    const plan = planPriceUpdate(
+      `${header}\nExisting Cola,,COLA-1,,1800,1200,999,Drinks\nOil,,OIL-1,,6500,5400,0,Grocery`,
+      catalog
+    );
+    expect(plan.changedCount).toBe(1);
+    expect(plan.unchangedCount).toBe(1);
+    expect(plan.rows[0]).toMatchObject({ status: "changed", oldPrice: 1500, newPrice: 1800, oldCost: 1100, newCost: 1200 });
+    expect(plan.fileWarnings.join(" ")).toContain("stock column is ignored");
+  });
+
+  it("last duplicate row wins and earlier is flagged", () => {
+    const plan = planPriceUpdate(
+      "sku,price\nCOLA-1,1600\n8851959132017,1700",
+      catalog
+    );
+    // Second row matches by barcode-as-sku candidate.
+    expect(plan.duplicateCount).toBe(1);
+    expect(plan.rows[1]).toMatchObject({ status: "changed", newPrice: 1700 });
+    expect(plan.rows[0].warnings.join(" ")).toContain("last row wins");
+  });
+
+  it("reports unmatched and invalid rows without creating", () => {
+    const plan = planPriceUpdate("sku,price\nNOPE-1,100\nCOLA-1,abc\n,100", catalog);
+    expect(plan.unmatchedCount).toBe(1);
+    expect(plan.errorCount).toBe(2);
+    expect(plan.changedCount).toBe(0);
+  });
+
+  it("requires price plus a match code column", () => {
+    expect(planPriceUpdate("name,price\nCola,100", catalog).fileError).toContain("sku, barcode, or qr_code");
   });
 });

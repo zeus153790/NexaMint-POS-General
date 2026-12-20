@@ -128,3 +128,33 @@ begin
   end if;
   raise notice 'SMOKE PASS: U2 discount approval';
 end $$;
+
+-- U3 2026-12-20: owner daily ops RPCs are owner-only (20261220170000).
+do $$
+declare
+  fn text;
+begin
+  foreach fn in array array[
+    'public.receive_stock_batch(uuid,uuid,uuid,text,text,jsonb)',
+    'public.write_off_stock_lot(uuid,uuid,numeric,text,uuid)',
+    'public.update_store_expiry_settings(uuid,integer,text)',
+    'public.bulk_update_product_prices(uuid,jsonb)',
+    'public.get_report_splits(uuid,date,date,uuid)',
+    'public.get_owner_catalog(uuid,uuid)'
+  ] loop
+    if to_regprocedure(fn) is null then
+      raise exception 'SMOKE FAIL: U3 RPC % missing', fn;
+    end if;
+    if has_function_privilege('anon', fn, 'execute') then
+      raise exception 'SMOKE FAIL: anon can execute U3 owner RPC %', fn;
+    end if;
+    if not has_function_privilege('authenticated', fn, 'execute') then
+      raise exception 'SMOKE FAIL: authenticated cannot execute U3 RPC %', fn;
+    end if;
+  end loop;
+  if pg_get_functiondef('public.record_offline_transaction_branch_unscoped(jsonb,text)'::regprocedure)
+       not like '%Expired stock cannot be sold%' then
+    raise exception 'SMOKE FAIL: sale wrapper lost the U3 expiry guard';
+  end if;
+  raise notice 'SMOKE PASS: U3 owner daily ops';
+end $$;

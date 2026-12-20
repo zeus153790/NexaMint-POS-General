@@ -159,6 +159,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const cart = usePOSStore((state) => state.cart);
   const discount = usePOSStore((state) => state.discount);
   const discountApproval = usePOSStore((state) => state.discountApproval);
+  const expiryOverrideProductIds = usePOSStore((state) => state.expiryOverrideProductIds);
   const taxRate = usePOSStore((state) => state.taxRate);
   const clearCart = usePOSStore((state) => state.clearCart);
   const activeOrderId = usePOSStore((state) => state.activeOrderId);
@@ -572,6 +573,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         discount > 0 && discountApprovalCovers(discountApproval, discount)
           ? discountApproval?.managerName
           : undefined,
+      expiryOverrideProductIds: expiryOverrideProductIds.length ? expiryOverrideProductIds : undefined,
       createdAt,
       items: saleCart,
       totals: saleTotals,

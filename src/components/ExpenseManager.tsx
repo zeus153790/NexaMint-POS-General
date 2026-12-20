@@ -9,6 +9,9 @@ import {
   voidStoreOperatingExpense
 } from "../services/myanmarRetailService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { useT } from "../i18n/language";
+import type { StringKey, Translator } from "../i18n/strings";
+import { localizeServiceError } from "../utils/serviceErrors";
 import { usePOSStore } from "../stores/posStore";
 import type {
   OperatingExpense,
@@ -18,27 +21,27 @@ import type {
 } from "../types/pos";
 import { formatDateTime, formatMoney, yangonBusinessDate } from "../utils/currency";
 
-const categoryOptions: Array<{ id: OperatingExpenseCategory; label: string }> = [
-  { id: "rent", label: "Rent" },
-  { id: "staff", label: "Staff and payroll" },
-  { id: "utilities", label: "Utilities" },
-  { id: "transport", label: "Transport and delivery" },
-  { id: "supplies", label: "Shop supplies" },
-  { id: "marketing", label: "Marketing" },
-  { id: "repairs", label: "Repairs" },
-  { id: "tax_fees", label: "Tax and fees" },
-  { id: "other", label: "Other" }
+const categoryOptions: Array<{ id: OperatingExpenseCategory; labelKey: StringKey }> = [
+  { id: "rent", labelKey: "settings.rent" },
+  { id: "staff", labelKey: "settings.staffAndPayroll" },
+  { id: "utilities", labelKey: "settings.utilities" },
+  { id: "transport", labelKey: "settings.transportAndDelivery" },
+  { id: "supplies", labelKey: "settings.shopSupplies" },
+  { id: "marketing", labelKey: "settings.marketing" },
+  { id: "repairs", labelKey: "settings.repairs" },
+  { id: "tax_fees", labelKey: "settings.taxAndFees" },
+  { id: "other", labelKey: "settings.other" }
 ];
 
-const methodOptions: Array<{ id: OperatingExpensePaymentMethod; label: string }> = [
-  { id: "cash", label: "Cash (owner ledger)" },
-  { id: "mmqr", label: "MMQR" },
-  { id: "kbzpay", label: "KBZPay" },
-  { id: "wavepay", label: "WavePay" },
-  { id: "aya_pay", label: "AYA Pay" },
-  { id: "cb_pay", label: "CB Pay" },
-  { id: "bank_transfer", label: "Bank transfer" },
-  { id: "external", label: "External / personal funds" }
+const methodOptions: Array<{ id: OperatingExpensePaymentMethod; labelKey: StringKey }> = [
+  { id: "cash", labelKey: "settings.cashOwnerLedger" },
+  { id: "mmqr", labelKey: "settings.brandMMQR" },
+  { id: "kbzpay", labelKey: "settings.brandKBZPay" },
+  { id: "wavepay", labelKey: "settings.brandWavePay" },
+  { id: "aya_pay", labelKey: "settings.brandAYAPay" },
+  { id: "cb_pay", labelKey: "settings.brandCBPay" },
+  { id: "bank_transfer", labelKey: "settings.bankTransfer" },
+  { id: "external", labelKey: "settings.externalPersonalFunds" }
 ];
 
 function dateOffset(value: string, days: number) {
@@ -49,15 +52,18 @@ function dateOffset(value: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function methodLabel(method: OperatingExpensePaymentMethod) {
-  return methodOptions.find((option) => option.id === method)?.label ?? method;
+function methodLabel(method: OperatingExpensePaymentMethod, t: Translator) {
+  const option = methodOptions.find((entry) => entry.id === method);
+  return option ? t(option.labelKey) : method;
 }
 
-function categoryLabel(category: OperatingExpenseCategory) {
-  return categoryOptions.find((option) => option.id === category)?.label ?? category;
+function categoryLabel(category: OperatingExpenseCategory, t: Translator) {
+  const option = categoryOptions.find((entry) => entry.id === category);
+  return option ? t(option.labelKey) : category;
 }
 
 export function ExpenseManager() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const branches = usePOSStore((state) => state.branches);
@@ -114,12 +120,12 @@ export function ExpenseManager() {
       if (expenseResult.expenses) {
         setExpenses(expenseResult.expenses);
       } else {
-        setNote(expenseResult.error ?? expenseResult.skippedReason ?? "Could not load expenses.");
+        setNote(localizeServiceError(t, expenseResult.error ?? expenseResult.skippedReason) ?? t("settings.couldNotLoadExpenses"));
       }
       if (accountResult.paymentAccounts) {
         setAccounts(accountResult.paymentAccounts);
       } else if (!expenseResult.error) {
-        setNote(accountResult.error ?? accountResult.skippedReason ?? "Could not load merchant accounts.");
+        setNote(localizeServiceError(t, accountResult.error ?? accountResult.skippedReason) ?? t("settings.couldNotLoadMerchantAccounts"));
       }
     } finally {
       setLoading(false);
@@ -155,15 +161,15 @@ export function ExpenseManager() {
   const saveExpense = async () => {
     const amount = Number(form.amount);
     if (!form.branchId || !form.expenseDate || !form.description.trim() || !Number.isFinite(amount) || amount <= 0) {
-      setNote("Choose a branch and date, then enter a description and amount greater than zero.");
+      setNote(t("settings.chooseABranchAndDateThen"));
       return;
     }
     if (selectedMethodNeedsAccount && !form.paymentAccountId) {
-      setNote("Choose the merchant account used for this digital expense.");
+      setNote(t("settings.chooseTheMerchantAccountUsedFor"));
       return;
     }
     if (!remoteStore) {
-      setNote("Connect this shop to Supabase before recording owner expenses.");
+      setNote(t("settings.connectThisShopToSupabaseBefore"));
       return;
     }
 
@@ -182,7 +188,7 @@ export function ExpenseManager() {
         note: form.note
       });
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not record the expense.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotRecordTheExpense"));
         return;
       }
       setForm((current) => ({
@@ -194,7 +200,7 @@ export function ExpenseManager() {
         note: ""
       }));
       await refresh();
-      setNote("Expense recorded. Digital wallet closeout totals now include it.");
+      setNote(t("settings.expenseRecordedDigitalWalletCloseoutTotals"));
     } finally {
       setLoading(false);
     }
@@ -202,7 +208,7 @@ export function ExpenseManager() {
 
   const submitVoid = async (expense: OperatingExpense) => {
     if (!voidReason.trim()) {
-      setNote("Enter a reason before voiding this expense.");
+      setNote(t("settings.enterAReasonBeforeVoidingThis"));
       return;
     }
     setLoading(true);
@@ -210,13 +216,13 @@ export function ExpenseManager() {
     try {
       const result = await voidStoreOperatingExpense(storeId, expense.id, voidReason);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not void the expense.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotVoidTheExpense"));
         return;
       }
       setVoidingId("");
       setVoidReason("");
       await refresh();
-      setNote("Expense voided. The audit record remains available.");
+      setNote(t("settings.expenseVoidedTheAuditRecordRemains"));
     } finally {
       setLoading(false);
     }
@@ -227,133 +233,133 @@ export function ExpenseManager() {
       <header>
         <CircleDollarSign size={20} />
         <div>
-          <strong>Operating expenses and net profit</strong>
-          <span>Record rent, payroll, utilities, transport, supplies, and other shop costs for this branch.</span>
+          <strong>{t("settings.operatingExpensesAndNetProfit")}</strong>
+          <span>{t("settings.recordRentPayrollUtilitiesTransportSupplies")}</span>
         </div>
-        <button className="icon-toggle" type="button" onClick={() => void refresh()} title="Refresh expense ledger" disabled={loading}>
+        <button className="icon-toggle" type="button" onClick={() => void refresh()} title={t("settings.refreshExpenseLedger")} disabled={loading}>
           <RefreshCw size={17} />
         </button>
       </header>
 
       {!remoteStore ? (
-        <p className="empty-note">Connect this shop to Supabase before recording owner expenses.</p>
+        <p className="empty-note">{t("settings.connectThisShopToSupabaseBefore")}</p>
       ) : (
         <>
           <p className="expense-ledger-note">
-            Cash entries here are owner-ledger costs and do not change a terminal drawer. Manager cash payouts are recorded from the live cash-shift workspace and appear below with their source.
+            {t("settings.cashEntriesHereAreOwnerLedger")}
           </p>
           <div className="expense-form-grid">
             <label>
-              <span>Branch</span>
+              <span>{t("settings.branch")}</span>
               <select value={form.branchId} onChange={(event) => setForm((current) => ({ ...current, branchId: event.target.value }))}>
                 {activeBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
               </select>
             </label>
             <label>
-              <span>Business date</span>
+              <span>{t("settings.businessDate")}</span>
               <input type="date" value={form.expenseDate} onChange={(event) => setForm((current) => ({ ...current, expenseDate: event.target.value }))} />
             </label>
             <label>
-              <span>Category</span>
+              <span>{t("settings.category")}</span>
               <select value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value as OperatingExpenseCategory }))}>
-                {categoryOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                {categoryOptions.map((option) => <option key={option.id} value={option.id}>{t(option.labelKey)}</option>)}
               </select>
             </label>
             <label>
-              <span>Payment source</span>
+              <span>{t("settings.paymentSource")}</span>
               <select
                 value={form.paymentMethod}
                 onChange={(event) => setForm((current) => ({ ...current, paymentMethod: event.target.value as OperatingExpensePaymentMethod, paymentAccountId: "" }))}
               >
-                {methodOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                {methodOptions.map((option) => <option key={option.id} value={option.id}>{t(option.labelKey)}</option>)}
               </select>
             </label>
             <label className="expense-form-wide">
-              <span>Description</span>
-              <input maxLength={240} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="e.g. June shop rent" />
+              <span>{t("settings.description")}</span>
+              <input maxLength={240} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder={t("settings.eGJuneShopRent")} />
             </label>
             <label>
-              <span>Amount (MMK)</span>
+              <span>{t("settings.amountMmk")}</span>
               <input type="number" min="0" step="0.01" inputMode="decimal" value={form.amount} onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))} placeholder="0" />
             </label>
             {selectedMethodNeedsAccount ? (
               <label>
-                <span>Merchant account</span>
+                <span>{t("settings.merchantAccount")}</span>
                 <select value={form.paymentAccountId} onChange={(event) => setForm((current) => ({ ...current, paymentAccountId: event.target.value }))}>
-                  <option value="">Choose account</option>
+                  <option value="">{t("settings.chooseAccount")}</option>
                   {availableAccounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}
                 </select>
               </label>
             ) : (
-              <div className="expense-account-placeholder">No merchant account needed</div>
+              <div className="expense-account-placeholder">{t("settings.noMerchantAccountNeeded")}</div>
             )}
             <label>
-              <span>Reference</span>
-              <input maxLength={180} value={form.reference} onChange={(event) => setForm((current) => ({ ...current, reference: event.target.value }))} placeholder="Receipt or voucher no." />
+              <span>{t("settings.reference")}</span>
+              <input maxLength={180} value={form.reference} onChange={(event) => setForm((current) => ({ ...current, reference: event.target.value }))} placeholder={t("settings.receiptOrVoucherNo")} />
             </label>
             <label>
-              <span>Note</span>
-              <input maxLength={500} value={form.note} onChange={(event) => setForm((current) => ({ ...current, note: event.target.value }))} placeholder="Optional detail" />
+              <span>{t("settings.note")}</span>
+              <input maxLength={500} value={form.note} onChange={(event) => setForm((current) => ({ ...current, note: event.target.value }))} placeholder={t("settings.optionalDetail")} />
             </label>
           </div>
           <div className="expense-form-actions">
             <button className="admin-primary" type="button" onClick={() => void saveExpense()} disabled={loading}>
               <Plus size={17} />
-              Record expense
+              {t("settings.recordExpense")}
             </button>
             {note && <span className="expense-status-note">{note}</span>}
           </div>
 
           <div className="expense-ledger-toolbar">
             <div>
-              <strong>Expense ledger</strong>
+              <strong>{t("settings.expenseLedger")}</strong>
               <span>{formatMoney(activeTotal)} active in this view</span>
             </div>
             <label>
-              <span>Branch</span>
+              <span>{t("settings.branch")}</span>
               <select value={filterBranchId} onChange={(event) => setFilterBranchId(event.target.value)}>
-                <option value="">All branches</option>
+                <option value="">{t("settings.allBranches")}</option>
                 {activeBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
               </select>
             </label>
             <label>
               <CalendarDays size={15} />
-              <input type="date" value={filterFrom} onChange={(event) => setFilterFrom(event.target.value)} aria-label="Expense start date" />
+              <input type="date" value={filterFrom} onChange={(event) => setFilterFrom(event.target.value)} aria-label={t("settings.expenseStartDate")} />
             </label>
             <label>
               <CalendarDays size={15} />
-              <input type="date" value={filterTo} onChange={(event) => setFilterTo(event.target.value)} aria-label="Expense end date" />
+              <input type="date" value={filterTo} onChange={(event) => setFilterTo(event.target.value)} aria-label={t("settings.expenseEndDate")} />
             </label>
           </div>
 
-          <div className="expense-list" aria-label="Operating expense ledger">
+          <div className="expense-list" aria-label={t("settings.operatingExpenseLedger")}>
             {expenses.map((expense) => (
               <article key={expense.id} className={expense.status === "voided" ? "inactive" : ""}>
                 <div>
                   <strong>{expense.description}</strong>
-                  <span>{categoryLabel(expense.category)} · {expense.branchName ?? "Branch"} · {expense.expenseDate}</span>
-                  <small>{methodLabel(expense.paymentMethod)}{expense.paymentAccountLabel ? ` · ${expense.paymentAccountLabel}` : ""}{expense.reference ? ` · ${expense.reference}` : ""}</small>
-                  {expense.cashShiftId && <small className="expense-source">Manager cash-drawer payout</small>}
-                  {expense.status === "voided" && <small>Voided: {expense.voidReason ?? "No reason"} · {expense.voidedAt ? formatDateTime(expense.voidedAt) : ""}</small>}
+                  <span>{categoryLabel(expense.category, t)} · {expense.branchName ?? t("settings.branch")} · {expense.expenseDate}</span>
+                  <small>{methodLabel(expense.paymentMethod, t)}{expense.paymentAccountLabel ? ` · ${expense.paymentAccountLabel}` : ""}{expense.reference ? ` · ${expense.reference}` : ""}</small>
+                  {expense.cashShiftId && <small className="expense-source">{t("settings.managerCashDrawerPayout")}</small>}
+                  {expense.status === "voided" && <small>Voided: {expense.voidReason ?? t("settings.noReason")} · {expense.voidedAt ? formatDateTime(expense.voidedAt) : ""}</small>}
                 </div>
                 <div className="expense-list-actions">
                   <strong>{formatMoney(expense.amount)}</strong>
-                  <span className={expense.status === "active" ? "status-chip" : "status-chip muted"}>{expense.status === "active" ? "Active" : "Voided"}</span>
+                  <span className={expense.status === "active" ? "status-chip" : "status-chip muted"}>{expense.status === "active" ? t("settings.active") : t("settings.voided2")}</span>
                   {expense.status === "active" && expense.cashShiftId ? (
-                    <span className="expense-source locked">Return cash at the manager terminal</span>
+                    <span className="expense-source locked">{t("settings.returnCashAtTheManagerTerminal")}</span>
                   ) : expense.status === "active" && (voidingId === expense.id ? (
                     <div className="expense-void-controls">
-                      <input value={voidReason} maxLength={500} onChange={(event) => setVoidReason(event.target.value)} placeholder="Void reason" aria-label="Void reason" />
-                      <button type="button" onClick={() => void submitVoid(expense)} disabled={loading} title="Confirm void"><Save size={15} /></button>
-                      <button type="button" onClick={() => { setVoidingId(""); setVoidReason(""); }} disabled={loading} title="Cancel"><X size={15} /></button>
+                      <input value={voidReason} maxLength={500} onChange={(event) => setVoidReason(event.target.value)} placeholder={t("settings.voidReason")} aria-label={t("settings.voidReason")} />
+                      <button type="button" onClick={() => void submitVoid(expense)} disabled={loading} title={t("settings.confirmVoid")}><Save size={15} /></button>
+                      <button type="button" onClick={() => { setVoidingId(""); setVoidReason(""); }} disabled={loading} title={t("settings.cancel")}><X size={15} /></button>
                     </div>
                   ) : (
-                    <button type="button" onClick={() => setVoidingId(expense.id)} disabled={loading} title="Void expense"><FileMinus2 size={16} /></button>
+                    <button type="button" onClick={() => setVoidingId(expense.id)} disabled={loading} title={t("settings.voidExpense")}><FileMinus2 size={16} /></button>
                   ))}
                 </div>
               </article>
             ))}
-            {!loading && !expenses.length && <p className="empty-note">No expenses in this date range.</p>}
+            {!loading && !expenses.length && <p className="empty-note">{t("settings.noExpensesInThisDateRange")}</p>}
           </div>
         </>
       )}

@@ -540,3 +540,147 @@ export function planProductImport(
     errorCount: rows.filter((row) => row.status === "error").length
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Price-update mode (U3)                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Bulk repricing from the same spreadsheet shape as export. Rows match an
+ * existing product by SKU, barcode, or QR code; only price (and cost when
+ * the column is present and filled) change — stock and every other field
+ * are excluded by construction. Duplicate rows for one product: the last
+ * row wins and earlier rows are flagged, so the preview shows exactly
+ * what will be applied. Unmatched and invalid rows are reported, never
+ * created.
+ */
+export type PriceUpdateRowStatus = "changed" | "unchanged" | "duplicate" | "unmatched" | "error";
+
+export interface PriceUpdateRow {
+  rowNumber: number;
+  status: PriceUpdateRowStatus;
+  product?: Product;
+  name: string;
+  code: string;
+  oldPrice?: number;
+  newPrice?: number;
+  oldCost?: number;
+  newCost?: number;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface PriceUpdatePlan {
+  rows: PriceUpdateRow[];
+  fileError?: string;
+  fileWarnings: string[];
+  changedCount: number;
+  unchangedCount: number;
+  duplicateCount: number;
+  unmatchedCount: number;
+  errorCount: number;
+}
+
+export function planPriceUpdate(text: string, existingProducts: Product[]): PriceUpdatePlan {
+  const empty: PriceUpdatePlan = {
+    rows: [], fileWarnings: [], changedCount: 0, unchangedCount: 0,
+    duplicateCount: 0, unmatchedCount: 0, errorCount: 0
+  };
+  const parsed = parseCsv(text);
+  if (parsed.error) return { ...empty, fileError: parsed.error };
+  const [headerRow, ...dataRows] = parsed.rows;
+  if (!headerRow || headerRow.every((cell) => !cell.trim())) {
+    return { ...empty, fileError: "The file is empty. Export the catalog, edit prices, and import that file." };
+  }
+  const columnIndex = new Map<ProductCsvColumn, number>();
+  headerRow.forEach((header, index) => {
+    const key = header.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const column = COLUMN_ALIASES[key];
+    if (column && !columnIndex.has(column)) columnIndex.set(column, index);
+  });
+  if (!columnIndex.has("price") || !(columnIndex.has("sku") || columnIndex.has("barcode") || columnIndex.has("qr_code"))) {
+    return { ...empty, fileError: "Price update needs a price column and a sku, barcode, or qr_code column to match products." };
+  }
+  const nonBlankRows = dataRows.filter((row) => row.some((cell) => cell.trim() !== ""));
+  if (nonBlankRows.length > MAX_IMPORT_ROWS) {
+    return { ...empty, fileError: `This file has ${nonBlankRows.length.toLocaleString()} rows. Update at most ${MAX_IMPORT_ROWS.toLocaleString()} rows at a time.` };
+  }
+  if (!nonBlankRows.length) return { ...empty, fileError: "The file has a header but no product rows." };
+
+  const fileWarnings: string[] = [];
+  if (columnIndex.has("stock")) {
+    fileWarnings.push("The stock column is ignored in price-update mode — stock only changes in the Stock workspace.");
+  }
+
+  const productByCode = new Map<string, Product>();
+  for (const product of existingProducts) {
+    for (const candidate of codeCandidates(product.sku, product.barcode, product.qrCode)) {
+      if (!productByCode.has(candidate)) productByCode.set(candidate, product);
+    }
+  }
+  const cell = (row: string[], column: ProductCsvColumn) => {
+    const index = columnIndex.get(column);
+    return index === undefined ? "" : cleanCell(row[index]);
+  };
+
+  const rows: PriceUpdateRow[] = [];
+  const lastRowByProductId = new Map<string, number>();
+  dataRows.forEach((rawRow, dataIndex) => {
+    const rowNumber = dataIndex + 2;
+    if (rawRow.every((value) => value.trim() === "")) return;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const sku = normalizeScannedCode(cell(rawRow, "sku"));
+    const barcode = normalizeScannedCode(cell(rawRow, "barcode"));
+    const qrCode = normalizeScannedCode(cell(rawRow, "qr_code"));
+    const code = sku || barcode || qrCode;
+    const priceText = cell(rawRow, "price");
+    const costText = cell(rawRow, "cost");
+    const price = priceText ? parseAmount(priceText) : undefined;
+    if (price === undefined) errors.push(priceText ? `Price "${priceText}" is not a number.` : "Price is required.");
+    else if (price < 0) errors.push("Price cannot be negative.");
+    else if (price === 0) warnings.push("Price is 0 — this product will sell for free.");
+    const cost = costText ? parseAmount(costText) : undefined;
+    if (costText && cost === undefined) errors.push(`Cost "${costText}" is not a number.`);
+    else if (cost !== undefined && cost < 0) errors.push("Cost cannot be negative.");
+    if (!code) errors.push("SKU, barcode, or QR code is required to match a product.");
+
+    const product = code
+      ? codeCandidates(sku, barcode, qrCode).map((candidate) => productByCode.get(candidate)).find(Boolean)
+      : undefined;
+    const base: PriceUpdateRow = {
+      rowNumber, status: "error", product, name: product?.name ?? cell(rawRow, "name"),
+      code, oldPrice: product?.price, newPrice: price, oldCost: product?.cost,
+      newCost: cost, errors, warnings
+    };
+    if (errors.length || price === undefined) {
+      rows.push(base);
+      return;
+    }
+    if (!product) {
+      rows.push({ ...base, status: "unmatched" });
+      return;
+    }
+    const previousRowNumber = lastRowByProductId.get(product.id);
+    if (previousRowNumber !== undefined) {
+      const previous = rows.find((row) => row.rowNumber === previousRowNumber);
+      if (previous) {
+        previous.status = "duplicate";
+        previous.warnings.push(`Replaced by row ${rowNumber} for the same product — the last row wins.`);
+      }
+    }
+    lastRowByProductId.set(product.id, rowNumber);
+    const changed = price !== product.price || (cost !== undefined && cost !== product.cost);
+    rows.push({ ...base, status: changed ? "changed" : "unchanged" });
+  });
+
+  return {
+    rows,
+    fileWarnings,
+    changedCount: rows.filter((row) => row.status === "changed").length,
+    unchangedCount: rows.filter((row) => row.status === "unchanged").length,
+    duplicateCount: rows.filter((row) => row.status === "duplicate").length,
+    unmatchedCount: rows.filter((row) => row.status === "unmatched").length,
+    errorCount: rows.filter((row) => row.status === "error").length
+  };
+}

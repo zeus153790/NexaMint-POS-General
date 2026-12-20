@@ -1267,3 +1267,54 @@ describe("cart survives lock (U2)", () => {
     expect(usePOSStore.getState().discountApproval).toBeNull();
   });
 });
+
+describe("expiry guard (U3)", () => {
+  const base = {
+    id: "milk", name: "Milk", sku: "MILK", counterId: "general", category: "Drinks",
+    price: 2000, cost: 1500, lowStockThreshold: 2, trackingModes: ["expiry"] as const,
+    color: "#000"
+  };
+  beforeEach(() => {
+    usePOSStore.setState({ cart: [], expiryOverrideProductIds: [], discount: 0 });
+  });
+
+  it("blocks expired-only stock and allows manager override", () => {
+    const product = { ...base, stock: 3, trackingModes: ["expiry"] as never,
+      lots: [{ id: "old", quantity: 3, expiryDate: "2020-01-01", batchNumber: "B1" }] };
+    usePOSStore.setState({ products: [product] });
+    usePOSStore.getState().addProductToCart(product);
+    expect(usePOSStore.getState().cart).toHaveLength(0);
+    usePOSStore.getState().approveExpiredSale("milk");
+    usePOSStore.getState().addProductToCart(product);
+    expect(usePOSStore.getState().cart).toHaveLength(1);
+    expect(usePOSStore.getState().cart[0].batchNumber).toBe("B1");
+  });
+
+  it("sells fresh lots FEFO and depletes earliest first", () => {
+    const product = { ...base, stock: 5, trackingModes: ["expiry"] as never,
+      lots: [
+        { id: "later", quantity: 3, expiryDate: "2999-02-01", batchNumber: "L2" },
+        { id: "sooner", quantity: 2, expiryDate: "2999-01-01", batchNumber: "L1" }
+      ] };
+    usePOSStore.setState({ products: [product] });
+    usePOSStore.getState().addProductToCart(product);
+    expect(usePOSStore.getState().cart[0].batchNumber).toBe("L1");
+    const entries = usePOSStore.getState().completeSale(new Date().toISOString(), usePOSStore.getState().cart, "tx-1", 0);
+    expect(entries).toHaveLength(1);
+    const after = usePOSStore.getState().products[0];
+    expect(after.lots?.find((lot) => lot.id === "sooner")?.quantity).toBe(1);
+    expect(after.lots?.find((lot) => lot.id === "later")?.quantity).toBe(3);
+  });
+
+  it("receiveStock captures a lot with expiry and batch", () => {
+    const product = { ...base, stock: 0, trackingModes: ["expiry"] as never, lots: undefined };
+    usePOSStore.setState({ products: [product] });
+    const movement = usePOSStore.getState().receiveStock(
+      "milk", 10, 1400, "Supplier delivery", "INV-1", undefined, undefined,
+      { expiryDate: "2999-01-01", batchNumber: "B9" }
+    );
+    expect(movement?.expiryDate).toBe("2999-01-01");
+    expect(movement?.batchNumber).toBe("B9");
+    expect(usePOSStore.getState().products[0].lots?.[0]).toMatchObject({ quantity: 10, batchNumber: "B9" });
+  });
+});

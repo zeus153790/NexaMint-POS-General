@@ -22,7 +22,8 @@ import type {
   TrackingMode,
   UpdateProductInput
 } from "../types/pos";
-import { roundToTwoDecimals, roundToWholeKyat } from "../utils/currency";
+import { roundToTwoDecimals, roundToWholeKyat, yangonBusinessDate } from "../utils/currency";
+import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary, fefoLots } from "../utils/expiry";
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 import { roundQuantity } from "../utils/cartMath";
 import { noteFrequentAdd } from "../utils/frequentProducts";
@@ -86,6 +87,8 @@ interface POSState {
   /** Identity that owns the visible cart, for lock/persist snapshots. */
   cartOwnerKey: string;
   discountApproval: DiscountApproval | null;
+  /** Products a manager approved selling past expiry for this cart (U3). */
+  expiryOverrideProductIds: string[];
   activeOrderId: string;
   activeOrderRound: number;
   discount: number;
@@ -104,6 +107,7 @@ interface POSState {
   lockTerminal: (options?: { ownerKey?: string; clearLockedCart?: boolean }) => void;
   clearLockedCart: () => void;
   setDiscountApproval: (approval: DiscountApproval | null) => void;
+  approveExpiredSale: (productId: string) => void;
   setPreset: (presetId: string) => void;
   setActiveClient: (clientId: string) => void;
   setBranches: (branches: Branch[], preferredBranchId?: string) => void;
@@ -132,7 +136,7 @@ interface POSState {
   createProduct: (input: CreateProductInput) => Product;
   updateProduct: (productId: string, input: UpdateProductInput) => Product | undefined;
   setProductActive: (productId: string, isActive: boolean) => Product | undefined;
-  adjustStock: (productId: string, quantityChange: number, reason?: string) => InventoryMovement | undefined;
+  adjustStock: (productId: string, quantityChange: number, reason?: string, lotId?: string) => InventoryMovement | undefined;
   receiveStock: (
     productId: string,
     quantity: number,
@@ -140,7 +144,8 @@ interface POSState {
     reason?: string,
     reference?: string,
     supplierId?: string,
-    supplierName?: string
+    supplierName?: string,
+    lot?: { expiryDate?: string; batchNumber?: string }
   ) => InventoryMovement | undefined;
   countStock: (productId: string, countedQuantity: number, reason?: string) => InventoryMovement | undefined;
   setProductsForActiveTenant: (products: Product[], visibility?: CatalogVisibility) => void;
@@ -547,7 +552,7 @@ function movementFor(
   tenantId?: string,
   storeId?: string,
   branchId?: string,
-  details: Partial<Pick<InventoryMovement, "movementType" | "unitCost" | "reference" | "supplierId" | "supplierName">> = {}
+  details: Partial<Pick<InventoryMovement, "movementType" | "unitCost" | "reference" | "supplierId" | "supplierName" | "lotId" | "batchNumber" | "expiryDate">> = {}
 ): InventoryMovement {
   return {
     id: crypto.randomUUID(),
@@ -566,11 +571,35 @@ function movementFor(
     reference: details.reference?.trim() || undefined,
     supplierId: details.supplierId,
     supplierName: details.supplierName?.trim() || undefined,
+    lotId: details.lotId,
+    batchNumber: details.batchNumber?.trim() || undefined,
+    expiryDate: details.expiryDate || undefined,
     createdAt: new Date().toISOString()
   };
 }
 
-function canFulfillCart(products: Product[], cart: CartItem[]) {
+/** Sellable units for a product: expired-lot units excluded unless overridden. */
+export function sellableQuantity(product: Product, expiryOverride = false): number {
+  const summary = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
+  return expiryOverride ? product.stock : summary.sellableQty;
+}
+
+function depleteLotsFefo(product: Product, quantity: number) {
+  if (!product.lots?.length || quantity <= 0) return product.lots;
+  let remaining = quantity;
+  const depleted = new Map<string, number>();
+  for (const lot of fefoLots(product.lots)) {
+    if (remaining <= 0) break;
+    const take = Math.min(lot.quantity, remaining);
+    depleted.set(lot.id, lot.quantity - take);
+    remaining -= take;
+  }
+  return product.lots
+    .map((lot) => ({ ...lot, quantity: depleted.get(lot.id) ?? lot.quantity }))
+    .filter((lot) => lot.quantity > 0);
+}
+
+function canFulfillCart(products: Product[], cart: CartItem[], expiryOverrideProductIds: string[] = []) {
   const productQuantities = new Map<string, number>();
   const variantQuantities = new Map<string, number>();
 
@@ -591,7 +620,7 @@ function canFulfillCart(products: Product[], cart: CartItem[]) {
 
   for (const [productId, requestedQuantity] of productQuantities) {
     const product = products.find((item) => item.id === productId);
-    if (!product || product.stock < requestedQuantity) {
+    if (!product || sellableQuantity(product, expiryOverrideProductIds.includes(productId)) < requestedQuantity) {
       return false;
     }
   }
@@ -690,6 +719,7 @@ export const usePOSStore = create<POSState>()(
       lockedCart: null,
       cartOwnerKey: "",
       discountApproval: null,
+      expiryOverrideProductIds: [],
       activeOrderId: "",
       activeOrderRound: 1,
       discount: 0,
@@ -906,6 +936,12 @@ export const usePOSStore = create<POSState>()(
         }),
       clearLockedCart: () => set({ lockedCart: null }),
       setDiscountApproval: (approval) => set({ discountApproval: approval }),
+      approveExpiredSale: (productId) =>
+        set((state) => ({
+          expiryOverrideProductIds: state.expiryOverrideProductIds.includes(productId)
+            ? state.expiryOverrideProductIds
+            : [...state.expiryOverrideProductIds, productId]
+        })),
       setPreset: (presetId) => {
         const preset = shopPresets.find((item) => item.id === presetId) ?? defaultPreset;
         set(applyPreset(preset));
@@ -1391,7 +1427,7 @@ export const usePOSStore = create<POSState>()(
         });
         return updatedProduct;
       },
-      adjustStock: (productId, quantityChange, reason) => {
+      adjustStock: (productId, quantityChange, reason, lotId) => {
         const amount = boundedNumber(quantityChange);
         const currentProduct = get().products.find((product) => product.id === productId);
         if (!amount || !currentProduct || (amount < 0 && currentProduct.stock + amount < 0)) {
@@ -1415,11 +1451,16 @@ export const usePOSStore = create<POSState>()(
               activeTenant.tenantId,
               activeTenant.storeId,
               activeTenant.branchId,
-              { movementType: "adjustment" }
+              { movementType: "adjustment", lotId }
             );
             return {
               ...product,
-              stock: nextStock
+              stock: nextStock,
+              lots: lotId
+                ? (product.lots ?? [])
+                    .map((lot) => lot.id === lotId ? { ...lot, quantity: Math.max(0, lot.quantity + amount) } : lot)
+                    .filter((lot) => lot.quantity > 0)
+                : product.lots
             };
           });
 
@@ -1438,7 +1479,7 @@ export const usePOSStore = create<POSState>()(
         });
         return movement;
       },
-      receiveStock: (productId, quantity, unitCost, reason, reference, supplierId, supplierName) => {
+      receiveStock: (productId, quantity, unitCost, reason, reference, supplierId, supplierName, lot) => {
         const receivedQuantity = boundedNumber(quantity);
         const receivedUnitCost = boundedNumber(unitCost, -1);
         const currentProduct = get().products.find((product) => product.id === productId);
@@ -1458,7 +1499,23 @@ export const usePOSStore = create<POSState>()(
             const weightedUnitCost = nextStock > 0
               ? Math.round(((product.stock * product.cost + receivedQuantity * receivedUnitCost) / nextStock) * 100) / 100
               : receivedUnitCost;
-            const updatedProduct = { ...product, stock: nextStock, cost: weightedUnitCost };
+            const newLot = lot?.expiryDate || lot?.batchNumber
+              ? {
+                  id: crypto.randomUUID(),
+                  batchNumber: lot.batchNumber?.trim() || undefined,
+                  expiryDate: lot.expiryDate || undefined,
+                  quantity: receivedQuantity,
+                  unitCost: receivedUnitCost,
+                  supplierName,
+                  receivedAt: new Date().toISOString()
+                }
+              : undefined;
+            const updatedProduct = {
+              ...product,
+              stock: nextStock,
+              cost: weightedUnitCost,
+              lots: newLot ? [...(product.lots ?? []), newLot] : product.lots
+            };
             movement = movementFor(
               updatedProduct,
               receivedQuantity,
@@ -1472,7 +1529,10 @@ export const usePOSStore = create<POSState>()(
                 unitCost: receivedUnitCost,
                 reference,
                 supplierId,
-                supplierName
+                supplierName,
+                lotId: newLot?.id,
+                batchNumber: newLot?.batchNumber,
+                expiryDate: newLot?.expiryDate
               }
             );
             return updatedProduct;
@@ -1575,7 +1635,7 @@ export const usePOSStore = create<POSState>()(
           const roundNumber = state.activeOrderId ? state.activeOrderRound : 1;
           const lineId = uniqueLineId(product, variant, roundNumber);
           const existing = state.cart.find((item) => item.lineId === lineId);
-          const availableStock = variant?.stock ?? product.stock;
+          const availableStock = variant?.stock ?? sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id));
           const existingQuantity = state.cart
             .filter((item) => item.productId === product.id && item.variantId === variant?.id)
             .reduce((sum, item) => sum + item.quantity, 0);
@@ -1583,7 +1643,8 @@ export const usePOSStore = create<POSState>()(
             return {};
           }
           noteFrequentAdd(state.activeClientId, product.id);
-          const firstLot = product.lots?.[0];
+          const summary = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
+          const firstLot = summary.fefoLot ?? fefoLots(product.lots)[0];
           if (existing) {
             return {
               cart: state.cart.map((item) =>
@@ -1671,7 +1732,7 @@ export const usePOSStore = create<POSState>()(
               const variant = item.variantId
                 ? product?.variants?.find((variant) => variant.id === item.variantId)
                 : undefined;
-              const availableStock = item.productId === "manual" ? quantity : variant?.stock ?? product?.stock ?? 0;
+              const availableStock = item.productId === "manual" ? quantity : variant?.stock ?? (product ? sellableQuantity(product, state.expiryOverrideProductIds.includes(product.id)) : 0);
               return {
                 ...item,
                 quantity: roundQuantity(Math.min(Math.max(0, quantity), availableStock))
@@ -1691,7 +1752,7 @@ export const usePOSStore = create<POSState>()(
               : null
         })),
       setTaxRate: (taxRate) => set({ taxRate: normalizedTaxRate(taxRate) }),
-      canCompleteSale: (saleCart) => canFulfillCart(get().products, saleCart ?? get().cart),
+      canCompleteSale: (saleCart) => canFulfillCart(get().products, saleCart ?? get().cart, get().expiryOverrideProductIds),
       completeSale: (createdAt = new Date().toISOString(), saleCart, transactionId, saleDiscount = 0) => {
         const state = get();
         const isCashierSession = state.sessionRole === "client";
@@ -1700,7 +1761,7 @@ export const usePOSStore = create<POSState>()(
         const ownerProductsById = new Map(ownerInventory.products.map((product) => [product.id, product]));
         const cartToComplete = saleCart ?? state.cart;
 
-        if (!cartToComplete.length || !canFulfillCart(state.products, cartToComplete)) {
+        if (!cartToComplete.length || !canFulfillCart(state.products, cartToComplete, state.expiryOverrideProductIds)) {
           return [];
         }
 
@@ -1800,16 +1861,19 @@ export const usePOSStore = create<POSState>()(
             }
           }
 
+          const soldQuantity = productLines.reduce((sum, line) => sum + Math.max(0, line.quantity), 0);
           updatedOwnerProducts.set(product.id, {
             ...ownerProduct,
             stock: nextOwnerStock,
-            variants: ownerVariants
+            variants: ownerVariants,
+            lots: depleteLotsFefo(ownerProduct, soldQuantity)
           });
 
           return {
             ...product,
             stock: nextVisibleStock,
-            variants: visibleVariants
+            variants: visibleVariants,
+            lots: depleteLotsFefo(product, soldQuantity)
           };
         });
 
@@ -1871,7 +1935,7 @@ export const usePOSStore = create<POSState>()(
 
         return saleEntries;
       },
-      clearCart: () => set({ cart: [], discount: 0, discountApproval: null, activeOrderId: "", activeOrderRound: 1 }),
+      clearCart: () => set({ cart: [], discount: 0, discountApproval: null, expiryOverrideProductIds: [], activeOrderId: "", activeOrderRound: 1 }),
       setCartFromOpenOrder: (order, items = order.items) => {
         const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
         const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);
