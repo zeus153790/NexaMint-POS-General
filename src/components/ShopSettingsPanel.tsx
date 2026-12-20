@@ -1,5 +1,12 @@
-import { ReceiptText, Save, Settings2 } from "lucide-react";
+import { ReceiptText, Save, ScanLine, Settings2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "../i18n/language";
+import {
+  getCameraScanCooldownMs,
+  saveCameraScanCooldownMs,
+  type CameraScanCooldownMs
+} from "../utils/scanCooldown";
+import { ScanCooldownSetting } from "./ScanCooldownSetting";
 import { isSupabaseUuid } from "../services/catalogService";
 import { updateStoreCheckoutSettings } from "../services/storeSettingsService";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -16,6 +23,10 @@ function parsePercent(value: string) {
 }
 
 export function ShopSettingsPanel() {
+  const t = useT();
+  const [scanCooldownMs, setScanCooldownMs] = useState<CameraScanCooldownMs>(() =>
+    getCameraScanCooldownMs()
+  );
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const taxRate = usePOSStore((state) => state.taxRate);
@@ -115,6 +126,24 @@ export function ShopSettingsPanel() {
           Cashiers choose the configured browser or supported thermal-printer path at payment. Receipt settings never
           change another shop's checkout configuration.
         </p>
+      </article>
+
+      <article className="shop-settings-card scan-cooldown-settings-card">
+        <header>
+          <ScanLine size={20} />
+          <div>
+            <strong>{t("scanner.cooldownTitle")}</strong>
+            <span>{t("scanner.cooldownHelp")}</span>
+          </div>
+        </header>
+        <ScanCooldownSetting
+          hideLabel
+          value={scanCooldownMs}
+          onChange={(next) => {
+            setScanCooldownMs(next);
+            saveCameraScanCooldownMs(next);
+          }}
+        />
       </article>
 
       {enabledModules.includes("customers") && <CustomerManager />}

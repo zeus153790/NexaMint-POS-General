@@ -9529,3 +9529,78 @@ textarea:focus-visible {
   color: #b45309;
   font-weight: 600;
 }
+
+/* Close three pre-existing unclosed blocks at EOF (@media 640px >
+   .activity-entry-meta > @media 640px) so the rules below are top-level
+   instead of nested/mobile-only. Prior rules keep their exact effect. */
+  }
+}
+}
+
+/* Scan cooldown: accepted flash, same-item hint, per-device setting. */
+.scanner-flash {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 3px solid rgba(20, 184, 166, 0.95);
+  border-radius: 8px;
+  background: rgba(13, 148, 136, 0.22);
+  animation: scanner-flash-fade 0.55s ease-out forwards;
+}
+.scanner-flash > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.94);
+  color: #fff;
+  font-weight: 900;
+  padding: 8px 14px;
+}
+@keyframes scanner-flash-fade {
+  0% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scanner-flash { animation-duration: 0.01s; }
+}
+.scanner-same-item-hint {
+  border-color: rgba(180, 83, 9, 0.28);
+  background: rgba(245, 158, 11, 0.1);
+  color: #92400e;
+}
+.scan-cooldown-setting {
+  display: grid;
+  gap: 8px;
+}
+.scan-cooldown-setting-compact {
+  margin: 0 16px 16px;
+}
+.scan-cooldown-label {
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+.scan-cooldown-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.scan-cooldown-options button {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  cursor: pointer;
+  font-weight: 800;
+  padding: 6px 4px;
+}
+.scan-cooldown-options button.scan-cooldown-option-active {
+  border-color: rgba(15, 118, 110, 0.55);
+  background: rgba(15, 118, 110, 0.1);
+  color: var(--teal);
+}

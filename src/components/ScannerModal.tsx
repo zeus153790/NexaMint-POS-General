@@ -1,6 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Keyboard, ScanLine, X } from "lucide-react";
+import { Check, Keyboard, ScanLine, X } from "lucide-react";
 import { normalizeScannedCode } from "../utils/scanner";
+import {
+  createScanGate,
+  getCameraScanCooldownMs,
+  saveCameraScanCooldownMs,
+  type CameraScanCooldownMs,
+  type ScanGate
+} from "../utils/scanCooldown";
+import { ScanCooldownSetting } from "./ScanCooldownSetting";
 import { createTranslator, type Translator } from "../i18n/strings";
 import { useLanguageStore, useT } from "../i18n/language";
 
@@ -109,13 +117,35 @@ export function ScannerModal({
   const animationFrameRef = useRef<number | null>(null);
   const scannerRef = useRef<Html5Scanner | null>(null);
   const didScanRef = useRef(false);
-  const visibleCodeRef = useRef({ code: "", lastSeenAt: 0 });
-  const lastDeliveredRef = useRef({ code: "", at: 0 });
+  // Shared same-code gate: leaves-frame re-arm + per-device cooldown, so
+  // decoder flicker cannot re-add an item still in the cashier's hand.
+  const gateRef = useRef<ScanGate | null>(null);
+  gateRef.current ??= createScanGate({
+    cooldownMs: getCameraScanCooldownMs(),
+    requireAbsence: true
+  });
+  const hintTimeoutRef = useRef<number | null>(null);
   const onScanRef = useRef(onScan);
   const onCloseRef = useRef(onClose);
   const [manualCode, setManualCode] = useState("");
   const [error, setError] = useState("");
   const [cameraMode, setCameraMode] = useState<"idle" | "native" | "html5">("idle");
+  const [cooldownMs, setCooldownMs] = useState<CameraScanCooldownMs>(() => getCameraScanCooldownMs());
+  const [flashKey, setFlashKey] = useState(0);
+  const [showSameItemHint, setShowSameItemHint] = useState(false);
+
+  const flashAccepted = () => {
+    // Visual half of the accepted-scan feedback; the beep + vibrate come from
+    // the caller's playScanSound on the delivered scan.
+    setFlashKey((key) => key + 1);
+    setShowSameItemHint(false);
+  };
+
+  const changeCooldown = (next: CameraScanCooldownMs) => {
+    setCooldownMs(next);
+    saveCameraScanCooldownMs(next);
+    gateRef.current?.setCooldownMs(next);
+  };
 
   useEffect(() => {
     onScanRef.current = onScan;
@@ -132,8 +162,13 @@ export function ScannerModal({
 
     let cancelled = false;
     didScanRef.current = false;
-    visibleCodeRef.current = { code: "", lastSeenAt: 0 };
-    lastDeliveredRef.current = { code: "", at: 0 };
+    // Re-read the per-device setting on every open: it may have been changed
+    // in Settings since this modal last mounted.
+    const savedCooldownMs = getCameraScanCooldownMs();
+    setCooldownMs(savedCooldownMs);
+    gateRef.current?.reset();
+    gateRef.current?.setCooldownMs(savedCooldownMs);
+    setShowSameItemHint(false);
     setError("");
     setCameraMode("idle");
 
@@ -154,10 +189,7 @@ export function ScannerModal({
     };
 
     const clearVisibleCodeWhenAbsent = () => {
-      const now = performance.now();
-      if (now - visibleCodeRef.current.lastSeenAt > 320) {
-        visibleCodeRef.current = { code: "", lastSeenAt: 0 };
-      }
+      gateRef.current?.noteAbsent(performance.now());
     };
 
     const handleDecodedText = (decodedText: string) => {
@@ -166,23 +198,23 @@ export function ScannerModal({
         return;
       }
 
-      const now = performance.now();
-      const sameCodeStillVisible =
-        visibleCodeRef.current.code === code && now - visibleCodeRef.current.lastSeenAt < 320;
-      visibleCodeRef.current = { code, lastSeenAt: now };
-
-      // Camera decoders report the same code on many successive frames. A code can
-      // be scanned again as soon as it leaves the viewfinder and returns, including
-      // when two units with the same barcode are sold back-to-back.
-      if (continuous && sameCodeStillVisible) {
-        return;
+      if (continuous) {
+        const decision = gateRef.current?.observe(code, performance.now());
+        if (decision?.status === "ignored-repeat") {
+          // Only a too-fast return earns a hint; the same code simply held
+          // in frame is normal decoder repetition and stays silent.
+          if (decision.reason === "cooldown") {
+            setShowSameItemHint(true);
+            if (hintTimeoutRef.current !== null) {
+              window.clearTimeout(hintTimeoutRef.current);
+            }
+            hintTimeoutRef.current = window.setTimeout(() => setShowSameItemHint(false), 2000);
+          }
+          return;
+        }
       }
 
-      if (lastDeliveredRef.current.code === code && now - lastDeliveredRef.current.at < 160) {
-        return;
-      }
-
-      lastDeliveredRef.current = { code, at: now };
+      flashAccepted();
       onScanRef.current(code);
 
       if (!continuous) {
@@ -394,6 +426,10 @@ export function ScannerModal({
 
     return () => {
       cancelled = true;
+      if (hintTimeoutRef.current !== null) {
+        window.clearTimeout(hintTimeoutRef.current);
+        hintTimeoutRef.current = null;
+      }
       stopNativeCamera();
       const scanner = scannerRef.current;
       if (scanner?.isScanning) {
@@ -413,6 +449,8 @@ export function ScannerModal({
     if (!code) {
       return;
     }
+    // Manual entry is always intentional: no cooldown, quantity + unchanged.
+    flashAccepted();
     onScanRef.current(code);
     setManualCode("");
     if (!continuous) {
@@ -441,9 +479,27 @@ export function ScannerModal({
             playsInline
           />
           <div id={html5ReaderId} className={`scanner-html5 ${cameraMode === "native" ? "scanner-hidden" : ""}`} />
+          {flashKey > 0 && (
+            <div key={flashKey} className="scanner-flash" aria-hidden="true">
+              <span>
+                <Check size={18} />
+                {t("scanner.accepted")}
+              </span>
+            </div>
+          )}
         </div>
         {error && <p className="scanner-error">{error}</p>}
-        {continuous && !error && <p className="scanner-error scanner-live">{t("scanner.staysOpen")}</p>}
+        {continuous && !error && showSameItemHint && (
+          <p className="scanner-error scanner-same-item-hint" role="status">
+            {t("scanner.sameItemWait")}
+          </p>
+        )}
+        {continuous && !error && !showSameItemHint && (
+          <p className="scanner-error scanner-live">{t("scanner.staysOpen")}</p>
+        )}
+        {continuous && (
+          <ScanCooldownSetting value={cooldownMs} onChange={changeCooldown} compact />
+        )}
         <label className="manual-code">
           <Keyboard size={18} />
           <input
