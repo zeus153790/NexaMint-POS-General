@@ -352,9 +352,15 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <strong>{formatMoney(totals.total)}</strong>
         </div>
         {lastReceipt && (
-          <button className="reprint-last-button" type="button" onClick={() => void reprintLast()}>
+          <button
+            className="reprint-last-button"
+            type="button"
+            onClick={() => void reprintLast()}
+            title={`${t("cart.reprintLast")} · ${lastReceipt.transaction.transactionNumber}`}
+          >
             <Printer size={16} />
-            <span>{t("cart.reprintLast")} · {lastReceipt.transaction.transactionNumber}</span>
+            <span className="reprint-label">{t("cart.reprintLast")}</span>
+            <span className="reprint-id">· {lastReceipt.transaction.transactionNumber}</span>
           </button>
         )}
         {reprintError && <p className="reprint-error" role="alert">{reprintError}</p>}
