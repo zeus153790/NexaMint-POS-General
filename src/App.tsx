@@ -42,6 +42,14 @@ import { getStoreCheckoutSettings } from "./services/storeSettingsService";
 import { listStoreBranches } from "./services/branchService";
 import { formatSyncedTime, useLiveRefresh } from "./hooks/useLiveRefresh";
 import {
+  POS_REALTIME_EVENT,
+  pollingIntervalMs,
+  usePosRealtime,
+  useRealtimeMode,
+  type PosRealtimeScope,
+  type RealtimeMode
+} from "./services/terminalRealtime";
+import {
   TERMINAL_IDLE_TIMEOUT_MS,
   classifyTerminalSessionError,
   clearCashierTerminalSession,
@@ -216,7 +224,15 @@ function cartChanged(before: CartItem[], after: CartItem[]) {
   return after.some((item) => beforeQuantities.get(item.lineId) !== item.quantity);
 }
 
-function OnlineStatus({ forceOffline, lastSyncedAt }: { forceOffline: boolean; lastSyncedAt?: number | null }) {
+function OnlineStatus({
+  forceOffline,
+  lastSyncedAt,
+  realtimeMode
+}: {
+  forceOffline: boolean;
+  lastSyncedAt?: number | null;
+  realtimeMode?: RealtimeMode;
+}) {
   const t = useT();
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
@@ -240,6 +256,11 @@ function OnlineStatus({ forceOffline, lastSyncedAt }: { forceOffline: boolean; l
     >
       <Icon size={16} />
       {effectiveOnline ? t("common.online") : t("common.offline")}
+      {effectiveOnline && realtimeMode ? (
+        <small className="status-pill-synced">
+          {realtimeMode === "live" ? t("common.live") : t("common.polling")}
+        </small>
+      ) : null}
       {effectiveOnline && lastSyncedAt ? (
         <small className="status-pill-synced">{formatSyncedTime(lastSyncedAt)}</small>
       ) : null}
@@ -403,6 +424,7 @@ function App() {
     [activeBranchId, branches]
   );
   const terminalSession = getCashierTerminalSession(activeStoreId);
+  const realtimeMode = useRealtimeMode();
   const canProcessReturns = sessionRole === "client" && terminalSession?.cashierRole === "manager";
   const visibleView: View =
     sessionRole === "client"
@@ -577,7 +599,8 @@ function App() {
   });
 
   // ---- Cross-device live sync (whole system) ----
-  // Server is source of truth; every device polls shared entities while
+  // Server is source of truth; realtime Broadcast triggers immediate RPC
+  // refreshes when configured, and every device also polls shared entities while
   // visible and refreshes on focus/visibility/online. Intervals are
   // staggered by urgency and payload size to respect the Supabase free
   // tier: held orders 5s (panel), catalog/stock 20s, sales activity 45s,
@@ -655,7 +678,12 @@ function App() {
     await Promise.all([refreshCatalog(), refreshActivity()]);
   }, [refreshActivity, refreshCatalog]);
 
-  const catalogSync = useLiveRefresh(refreshCatalog, { intervalMs: 20000, enabled: isUnlocked });
+  // While realtime is live, polling relaxes to a safety net (catalog 60s,
+  // held badge 30s); in polling mode the original intervals apply exactly.
+  const catalogSync = useLiveRefresh(refreshCatalog, {
+    intervalMs: pollingIntervalMs(20000, 60000, realtimeMode),
+    enabled: isUnlocked
+  });
   useLiveRefresh(refreshActivity, { intervalMs: 45000, enabled: isUnlocked && sessionRole === "shop_owner" });
   useLiveRefresh(refreshBranchesAndSettings, { intervalMs: 60000, enabled: isUnlocked, runImmediately: false });
 
@@ -671,7 +699,50 @@ function App() {
     const result = await listOpenOrders(activeStoreId, activeBranch.id, false, access);
     if (!result.error) setHeldOrderCount(result.orders.length);
   }, [activeBranch?.id, activeStoreId, enabledModules, forceOffline, isUnlocked, sessionRole, terminalSession?.token]);
-  useLiveRefresh(refreshHeldCount, { intervalMs: 10000, enabled: isUnlocked });
+  useLiveRefresh(refreshHeldCount, {
+    intervalMs: pollingIntervalMs(10000, 30000, realtimeMode),
+    enabled: isUnlocked
+  });
+
+  // Realtime Broadcast (Phase B/C): minimal payloads only trigger the same
+  // RPC refreshes as polling. Until the dashboard signing-key/migration
+  // steps are done, minting reports not-configured and this stays in
+  // polling mode with no behavior change.
+  const handleRealtimeScope = useCallback(
+    (scope: PosRealtimeScope) => {
+      window.dispatchEvent(new CustomEvent(POS_REALTIME_EVENT, { detail: { scope } }));
+      if (scope === "catalog") void refreshCatalog();
+      if (scope === "open_orders") void refreshHeldCount();
+      if (scope === "cash_shifts" && sessionRole === "shop_owner") void refreshActivity();
+    },
+    [refreshActivity, refreshCatalog, refreshHeldCount, sessionRole]
+  );
+  const handleRealtimeSessionRevoked = useCallback(() => {
+    // Mint said the terminal session is invalid. Confirm through the
+    // catalog RPC before ending the cashier session: a mint-side setup
+    // problem must degrade to polling, never kick the cashier out.
+    if (sessionRole !== "client" || !terminalSession?.token || !isSupabaseUuid(activeStoreId)) return;
+    void listTerminalStoreProducts(activeStoreId, terminalSession.token).then((result) => {
+      if (classifyTerminalSessionError(result.error) === "revoked") {
+        endCashierSession("revoked");
+      }
+    });
+  }, [activeStoreId, endCashierSession, sessionRole, terminalSession?.token]);
+  usePosRealtime({
+    enabled:
+      isUnlocked &&
+      !forceOffline &&
+      isSupabaseConfigured &&
+      isSupabaseUuid(activeStoreId) &&
+      (sessionRole === "client" || sessionRole === "shop_owner"),
+    kind: sessionRole === "shop_owner" ? "owner" : sessionRole === "client" ? "terminal" : null,
+    storeId: isSupabaseUuid(activeStoreId) ? activeStoreId : undefined,
+    branchId:
+      sessionRole === "client" ? terminalSession?.branchId ?? activeBranch?.id : activeBranch?.id,
+    sessionToken: terminalSession?.token,
+    onScope: handleRealtimeScope,
+    onSessionRevoked: handleRealtimeSessionRevoked
+  });
 
   useEffect(() => {
     const refresh = () => void refreshOwnerBranchData();
@@ -994,7 +1065,7 @@ function App() {
           )}
 
           <LanguageToggle />
-          <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} />
+          <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} realtimeMode={sessionRole === "super_admin" ? undefined : realtimeMode} />
 
           <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>
             <Calculator size={18} />

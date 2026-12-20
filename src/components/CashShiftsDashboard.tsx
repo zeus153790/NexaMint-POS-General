@@ -1,4 +1,5 @@
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import { POS_REALTIME_EVENT, pollingIntervalMs, useRealtimeMode } from "../services/terminalRealtime";
 import { CircleCheck, Clock3, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listStoreCashShifts } from "../services/cashShiftService";
@@ -42,13 +43,23 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
     }
   }, [branchId, includeClosed, storeId, t, terminalToken]);
 
-  useLiveRefresh(useCallback(() => refresh(true), [refresh]), { intervalMs: 15000 });
+  const realtimeMode = useRealtimeMode();
+  useLiveRefresh(useCallback(() => refresh(true), [refresh]), {
+    intervalMs: pollingIntervalMs(15000, 30000, realtimeMode)
+  });
   useEffect(() => {
     const onEvent = () => void refresh(true);
+    const handleRealtime = (event: Event) => {
+      if ((event as CustomEvent<{ scope?: string }>).detail?.scope === "cash_shifts") {
+        void refresh(true);
+      }
+    };
     window.addEventListener("nexamint:cash-shift-refresh", onEvent);
+    window.addEventListener(POS_REALTIME_EVENT, handleRealtime);
     return () => {
       refreshSequence.current += 1;
       window.removeEventListener("nexamint:cash-shift-refresh", onEvent);
+      window.removeEventListener(POS_REALTIME_EVENT, handleRealtime);
     };
   }, [refresh]);
 

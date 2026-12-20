@@ -1,8 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { IS_SUPABASE_CONFIGURED } from "../config/appMode";
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
-const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
+const supabaseUrlValue = import.meta.env.VITE_SUPABASE_URL?.trim();
+const supabasePublishableKeyValue = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
 
 /**
  * True only when both Supabase env vars are set. When false the app is either
@@ -12,9 +12,13 @@ const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.tr
  */
 export const isSupabaseConfigured = IS_SUPABASE_CONFIGURED;
 
+/** Public project URL + publishable key (safe in the browser bundle). */
+export const supabaseUrl = supabaseUrlValue;
+export const supabasePublishableKey = supabasePublishableKeyValue;
+
 export const supabase =
-  isSupabaseConfigured && supabaseUrl && supabasePublishableKey
-    ? createClient(supabaseUrl, supabasePublishableKey, {
+  isSupabaseConfigured && supabaseUrlValue && supabasePublishableKeyValue
+    ? createClient(supabaseUrlValue, supabasePublishableKeyValue, {
         auth: {
           autoRefreshToken: true,
           persistSession: true,
