@@ -19,6 +19,7 @@ import { createTranslator, type StringKey, type Translator } from "../i18n/strin
 import { isSupabaseUuid } from "../services/catalogService";
 import { getFinancialProfitLoss, getUnifiedExpenseTotals } from "../services/financialService";
 import { listStoreOperatingExpenses } from "../services/myanmarRetailService";
+import { getReportSplits, type ReportSplits } from "../services/ownerOpsService";
 import { unifiedFromProfitLoss, type UnifiedExpenseTotals } from "../utils/expenseTotals";
 import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -135,6 +136,8 @@ export function ReportsDashboard() {
   const [unifiedExpenses, setUnifiedExpenses] = useState<UnifiedExpenseTotals | undefined>();
   const [expenseLedgerState, setExpenseLedgerState] = useState<"idle" | "loading" | "ready" | "error" | "local">("idle");
   const [expenseLedgerMessage, setExpenseLedgerMessage] = useState("");
+  const [splits, setSplits] = useState<ReportSplits | undefined>();
+  const [splitsUnavailable, setSplitsUnavailable] = useState(false);
   const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
   const activeReportDateRange = useMemo(
     () => reportDateRange(range, customFrom, customTo),
@@ -193,14 +196,22 @@ export function ReportsDashboard() {
       setExpenseLedgerMessage("");
       return;
     }
-    const [result, unified] = await Promise.all([
+    const [result, unified, splitsResult] = await Promise.all([
       listStoreOperatingExpenses(activeStoreId, {
         branchId: activeBranchId,
         startDate: activeReportDateRange.startDate,
         endDate: activeReportDateRange.endDate
       }),
-      loadUnifiedExpenses(activeReportDateRange.startDate, activeReportDateRange.endDate)
+      loadUnifiedExpenses(activeReportDateRange.startDate, activeReportDateRange.endDate),
+      getReportSplits({
+        storeId: activeStoreId,
+        startDate: activeReportDateRange.startDate,
+        endDate: activeReportDateRange.endDate,
+        branchId: activeBranchId
+      })
     ]);
+    setSplits(splitsResult.data);
+    setSplitsUnavailable(Boolean(splitsResult.unavailable));
     if (result.expenses) setOperatingExpenses(result.expenses);
     if (unified) {
       setUnifiedExpenses(unified);
@@ -242,6 +253,27 @@ export function ReportsDashboard() {
     () => entriesForRange(range),
     [categoryFilter, counterFilter, customFrom, customTo, productMeta, range, salesLedger]
   );
+
+  const previousPeriod = useMemo(() => {
+    const { startDate, endDate } = activeReportDateRange;
+    const dayMs = 86_400_000;
+    const start = Date.parse(`${startDate}T00:00:00Z`);
+    const end = Date.parse(`${endDate}T00:00:00Z`);
+    const lengthDays = Math.max(1, Math.round((end - start) / dayMs) + 1);
+    const prevEnd = new Date(start - dayMs).toISOString().slice(0, 10);
+    const prevStart = new Date(start - lengthDays * dayMs).toISOString().slice(0, 10);
+    const entries = salesLedger.filter((entry) => {
+      const createdAt = yangonBusinessDate(new Date(entry.createdAt));
+      const category = productMeta.get(entry.productId)?.category ?? "Manual";
+      return createdAt >= prevStart && createdAt <= prevEnd &&
+        (counterFilter === "all" || entry.counterId === counterFilter) &&
+        (categoryFilter === "all" || category === categoryFilter);
+    });
+    const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
+    const grossProfit = entries.reduce((sum, entry) => sum + entry.grossProfit, 0);
+    const saleCount = new Set(entries.map((entry) => entry.transactionId ?? `${entry.createdAt}:${entry.id}`)).size;
+    return { prevStart, prevEnd, revenue, grossProfit, saleCount };
+  }, [activeReportDateRange, categoryFilter, counterFilter, productMeta, salesLedger]);
 
   const report = useMemo(() => {
     const revenue = filteredLedger.reduce((sum, entry) => sum + entry.revenue, 0);
@@ -603,6 +635,71 @@ export function ReportsDashboard() {
           <span>{t("owner.netProfit")}</span>
           <strong>{report.canCalculateNetProfit ? formatMoney(report.netProfit) : "--"}</strong>
           <small>{report.canCalculateNetProfit ? t("reports.netMarginValue", { percent: percent(report.netMargin) }) : expenseLedgerState === "loading" ? t("reports.loadingExpenseLedger") : t("reports.expenseDataRequired")}</small>
+        </article>
+      </div>
+
+      <div className="reports-layout">
+        <article className="report-panel">
+          <header>
+            <BarChart3 size={20} />
+            <strong>{t("reports.prevPeriod", { start: previousPeriod.prevStart, end: previousPeriod.prevEnd })}</strong>
+          </header>
+          <div className="breakdown-list">
+            <div>
+              <span>{t("owner.revenue")}</span>
+              <strong>{formatMoney(previousPeriod.revenue)}</strong>
+              <small>{previousPeriod.revenue > 0
+                ? t("reports.vsPrev", { percent: `${report.revenue >= previousPeriod.revenue ? "+" : ""}${Math.round(((report.revenue - previousPeriod.revenue) / previousPeriod.revenue) * 100)}%` })
+                : t("reports.transactions", { count: previousPeriod.saleCount })}</small>
+            </div>
+            <div>
+              <span>{t("owner.grossProfit")}</span>
+              <strong>{formatMoney(previousPeriod.grossProfit)}</strong>
+              <small>{t("reports.transactions", { count: previousPeriod.saleCount })}</small>
+            </div>
+          </div>
+        </article>
+        <article className="report-panel">
+          <header>
+            <CircleDollarSign size={20} />
+            <strong>{t("reports.paymentSplit")}</strong>
+          </header>
+          {splitsUnavailable ? (
+            <p className="empty-note">{t("reports.splitsUnavailable")}</p>
+          ) : splits?.paymentMethods.length ? (
+            <div className="breakdown-list">
+              {splits.paymentMethods.map((row) => (
+                <div key={row.key}>
+                  <span>{expensePaymentLabel(row.key as OperatingExpense["paymentMethod"], t)}</span>
+                  <strong>{formatMoney(row.amount)}</strong>
+                  <small>{t("reports.transactions", { count: row.count })}</small>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-note">{t("reports.splitsEmpty")}</p>
+          )}
+        </article>
+        <article className="report-panel">
+          <header>
+            <TrendingUp size={20} />
+            <strong>{t("reports.cashierSplit")}</strong>
+          </header>
+          {splitsUnavailable ? (
+            <p className="empty-note">{t("reports.splitsUnavailable")}</p>
+          ) : splits?.cashiers.length ? (
+            <div className="breakdown-list">
+              {splits.cashiers.map((row) => (
+                <div key={row.key}>
+                  <span>{row.key}</span>
+                  <strong>{formatMoney(row.amount)}</strong>
+                  <small>{t("reports.transactions", { count: row.count })}</small>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-note">{t("reports.splitsEmpty")}</p>
+          )}
         </article>
       </div>
 

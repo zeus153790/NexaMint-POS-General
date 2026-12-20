@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Camera, Plus, Search, SlidersHorizontal, Tag } from "lucide-react";
 import { usePOSStore } from "../stores/posStore";
 import type { Product } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatMoney, yangonBusinessDate } from "../utils/currency";
+import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "../utils/expiry";
+import { getCashierTerminalSession } from "../services/terminalSession";
 import {
   hasMoreProducts,
   nextProductGridLimit,
@@ -22,10 +24,39 @@ interface ProductGridProps {
   onScan: (code: string) => void;
 }
 
-function ProductTile({ product, isFirstMatch = false }: { product: Product; isFirstMatch?: boolean }) {
+
+/** Add with expiry guard: expired-only stock blocks, or manager override. */
+function useAddWithExpiryGuard() {
   const t = useT();
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
+  const approveExpiredSale = usePOSStore((state) => state.approveExpiredSale);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  return (product: Product) => {
+    const summary = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
+    if (summary.expiredOnly) {
+      const storeId = clients.find((client) => client.id === activeClientId)?.storeId;
+      const isManager = sessionRole === "shop_owner" ||
+        getCashierTerminalSession(storeId)?.cashierRole === "manager";
+      if (product.expiredSalePolicy === "manager_override" && isManager &&
+          window.confirm(t("expiry.overrideConfirm", { name: product.name }))) {
+        approveExpiredSale(product.id);
+        addProductToCart(product);
+        return;
+      }
+      window.alert(t("expiry.blockedToast", { name: product.name }));
+      return;
+    }
+    addProductToCart(product);
+  };
+}
+
+function ProductTile({ product, isFirstMatch = false }: { product: Product; isFirstMatch?: boolean }) {
+  const t = useT();
+  const addWithGuard = useAddWithExpiryGuard();
   const outOfStock = product.stock <= 0;
+  const expiry = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
   const initials = product.name
     .split(/\s+/)
     .filter(Boolean)
@@ -39,7 +70,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
       <button
         className="product-main"
         type="button"
-        onClick={() => addProductToCart(product)}
+        onClick={() => addWithGuard(product)}
         disabled={outOfStock}
         style={{ "--tile-accent": product.color } as CSSProperties}
       >
@@ -59,6 +90,11 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
         <span className={product.stock <= product.lowStockThreshold ? "stock low" : "stock"}>
           {outOfStock ? t("sell.outOfStock") : t("sell.stockLeft", { count: product.stock, unit: product.unitLabel ?? "pcs" })}
         </span>
+        {expiry.expiredOnly ? (
+          <span className="expiry-badge expired">{t("expiry.expiredBadge")}</span>
+        ) : expiry.nearExpiryQty > 0 && expiry.fefoLot?.expiryDate ? (
+          <span className="expiry-badge near">{t("expiry.nearBadge", { date: expiry.fefoLot.expiryDate })}</span>
+        ) : null}
         <span className="product-add-cta">
           <Plus size={15} />
           {t("sell.add")}
@@ -80,7 +116,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
   const search = usePOSStore((state) => state.search);
   const setSearch = usePOSStore((state) => state.setSearch);
   const addManualItem = usePOSStore((state) => state.addManualItem);
-  const addProductToCart = usePOSStore((state) => state.addProductToCart);
+  const addWithGuard = useAddWithExpiryGuard();
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const [frequentCounts, setFrequentCounts] = useState<FrequentCounts>(() =>
@@ -155,7 +191,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && enterMatch) {
                 event.preventDefault();
-                addProductToCart(enterMatch);
+                addWithGuard(enterMatch);
               }
             }}
             placeholder={t("sell.searchPlaceholder")}
@@ -194,7 +230,7 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           <strong>{t("sell.frequent")}</strong>
           <div className="frequent-chips">
             {frequentProducts.map((product) => (
-              <button key={product.id} type="button" onClick={() => addProductToCart(product)}>
+              <button key={product.id} type="button" onClick={() => addWithGuard(product)}>
                 <span>{product.name}</span>
                 <strong>{formatMoney(product.price)}</strong>
               </button>

@@ -9823,3 +9823,19 @@ textarea:focus-visible {
   color: var(--ink);
   cursor: pointer;
 }
+
+/* U3 owner daily ops */
+.product-picker { position: relative; display: grid; gap: 6px; }
+.product-picker-row { display: flex; align-items: center; gap: 8px; }
+.product-picker-row input { flex: 1; min-width: 0; }
+.product-picker-results { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.product-picker-results button { display: flex; justify-content: space-between; gap: 12px; text-align: left; padding: 10px 12px; }
+.product-picker-results span { opacity: 0.75; font-size: 0.85em; }
+.receive-line { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 12px; margin-bottom: 10px; }
+.receive-line-remove { justify-self: end; }
+.expiry-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75em; font-weight: 700; }
+.expiry-badge.expired { background: #dc2626; color: #fff; }
+.expiry-badge.near { background: #f59e0b; color: #1c1917; }
+.fefo-hint { display: block; opacity: 0.8; font-size: 0.8em; }
+.expiry-expired strong { color: #dc2626; }
+.expiry-near strong { color: #b45309; }

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
 import { listStoreSuppliers, retireStoreSupplier, saveStoreSupplier } from "../services/myanmarRetailService";
 import { isSupabaseConfigured } from "../services/supabase";
+import { useT } from "../i18n/language";
+import { localizeServiceError } from "../utils/serviceErrors";
 import { usePOSStore } from "../stores/posStore";
 import type { Supplier } from "../types/pos";
 
@@ -24,6 +26,7 @@ function supplierForm(supplier: Supplier) {
 }
 
 export function SupplierManager() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const activeClient = useMemo(
@@ -50,7 +53,7 @@ export function SupplierManager() {
         setSuppliers(result.suppliers);
         setNote("");
       } else {
-        setNote(result.error ?? result.skippedReason ?? "Could not load suppliers.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotLoadSuppliers"));
       }
     } finally {
       setLoading(false);
@@ -66,11 +69,11 @@ export function SupplierManager() {
 
   const saveSupplier = async () => {
     if (!form.name.trim()) {
-      setNote("Supplier name is required.");
+      setNote(t("settings.supplierNameIsRequired"));
       return;
     }
     if (!remoteStore) {
-      setNote("Connect this shop to Supabase before saving supplier records.");
+      setNote(t("settings.connectThisShopToSupabaseBefore5"));
       return;
     }
 
@@ -79,12 +82,12 @@ export function SupplierManager() {
     try {
       const result = await saveStoreSupplier(storeId, form);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not save the supplier.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotSaveTheSupplier"));
         return;
       }
       setForm(emptySupplierForm());
       await refresh();
-      setNote("Supplier saved for this shop.");
+      setNote(t("settings.supplierSavedForThisShop"));
     } finally {
       setLoading(false);
     }
@@ -96,7 +99,7 @@ export function SupplierManager() {
   };
 
   const retireSupplier = async (supplier: Supplier) => {
-    if (!window.confirm(`Retire ${supplier.name}? Existing stock receipts will stay in the audit history.`)) {
+    if (!window.confirm(t("settings.retireConfirmSupplier", { name: supplier.name }))) {
       return;
     }
 
@@ -104,14 +107,14 @@ export function SupplierManager() {
     try {
       const result = await retireStoreSupplier(storeId, supplier.id);
       if (result.error || result.skippedReason) {
-        setNote(result.error ?? result.skippedReason ?? "Could not retire the supplier.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotRetireTheSupplier"));
         return;
       }
       if (form.id === supplier.id) {
         setForm(emptySupplierForm());
       }
       await refresh();
-      setNote(`${supplier.name} was retired. Its past receipts remain intact.`);
+      setNote(t("settings.retiredSupplier", { name: supplier.name }));
     } finally {
       setLoading(false);
     }
@@ -122,63 +125,63 @@ export function SupplierManager() {
       <header>
         <Truck size={20} />
         <div>
-          <strong>Suppliers</strong>
-          <span>Keep receiving, invoice references, and weighted cost tied to the right supplier.</span>
+          <strong>{t("settings.suppliers")}</strong>
+          <span>{t("settings.keepReceivingInvoiceReferencesAndWeighted")}</span>
         </div>
-        <button className="icon-toggle" type="button" onClick={() => void refresh()} title="Refresh suppliers" disabled={loading}>
+        <button className="icon-toggle" type="button" onClick={() => void refresh()} title={t("settings.refreshSuppliers")} disabled={loading}>
           <RefreshCw size={17} />
         </button>
       </header>
 
       {!remoteStore ? (
-        <p className="empty-note">Connect this shop to Supabase before saving supplier records for live inventory receiving.</p>
+        <p className="empty-note">{t("settings.connectThisShopToSupabaseBefore4")}</p>
       ) : (
         <>
           <div className="supplier-form-grid">
             <label>
-              <span>Supplier name</span>
+              <span>{t("settings.supplierName")}</span>
               <input
                 value={form.name}
                 maxLength={120}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-                placeholder="Supplier or wholesaler"
+                placeholder={t("settings.supplierOrWholesaler")}
               />
             </label>
             <label>
-              <span>Contact person</span>
+              <span>{t("settings.contactPerson")}</span>
               <input
                 value={form.contactName}
                 maxLength={100}
                 onChange={(event) => setForm((current) => ({ ...current, contactName: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label>
-              <span>Phone</span>
+              <span>{t("settings.phone")}</span>
               <input
                 value={form.phone}
                 maxLength={60}
                 inputMode="tel"
                 onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label>
-              <span>Address</span>
+              <span>{t("settings.address")}</span>
               <input
                 value={form.address}
                 maxLength={300}
                 onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))}
-                placeholder="Optional"
+                placeholder={t("settings.optional")}
               />
             </label>
             <label className="supplier-form-wide">
-              <span>Internal note</span>
+              <span>{t("settings.internalNote")}</span>
               <input
                 value={form.note}
                 maxLength={500}
                 onChange={(event) => setForm((current) => ({ ...current, note: event.target.value }))}
-                placeholder="Delivery terms, invoice contact, or note"
+                placeholder={t("settings.deliveryTermsInvoiceContactOrNote")}
               />
             </label>
             {form.id && (
@@ -188,45 +191,45 @@ export function SupplierManager() {
                   checked={form.isActive}
                   onChange={(event) => setForm((current) => ({ ...current, isActive: event.target.checked }))}
                 />
-                Active supplier
+                {t("settings.activeSupplier")}
               </label>
             )}
           </div>
           <div className="supplier-form-actions">
             <button className="admin-primary" type="button" onClick={() => void saveSupplier()} disabled={loading}>
               {form.id ? <Save size={17} /> : <Plus size={17} />}
-              {form.id ? "Save supplier" : "Add supplier"}
+              {form.id ? t("settings.saveSupplier") : t("settings.addSupplier")}
             </button>
             {form.id && (
               <button className="form-secondary-action" type="button" onClick={() => setForm(emptySupplierForm())} disabled={loading}>
                 <X size={17} />
-                Cancel
+                {t("settings.cancel")}
               </button>
             )}
           </div>
 
-          <div className="supplier-list" aria-label="Suppliers for this shop">
+          <div className="supplier-list" aria-label={t("settings.suppliersForThisShop")}>
             {suppliers.map((supplier) => (
               <article key={supplier.id} className={!supplier.isActive ? "inactive" : ""}>
                 <div>
                   <strong>{supplier.name}</strong>
-                  <span>{[supplier.contactName, supplier.phone].filter(Boolean).join(" · ") || "No contact details"}</span>
+                  <span>{[supplier.contactName, supplier.phone].filter(Boolean).join(" · ") || t("settings.noContactDetails")}</span>
                   {(supplier.address || supplier.note) && <small>{[supplier.address, supplier.note].filter(Boolean).join(" · ")}</small>}
                 </div>
                 <div>
-                  <span className={supplier.isActive ? "status-chip" : "status-chip muted"}>{supplier.isActive ? "Active" : "Retired"}</span>
-                  <button type="button" onClick={() => editSupplier(supplier)} title={`Edit ${supplier.name}`} disabled={loading}>
+                  <span className={supplier.isActive ? "status-chip" : "status-chip muted"}>{supplier.isActive ? t("settings.active") : t("settings.retired")}</span>
+                  <button type="button" onClick={() => editSupplier(supplier)} title={t("settings.editNamed", { name: supplier.name })} disabled={loading}>
                     <Pencil size={16} />
                   </button>
                   {supplier.isActive && (
-                    <button type="button" onClick={() => void retireSupplier(supplier)} title={`Retire ${supplier.name}`} disabled={loading}>
+                    <button type="button" onClick={() => void retireSupplier(supplier)} title={t("settings.retireNamed", { name: supplier.name })} disabled={loading}>
                       <Archive size={16} />
                     </button>
                   )}
                 </div>
               </article>
             ))}
-            {!loading && !suppliers.length && <p className="empty-note">No suppliers saved for this shop yet.</p>}
+            {!loading && !suppliers.length && <p className="empty-note">{t("settings.noSuppliersSavedForThisShop")}</p>}
           </div>
         </>
       )}

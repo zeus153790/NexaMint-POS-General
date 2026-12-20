@@ -10,6 +10,7 @@ import {
   unlockCashierTerminalPinLock
 } from "../services/staffService";
 import { useT } from "../i18n/language";
+import { localizeServiceError } from "../utils/serviceErrors";
 import { pinPolicyErrorKey } from "../lib/pinPolicy";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
@@ -49,12 +50,12 @@ export function StaffManager() {
         setProfiles(profileResult.profiles);
         setNote("");
       } else {
-        setNote(profileResult.error ?? profileResult.skippedReason ?? "Could not load staff profiles.");
+        setNote(localizeServiceError(t, profileResult.error ?? profileResult.skippedReason) ?? t("settings.couldNotLoadStaffProfiles"));
       }
       if (deviceResult.devices) {
         setDevices(deviceResult.devices);
       } else if (!profileResult.error) {
-        setNote(deviceResult.error ?? deviceResult.skippedReason ?? "Could not load terminal devices.");
+        setNote(localizeServiceError(t, deviceResult.error ?? deviceResult.skippedReason) ?? t("settings.couldNotLoadTerminalDevices"));
       }
     } finally {
       setLoading(false);
@@ -83,16 +84,16 @@ export function StaffManager() {
       isActive: profile.isActive,
       branchIds: profile.branchIds
     });
-    setNote("Leave the PIN blank to keep it unchanged.");
+    setNote(t("settings.leaveThePinBlankToKeep"));
   };
 
   const submit = async () => {
     if (!form.name.trim()) {
-      setNote("Staff name is required.");
+      setNote(t("settings.staffNameIsRequired"));
       return;
     }
     if (!form.id && form.pin.trim().length < 4) {
-      setNote("A new staff profile needs a PIN with at least four characters.");
+      setNote(t("settings.aNewStaffProfileNeedsA"));
       return;
     }
     if (form.pin.trim()) {
@@ -103,11 +104,11 @@ export function StaffManager() {
       }
     }
     if (!form.branchIds.length) {
-      setNote("Choose at least one branch for this staff PIN.");
+      setNote(t("settings.chooseAtLeastOneBranchFor"));
       return;
     }
     if (!isSupabaseConfigured || !isSupabaseUuid(storeId)) {
-      setNote("Connect this shop to Supabase before creating staff PINs.");
+      setNote(t("settings.connectThisShopToSupabaseBefore9"));
       return;
     }
 
@@ -116,14 +117,14 @@ export function StaffManager() {
       const result = await saveCashierProfile(storeId, form);
       if (result.profile) {
         setForm(initialForm(activeBranchId ? [activeBranchId] : []));
-        setNote(`${result.profile.name} ${form.id ? "updated" : "created"}.`);
+        setNote(t(form.id ? "settings.profileUpdated" : "settings.profileCreated", { name: result.profile.name }));
         await refresh();
       } else if (result.error?.includes("DUPLICATE_STAFF_PIN")) {
         // S2: server rejects a PIN shared with another active staff
         // member; show the translated explanation, not the raw marker.
         setNote(t("staff.duplicatePin"));
       } else {
-        setNote(result.error ?? result.skippedReason ?? "Could not save the cashier profile.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotSaveTheCashierProfile"));
       }
     } finally {
       setLoading(false);
@@ -131,7 +132,7 @@ export function StaffManager() {
   };
 
   const revokeDevice = async (device: CashierTerminalDevice) => {
-    if (!window.confirm(`Revoke ${device.label}? Cashiers on this device will need an owner to set it up again.`)) {
+    if (!window.confirm(t("settings.revokeConfirm", { name: device.label }))) {
       return;
     }
 
@@ -139,10 +140,10 @@ export function StaffManager() {
     try {
       const result = await revokeCashierTerminalDevice(storeId, device.id);
       if (result.device) {
-        setNote(`${result.device.label} has been revoked.`);
+        setNote(t("settings.deviceRevoked", { name: result.device.label }));
         await refresh();
       } else {
-        setNote(result.error ?? result.skippedReason ?? "Could not revoke this terminal.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotRevokeThisTerminal"));
       }
     } finally {
       setLoading(false);
@@ -157,7 +158,7 @@ export function StaffManager() {
         setNote(t("staff.terminalUnlocked", { label: result.device.label }));
         await refresh();
       } else {
-        setNote(result.error ?? result.skippedReason ?? "Could not unlock this terminal.");
+        setNote(localizeServiceError(t, result.error ?? result.skippedReason) ?? t("settings.couldNotUnlockThisTerminal"));
       }
     } finally {
       setLoading(false);
@@ -170,13 +171,13 @@ export function StaffManager() {
         <header>
           <div>
             <ShieldCheck size={20} />
-            <strong>Staff terminal access</strong>
+            <strong>{t("settings.staffTerminalAccess")}</strong>
           </div>
-          <span>Only the shop owner manages staff. PINs are hashed and never shown again.</span>
+          <span>{t("settings.onlyTheShopOwnerManagesStaff")}</span>
         </header>
 
         {!isSupabaseConfigured || !isSupabaseUuid(storeId) ? (
-          <p className="empty-note">Connect this shop to Supabase to create auditable cashier and manager PIN profiles.</p>
+          <p className="empty-note">{t("settings.connectThisShopToSupabaseTo2")}</p>
         ) : (
           <>
             {!loading && !profiles.some((profile) => profile.role === "manager" && profile.isActive) && (
@@ -191,7 +192,7 @@ export function StaffManager() {
                 <input
                   value={form.name}
                   onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-                  placeholder="Staff name"
+                  placeholder={t("settings.staffName")}
                 />
               </label>
               <label>
@@ -200,8 +201,8 @@ export function StaffManager() {
                   value={form.role}
                   onChange={(event) => setForm((current) => ({ ...current, role: event.target.value as CashierRole }))}
                 >
-                  <option value="cashier">Cashier</option>
-                  <option value="manager">Manager</option>
+                  <option value="cashier">{t("settings.cashier")}</option>
+                  <option value="manager">{t("settings.manager")}</option>
                 </select>
               </label>
               <label>
@@ -211,7 +212,7 @@ export function StaffManager() {
                   onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value }))}
                   inputMode="numeric"
                   type="password"
-                  placeholder={form.id ? "New PIN (optional)" : "Staff PIN"}
+                  placeholder={form.id ? t("settings.newPinOptional") : t("settings.staffPin")}
                 />
               </label>
               <label className="staff-active-toggle">
@@ -220,13 +221,13 @@ export function StaffManager() {
                   onChange={(event) => setForm((current) => ({ ...current, isActive: event.target.checked }))}
                   type="checkbox"
                 />
-                Active profile
+                {t("settings.activeProfile")}
               </label>
             </div>
 
             <fieldset className="staff-branch-access">
-              <legend>Branch access</legend>
-              <p>A staff PIN works only on terminals registered at one of these branches.</p>
+              <legend>{t("settings.branchAccess")}</legend>
+              <p>{t("settings.aStaffPinWorksOnlyOn")}</p>
               <div>
                 {activeBranches.map((branch) => (
                   <label key={branch.id}>
@@ -251,7 +252,7 @@ export function StaffManager() {
             <div className="staff-form-actions">
               <button type="button" onClick={() => void submit()} disabled={loading}>
                 {form.id ? <Pencil size={17} /> : <Plus size={17} />}
-                {form.id ? "Save profile" : form.role === "manager" ? "Create manager" : "Create cashier"}
+                {form.id ? t("settings.saveProfile") : form.role === "manager" ? t("settings.createManager") : t("settings.createCashier")}
               </button>
               {form.id && (
                 <button
@@ -260,7 +261,7 @@ export function StaffManager() {
                   onClick={() => setForm(initialForm(activeBranchId ? [activeBranchId] : []))}
                   disabled={loading}
                 >
-                  Cancel edit
+                  {t("settings.cancelEdit")}
                 </button>
               )}
             </div>
@@ -270,13 +271,13 @@ export function StaffManager() {
                 <article key={profile.id} className={!profile.isActive ? "inactive" : ""}>
                   <div>
                     <strong>{profile.name}</strong>
-                    <span>{profile.role === "manager" ? "Manager" : "Cashier"}</span>
-                    <em>{profile.branchNames.length ? profile.branchNames.join(" · ") : "No branch access"}</em>
-                    <small>{profile.lastUsedAt ? `Last terminal sign-in ${formatDateTime(profile.lastUsedAt)}` : "Not signed in yet"}</small>
+                    <span>{profile.role === "manager" ? t("settings.manager") : t("settings.cashier")}</span>
+                    <em>{profile.branchNames.length ? profile.branchNames.join(" · ") : t("settings.noBranchAccess")}</em>
+                    <small>{profile.lastUsedAt ? t("settings.lastSignIn", { time: formatDateTime(profile.lastUsedAt) }) : t("settings.notSignedInYet")}</small>
                   </div>
                   <div className="staff-profile-actions">
                     <span className={profile.isActive ? "status-chip" : "status-chip muted"}>
-                      {profile.isActive ? "Active" : "Disabled"}
+                      {profile.isActive ? t("settings.active") : t("settings.disabled")}
                     </span>
                     <button type="button" onClick={() => editProfile(profile)} title={`Edit ${profile.name}`}>
                       {profile.isActive ? <Pencil size={16} /> : <UserX size={16} />}
@@ -284,22 +285,22 @@ export function StaffManager() {
                   </div>
                 </article>
               ))}
-              {!loading && !profiles.length && <p className="empty-note">No staff profiles yet.</p>}
+              {!loading && !profiles.length && <p className="empty-note">{t("settings.noStaffProfilesYet")}</p>}
             </div>
 
-            <section className="terminal-device-list" aria-label="Registered terminals">
+            <section className="terminal-device-list" aria-label={t("settings.registeredTerminals")}>
               <header>
                 <div>
                   <Monitor size={19} />
-                  <strong>Registered terminals</strong>
+                  <strong>{t("settings.registeredTerminals")}</strong>
                 </div>
-                <span>Revoke a lost or replaced device after its cash shift is closed.</span>
+                <span>{t("settings.revokeALostOrReplacedDevice")}</span>
               </header>
               {devices.map((device) => (
                 <article key={device.id} className={!device.isActive ? "inactive" : ""}>
                   <div>
                     <strong>{device.label}</strong>
-                    <em>{device.branchName ?? "Main branch"}</em>
+                    <em>{device.branchName ?? t("settings.mainBranch2")}</em>
                     {device.pinLockedUntil && new Date(device.pinLockedUntil).getTime() > Date.now() && (
                       <small className="terminal-locked-note">
                         {t("staff.terminalLockedUntil", { time: formatDateTime(device.pinLockedUntil) })}
@@ -315,7 +316,7 @@ export function StaffManager() {
                   </div>
                   <div className="terminal-device-actions">
                     <span className={device.isActive ? "status-chip" : "status-chip muted"}>
-                      {device.isActive ? "Active" : "Revoked"}
+                      {device.isActive ? t("settings.active") : t("settings.revoked")}
                     </span>
                     {device.isActive &&
                       device.pinLockedUntil &&
@@ -342,7 +343,7 @@ export function StaffManager() {
                   </div>
                 </article>
               ))}
-              {!loading && !devices.length && <p className="empty-note">No registered terminals yet.</p>}
+              {!loading && !devices.length && <p className="empty-note">{t("settings.noRegisteredTerminalsYet")}</p>}
             </section>
           </>
         )}

@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from "./supabase";
-import type { Counter, InventoryMovement, Product, SalesLedgerEntry } from "../types/pos";
+import { receiveStockBatch, writeOffStockLot } from "./ownerOpsService";
+import type { Counter, InventoryMovement, Product, SalesLedgerEntry, StockLot } from "../types/pos";
 
 interface ProductRow {
   id: string;
@@ -18,6 +19,32 @@ interface ProductRow {
   tracking_modes: string[] | null;
   custom_fields: { color?: string; category?: string; unitLabel?: string; shelfCode?: string } | null;
   is_active?: boolean | null;
+  /** U3 lot overlay; absent before the U3 migration. */
+  lots?: unknown;
+  expiry_alert_days?: number | string | null;
+  expired_sale_policy?: string | null;
+}
+
+function mapLots(raw: unknown): StockLot[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const lots: StockLot[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    const quantity = Number(row.quantity ?? 0);
+    if (typeof row.id !== "string" || !Number.isFinite(quantity) || quantity <= 0) continue;
+    lots.push({
+      id: row.id,
+      batchNumber: typeof row.batchNumber === "string" ? row.batchNumber : undefined,
+      expiryDate: typeof row.expiryDate === "string" ? row.expiryDate.slice(0, 10) : undefined,
+      quantity,
+      branchId: typeof row.branchId === "string" ? row.branchId : undefined,
+      unitCost: row.unitCost === null || row.unitCost === undefined ? undefined : Number(row.unitCost),
+      supplierName: typeof row.supplierName === "string" ? row.supplierName : undefined,
+      receivedAt: typeof row.receivedAt === "string" ? row.receivedAt : undefined
+    });
+  }
+  return lots.length ? lots : undefined;
 }
 
 interface InventoryMovementRow {
@@ -143,7 +170,7 @@ export function catalogFingerprint(products: Product[]): string {
   mix(String(products.length));
   for (const product of products) {
     mix(
-      `${product.id}|${product.name}|${product.price}|${product.cost}|${product.stock}|${product.sku}|${product.barcode ?? ""}|${product.counterId}|${product.category};`
+      `${product.id}|${product.name}|${product.price}|${product.cost}|${product.stock}|${product.sku}|${product.barcode ?? ""}|${product.counterId}|${product.category}|${(product.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expiryDate ?? ""}`).join(",")};`
     );
   }
   return `${products.length}:${(hash >>> 0).toString(16)}`;
@@ -190,7 +217,12 @@ function mapProduct(row: ProductRow): Product {
     unitLabel: row.custom_fields?.unitLabel ?? "pcs",
     shelfCode: row.custom_fields?.shelfCode ?? undefined,
     color: row.custom_fields?.color ?? "#0f766e",
-    isActive: row.is_active ?? true
+    isActive: row.is_active ?? true,
+    lots: mapLots(row.lots),
+    expiryAlertDays: row.expiry_alert_days === null || row.expiry_alert_days === undefined
+      ? undefined
+      : Number(row.expiry_alert_days),
+    expiredSalePolicy: row.expired_sale_policy === "manager_override" ? "manager_override" : "block"
   };
 }
 
@@ -327,6 +359,19 @@ export async function updateProductInSupabase(product: Product): Promise<{ error
 export async function saveInventoryMovementToSupabase(
   movement: InventoryMovement
 ): Promise<{ error?: string; skippedReason?: string }> {
+  // Lot write-off (U3): decrement the lot and branch stock atomically.
+  // Pre-migration this errors and stays queued rather than losing the lot.
+  if (movement.lotId && isSupabaseUuid(movement.lotId) && movement.quantityChange < 0 && movement.storeId) {
+    const result = await writeOffStockLot({
+      storeId: movement.storeId,
+      lotId: movement.lotId,
+      quantity: -movement.quantityChange,
+      reason: movement.reason ?? "Expired",
+      movementId: movement.id
+    });
+    if (result.unavailable) return { error: "Apply the U3 expiry migration, then sync this write-off again." };
+    return result.error ? { error: result.error } : {};
+  }
   if (!isSupabaseConfigured || !supabase) {
     return { skippedReason: "Supabase is not configured." };
   }
@@ -404,6 +449,27 @@ export async function receiveStockWithCostToSupabase(
 export async function receiveStockWithSupplierToSupabase(
   movement: InventoryMovement
 ): Promise<{ error?: string; skippedReason?: string }> {
+  // Queued receipt carrying expiry/batch (U3): batch RPC captures the lot.
+  // Pre-migration this errors and stays queued rather than dropping expiry.
+  if ((movement.expiryDate || movement.batchNumber) && movement.storeId) {
+    const result = await receiveStockBatch({
+      storeId: movement.storeId,
+      branchId: movement.branchId,
+      supplierId: movement.supplierId,
+      reference: movement.reference,
+      note: movement.reason,
+      lines: [{
+        movementId: movement.id,
+        productId: movement.productId,
+        quantity: movement.quantityChange,
+        unitCost: movement.unitCost,
+        expiryDate: movement.expiryDate,
+        batchNumber: movement.batchNumber
+      }]
+    });
+    if (result.unavailable) return { error: "Apply the U3 expiry migration, then sync this stock receipt again." };
+    return result.error ? { error: result.error } : {};
+  }
   if (!movement.supplierId || !isSupabaseUuid(movement.supplierId)) {
     return receiveStockWithCostToSupabase(movement);
   }

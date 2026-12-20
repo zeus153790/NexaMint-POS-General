@@ -1,4 +1,6 @@
 import type { Product } from "../types/pos";
+import { yangonBusinessDate } from "./currency";
+import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "./expiry";
 
 /**
  * Sell-grid search ranking for Enter-adds-first: an exact barcode/SKU
@@ -46,5 +48,7 @@ export function firstAddableMatch(products: Product[], search: string): Product 
   if (!search.trim()) {
     return undefined;
   }
-  return rankProductMatches(products, search).find((product) => product.stock > 0);
+  return rankProductMatches(products, search).find(
+    (product) => expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS).sellableQty > 0
+  );
 }

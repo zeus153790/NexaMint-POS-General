@@ -7,7 +7,8 @@ import { getLastReceipt, type LastReceipt } from "../services/lastReceipt";
 import { printReceipt } from "../services/receiptPrinter";
 import { usePOSStore } from "../stores/posStore";
 import type { CartTotals } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatMoney, yangonBusinessDate } from "../utils/currency";
+import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "../utils/expiry";
 import {
   discountAmountForPercent,
   formatQuantity,
@@ -161,6 +162,17 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
                 {item.serialNumber ? ` · ${item.serialNumber}` : ""}
                 {activeOrderId && item.roundNumber ? ` · ${t("cart.round", { round: item.roundNumber })}` : ""}
               </span>
+              {(() => {
+                const product = products.find((entry) => entry.id === item.productId);
+                const fefo = product
+                  ? expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS).fefoLot
+                  : undefined;
+                return fefo?.expiryDate ? (
+                  <small className="fefo-hint">
+                    {t("expiry.fefoSellFirst", { batch: fefo.batchNumber ?? "-", date: fefo.expiryDate })}
+                  </small>
+                ) : null;
+              })()}
             </div>
             <div className="qty-stepper">
               <button

@@ -332,10 +332,16 @@ export interface ProductVariant {
 export interface StockLot {
   id: string;
   batchNumber?: string;
+  /** YYYY-MM-DD expiry of this received lot (U3). */
   expiryDate?: string;
   serialNumber?: string;
   warrantyMonths?: number;
   quantity: number;
+  branchId?: string;
+  /** Unit cost paid for this lot, when known. */
+  unitCost?: number;
+  supplierName?: string;
+  receivedAt?: string;
 }
 
 export interface Product {
@@ -361,7 +367,12 @@ export interface Product {
   /** Optional shelf/bin reference to speed up stock counts and replenishment. */
   shelfCode?: string;
   variants?: ProductVariant[];
+  /** Received lots with stock (FEFO overlay on branch stock, U3). */
   lots?: StockLot[];
+  /** Shop-wide near-expiry alert window in days (U3, default 30). */
+  expiryAlertDays?: number;
+  /** Shop policy for expired-only stock at sale (U3). */
+  expiredSalePolicy?: "block" | "manager_override";
   color: string;
   /** False = retired/archived: hidden from sell grid/search, history kept. */
   isActive?: boolean;
@@ -409,6 +420,10 @@ export interface InventoryMovement {
   reference?: string;
   supplierId?: string;
   supplierName?: string;
+  /** Lot captured on this receipt / written off (U3). */
+  lotId?: string;
+  batchNumber?: string;
+  expiryDate?: string;
   createdAt: string;
 }
 
@@ -605,6 +620,8 @@ export interface POSTransaction {
   /** Receipt header snapshot at sale time (branch address/phone when known). */
   branchAddress?: string;
   branchPhone?: string;
+  /** Product ids a manager explicitly approved selling past expiry (U3). */
+  expiryOverrideProductIds?: string[];
   /** Manager discount approval token (U2); consumed server-side on sync. */
   discountApprovalToken?: string;
   discountApprovedBy?: string;
