@@ -160,6 +160,9 @@ export function InventoryDashboard() {
   const [lines, setLines] = useState<ReceiveLine[]>([emptyLine()]);
   const [quantity, setQuantity] = useState("");
   const [reference, setReference] = useState("");
+  const [onCredit, setOnCredit] = useState(false);
+  const [paidNow, setPaidNow] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -256,6 +259,33 @@ export function InventoryDashboard() {
     return !result.failed && !result.skippedReason;
   };
 
+  const queuePayableIfCredit = async (total: number) => {
+    if (!onCredit || !remoteStore || !supplierId) return "";
+    const paid = Math.min(total, Math.max(0, numberFromInput(paidNow) || 0));
+    const owed = Math.round((total - paid) * 100) / 100;
+    if (owed <= 0 && paid <= 0) return "";
+    const clientEntryId = crypto.randomUUID();
+    await queueCatalogOperation({
+      localId: `payable:${clientEntryId}`,
+      storeId,
+      operation: "supplier_payable",
+      payload: {
+        supplierId,
+        amount: total,
+        paidNow: paid,
+        paidMethod: "cash",
+        dueDate: dueDate || undefined,
+        reference: reference.trim() || undefined,
+        note: reason.trim() || undefined,
+        clientEntryId
+      },
+      createdAt: new Date().toISOString(),
+      syncStatus: "queued"
+    });
+    await syncIfOnline();
+    return ` ${t("stock.payableQueued", { amount: formatMoney(owed), supplier: selectedSupplier?.name ?? "" })}`;
+  };
+
   const submitReceive = async () => {
     const parsed = filledLines.map((line) => ({
       line,
@@ -267,6 +297,11 @@ export function InventoryDashboard() {
       setNote(t("stock.invalidLine"));
       return;
     }
+    if (onCredit && !supplierId) {
+      setNote(t("stock.creditNeedsSupplier"));
+      return;
+    }
+    const receiveTotalValue = parsed.reduce((sum, entry) => sum + entry.qty * entry.cost, 0);
     const hasLotData = parsed.some((entry) => entry.line.expiryDate || entry.line.batchNumber.trim());
     submissionInFlightRef.current = true;
     setIsSubmitting(true);
@@ -304,9 +339,10 @@ export function InventoryDashboard() {
               reference.trim(), supplierId || undefined, selectedSupplier?.name,
               { expiryDate: entry.line.expiryDate || undefined, batchNumber: entry.line.batchNumber.trim() || undefined });
           }
+          const payableNote = await queuePayableIfCredit(receiveTotalValue);
           setLines([emptyLine()]);
           setReason("");
-          setNote(t("stock.receiveBatchDone", { count: parsed.length }));
+          setNote(t("stock.receiveBatchDone", { count: parsed.length }) + payableNote);
           return;
         }
         // Unavailable without lot data: fall through to per-line queue.
@@ -320,10 +356,11 @@ export function InventoryDashboard() {
       }
       if (remoteStore) {
         for (const movement of movements) await queueMovement(movement);
+        const payableNote = await queuePayableIfCredit(receiveTotalValue);
         const synced = await syncIfOnline();
-        setNote(synced
+        setNote((synced
           ? t("stock.receiveBatchDone", { count: parsed.length })
-          : t("stock.receiveBatchQueued", { count: parsed.length }));
+          : t("stock.receiveBatchQueued", { count: parsed.length })) + payableNote);
       } else {
         setNote(t("stock.receiveBatchDone", { count: parsed.length }));
       }
@@ -530,6 +567,22 @@ export function InventoryDashboard() {
                 <p className="inventory-operation-preview">{t("stock.expiryPastWarning")}</p>
               )}
               <p className="inventory-operation-preview">{t("stock.receiveTotal", { total: formatMoney(receiveTotal) })}</p>
+              <label className="customer-active-toggle">
+                <input type="checkbox" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} disabled={isSubmitting} />
+                {t("stock.onCredit")} — {t("stock.onCreditHint")}
+              </label>
+              {onCredit && (
+                <div className="inventory-operation-fields">
+                  <label>
+                    <span>{t("stock.paidNow")}</span>
+                    <input inputMode="numeric" value={paidNow} onChange={(event) => setPaidNow(event.target.value)} placeholder="0" disabled={isSubmitting} />
+                  </label>
+                  <label>
+                    <span>{t("stock.dueDate")}</span>
+                    <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} disabled={isSubmitting} />
+                  </label>
+                </div>
+              )}
               <label className="inventory-note-field">
                 <span>{t("payout.note")}</span>
                 <input value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)}

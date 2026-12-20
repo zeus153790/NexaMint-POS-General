@@ -28,6 +28,7 @@ interface SupplierRow {
   address: string | null;
   note: string | null;
   is_active: boolean;
+  payable_balance?: number | string | null;
   created_at: string;
   updated_at: string;
 }
@@ -152,6 +153,8 @@ function mapSupplier(row: SupplierRow): Supplier {
     address: row.address ?? undefined,
     note: row.note ?? undefined,
     isActive: row.is_active,
+    payableBalance:
+      row.payable_balance === undefined || row.payable_balance === null ? undefined : Number(row.payable_balance),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

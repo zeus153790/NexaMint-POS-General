@@ -1,4 +1,5 @@
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import { PayablePanel } from "./PayablePanel";
 import { Archive, Pencil, Plus, RefreshCw, Save, Truck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isSupabaseUuid } from "../services/catalogService";
@@ -234,6 +235,7 @@ export function SupplierManager() {
         </>
       )}
       {note && <p className="admin-provision-note">{note}</p>}
+      <PayablePanel />
     </article>
   );
 }

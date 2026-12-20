@@ -31,7 +31,8 @@ const refundMethods: Array<{ id: Exclude<PaymentMethod, "split">; label: string 
   { id: "wavepay", label: "WavePay" },
   { id: "aya_pay", label: "AYA Pay" },
   { id: "cb_pay", label: "CB Pay" },
-  { id: "bank_transfer", label: "Bank" }
+  { id: "bank_transfer", label: "Bank" },
+  { id: "credit", label: "Credit (khaata)" }
 ];
 
 interface ReturnsPanelProps {
@@ -387,7 +388,7 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                     onClick={() => setRefundMethod(item.id)}
                     disabled={loading}
                   >
-                    {item.id === "cash" ? t("pay.cash") : item.id === "bank_transfer" ? t("pay.bank") : item.label}
+                    {item.id === "cash" ? t("pay.cash") : item.id === "bank_transfer" ? t("pay.bank") : item.id === "credit" ? t("pay.credit") : item.label}
                   </button>
                 ))}
               </div>

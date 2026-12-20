@@ -9839,3 +9839,10 @@ textarea:focus-visible {
 .fefo-hint { display: block; opacity: 0.8; font-size: 0.8em; }
 .expiry-expired strong { color: #dc2626; }
 .expiry-near strong { color: #b45309; }
+
+/* U4a khaata + supplier payables */
+.khaata-panel, .payable-panel { margin-top: 16px; }
+.khaata-detail { display: grid; gap: 12px; margin-top: 12px; }
+.customer-list article.selected-row { outline: 2px solid var(--accent, #0f766e); }
+.khaata-repayment-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+.khaata-repayment-row label { display: grid; gap: 4px; }

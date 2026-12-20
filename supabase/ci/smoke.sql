@@ -158,3 +158,30 @@ begin
   end if;
   raise notice 'SMOKE PASS: U3 owner daily ops';
 end $$;
+
+-- U4a 2026-12-20: khaata + supplier payables (20261220180000).
+do $$
+declare
+  fn text;
+begin
+  foreach fn in array array[
+    'public.set_customer_credit(uuid,uuid,boolean,numeric)',
+    'public.list_khaata_balances(uuid)',
+    'public.record_customer_repayment(uuid,uuid,numeric,text,text,text,uuid)',
+    'public.record_supplier_payable(uuid,uuid,numeric,numeric,text,date,text,text,uuid)',
+    'public.record_supplier_payment(uuid,uuid,numeric,text,text,text,uuid)',
+    'public.list_supplier_payable_balances(uuid)'
+  ] loop
+    if to_regprocedure(fn) is null then
+      raise exception 'SMOKE FAIL: U4a RPC % missing', fn;
+    end if;
+    if has_function_privilege('anon', fn, 'execute') then
+      raise exception 'SMOKE FAIL: anon can execute U4a owner RPC %', fn;
+    end if;
+  end loop;
+  if pg_get_functiondef('public.record_offline_transaction_branch_unscoped(jsonb,text)'::regprocedure)
+       not like '%Credit limit exceeded%' then
+    raise exception 'SMOKE FAIL: sale wrapper lost the khaata limit check';
+  end if;
+  raise notice 'SMOKE PASS: U4a khaata payables';
+end $$;

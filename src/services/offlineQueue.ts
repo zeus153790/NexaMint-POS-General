@@ -50,6 +50,39 @@ export type CatalogOperation =
   | {
       localId: string;
       storeId: string;
+      operation: "supplier_payable";
+      payload: {
+        supplierId: string;
+        amount: number;
+        paidNow?: number;
+        paidMethod?: string;
+        dueDate?: string;
+        reference?: string;
+        note?: string;
+        clientEntryId: string;
+      };
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
+      operation: "customer_repayment";
+      payload: {
+        customerId: string;
+        amount: number;
+        method: string;
+        reference?: string;
+        clientEntryId: string;
+      };
+      createdAt: string;
+      syncStatus: "queued" | "syncing" | "failed";
+      error?: string;
+    }
+  | {
+      localId: string;
+      storeId: string;
       operation: "counter_retire";
       payload: { counterId: string; fallbackCounterId: string };
       createdAt: string;

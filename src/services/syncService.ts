@@ -21,6 +21,7 @@ import { isSupabaseConfigured, supabase } from "./supabase";
 import { getCashierTerminalSession } from "./terminalSession";
 import { syncQueuedOpenOrders } from "./openOrderService";
 import { isSyncableSaleStatus, statusAfterSyncFailure } from "./syncFailure";
+import { recordCustomerRepayment, recordSupplierPayable, recordTerminalCustomerRepayment } from "./khaataService";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -98,6 +99,23 @@ async function syncCatalogOperation(operation: CatalogOperation) {
       return receiveStockWithSupplierToSupabase(operation.payload);
     case "counter_upsert":
       return saveCounterToSupabase(operation.payload, operation.storeId);
+    case "supplier_payable": {
+      const result = await recordSupplierPayable({ storeId: operation.storeId, ...operation.payload });
+      // Pre-migration the RPC is missing: keep the op queued (failed status
+      // is retried by the normal sync loop) instead of dropping the debt.
+      return result.unavailable ? { error: "Supplier payables need the U4a database migration." } : result;
+    }
+    case "customer_repayment": {
+      const terminal = getCashierTerminalSession(operation.storeId);
+      const result = terminal
+        ? await recordTerminalCustomerRepayment({
+            storeId: operation.storeId,
+            terminalToken: terminal.token,
+            ...operation.payload
+          })
+        : await recordCustomerRepayment({ storeId: operation.storeId, ...operation.payload });
+      return result.unavailable ? { error: "Khaata repayments need the U4a database migration." } : result;
+    }
     case "counter_retire":
       return retireCounterInSupabase(
         operation.storeId,
@@ -140,12 +158,18 @@ export async function syncQueuedCatalogOperations(storeId?: string): Promise<Cat
   }
 
   if (sessionError || !session) {
-    return {
-      attempted: queued.length,
-      synced: 0,
-      failed: 0,
-      skippedReason: "Sign in with the client's owner account before syncing catalog changes."
-    };
+    // Khaata repayments taken at the till sync with the terminal session;
+    // everything else still needs the owner account.
+    const repayments = queued.filter((operation) => operation.operation === "customer_repayment");
+    if (!repayments.length || !getCashierTerminalSession(storeId)) {
+      return {
+        attempted: queued.length,
+        synced: 0,
+        failed: 0,
+        skippedReason: "Sign in with the client's owner account before syncing catalog changes."
+      };
+    }
+    queued = repayments;
   }
 
   let synced = 0;

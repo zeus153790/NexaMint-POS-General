@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Banknote, Copy, CreditCard, Layers3, Plus, Printer, QrCode, Settings2, Trash2, UserRound, WalletCards, X } from "lucide-react";
+import { Banknote, BookOpenCheck, Copy, CreditCard, Layers3, Plus, Printer, QrCode, Settings2, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { useCashierShortcuts } from "../hooks/useCashierShortcuts";
 import { listTerminalCustomers } from "../services/customerService";
-import { deleteTransaction, getQueuedOpenOrders, queueTransaction } from "../services/offlineQueue";
+import { deleteTransaction, getQueuedOpenOrders, queueCatalogOperation, queueTransaction } from "../services/offlineQueue";
+import { recordTerminalCustomerRepayment } from "../services/khaataService";
+import { creditAvailable, validateCreditTender, validateLedgerPayment } from "../utils/khaata";
 import { markOpenOrderCheckoutPending, saveOpenOrder } from "../services/openOrderService";
 import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
 import {
@@ -90,6 +92,7 @@ const paymentMethods: Array<{ id: PaymentMethod; label: string; icon: typeof Ban
   { id: "aya_pay", label: "AYA Pay", icon: WalletCards },
   { id: "cb_pay", label: "CB Pay", icon: WalletCards },
   { id: "bank_transfer", label: "Bank", icon: CreditCard },
+  { id: "credit", label: "Credit", icon: BookOpenCheck },
   { id: "split", label: "Split", icon: Layers3 }
 ];
 
@@ -153,6 +156,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerLookupNote, setCustomerLookupNote] = useState("");
   const [customersLoading, setCustomersLoading] = useState(false);
+  const [repaymentAmount, setRepaymentAmount] = useState("");
+  const [repaymentNote, setRepaymentNote] = useState("");
   // State updates are asynchronous; this closes the tiny gap between two rapid clicks.
   const completionInFlightRef = useRef(false);
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(defaultPrinterSettings);
@@ -189,7 +194,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const change = method === "cash" ? Math.max(0, cashReceived - totals.total) : 0;
   const printerLabel = printerSettings.printerType === "escpos_serial" ? t("pay.thermalPrint") : t("pay.browserPrint");
   const matchingPaymentAccounts = useMemo(() => {
-    if (method === "cash" || method === "split") {
+    if (method === "cash" || method === "split" || method === "credit") {
       return [];
     }
     return paymentAccounts.filter((account) => account.method === method && account.isActive);
@@ -202,7 +207,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   // the same fallback the single-wallet flow uses, so wallet
   // reconciliation still sees split tenders. No per-row account picker.
   const accountForMethod = (tenderMethod: TenderMethod) => {
-    if (tenderMethod === "cash") {
+    if (tenderMethod === "cash" || tenderMethod === "credit") {
       return undefined;
     }
     const accounts = paymentAccounts.filter((account) => account.method === tenderMethod && account.isActive);
@@ -219,8 +224,12 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     };
   });
   const splitValidation = validateSplitTenders(splitTenderInputs, totals.total);
+  const creditEnabled = Boolean(selectedCustomer?.creditEnabled);
+  const visiblePaymentMethods = paymentMethods.filter((item) => item.id !== "credit" || creditEnabled);
+  const visibleTenderMethods = tenderMethods.filter((item) => item.id !== "credit" || creditEnabled);
   const paymentMethodLabel = (id: PaymentMethod) => {
     if (id === "cash") return t("pay.cash");
+    if (id === "credit") return t("pay.credit");
     if (id === "bank_transfer") return t("pay.bank");
     if (id === "split") return t("pay.split");
     return paymentMethods.find((item) => item.id === id)?.label ?? id;
@@ -435,7 +444,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       return;
     }
 
-    if (method !== "cash" && method !== "split" && selectedPaymentAccountId && !selectedPaymentAccount) {
+    if (method !== "cash" && method !== "split" && method !== "credit" && selectedPaymentAccountId && !selectedPaymentAccount) {
       setStatus(t("pay.merchantAccountGone"));
       return;
     }
@@ -454,6 +463,28 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 : t("pay.splitOver", { amount: formatMoney(Math.max(0, excess)) })
       );
       return;
+    }
+
+    const creditAmount =
+      method === "credit"
+        ? totals.total
+        : method === "split"
+          ? splitTenderInputs
+              .filter((row) => row.method === "credit")
+              .reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+          : 0;
+    if (creditAmount > 0) {
+      const creditCheck = validateCreditTender({ amount: creditAmount, customer: selectedCustomer });
+      if (!creditCheck.ok) {
+        setStatus(
+          creditCheck.error === "no-customer"
+            ? t("pay.creditNeedsCustomer")
+            : creditCheck.error === "not-enabled"
+              ? t("pay.creditNotEnabled")
+              : t("pay.creditOverLimit", { amount: formatMoney(creditCheck.available) })
+        );
+        return;
+      }
     }
 
     const saleCart = cart.map((item) => ({ ...item }));
@@ -585,8 +616,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 method,
                 amount: saleTotals.total,
                 reference: reference.trim() || undefined,
-                paymentAccountId: method === "cash" ? undefined : selectedPaymentAccount?.id,
-                paymentAccountLabel: method === "cash" ? undefined : selectedPaymentAccount?.label,
+                paymentAccountId: method === "cash" || method === "credit" ? undefined : selectedPaymentAccount?.id,
+                paymentAccountLabel: method === "cash" || method === "credit" ? undefined : selectedPaymentAccount?.label,
                 receivedAmount: method === "cash" ? cashReceived : undefined,
                 changeAmount: method === "cash" ? change : undefined
               } satisfies PaymentRecord
@@ -722,7 +753,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         </header>
 
         <div className="payment-methods">
-          {paymentMethods.map((item) => {
+          {visiblePaymentMethods.map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -841,7 +872,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                       onChange={(event) => updateRow({ method: event.target.value as TenderMethod, reference: "" })}
                       disabled={isCompleting}
                     >
-                      {tenderMethods.map((item) => (
+                      {visibleTenderMethods.map((item) => (
                         <option key={item.id} value={item.id} disabled={item.id === "cash" && anotherCashRow}>
                           {paymentMethodLabel(item.id)}
                         </option>
@@ -1029,7 +1060,85 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 <div>
                   <strong>{selectedCustomer.name}</strong>
                   <span>{selectedCustomer.phone ?? t("pay.noPhone")}</span>
+                  {selectedCustomer.creditEnabled && (
+                    <span>
+                      {t("pay.creditAvailable", {
+                        balance: formatMoney(selectedCustomer.creditBalance ?? 0),
+                        available: formatMoney(
+                          creditAvailable(selectedCustomer.creditLimit, selectedCustomer.creditBalance)
+                        ),
+                        limit: formatMoney(selectedCustomer.creditLimit ?? 0)
+                      })}
+                    </span>
+                  )}
                 </div>
+                {(selectedCustomer.creditBalance ?? 0) > 0 && (
+                  <div className="khaata-repayment-row">
+                    <label>
+                      {t("pay.repaymentAmount")}
+                      <input
+                        inputMode="numeric"
+                        value={repaymentAmount}
+                        onChange={(event) => setRepaymentAmount(event.target.value)}
+                        placeholder="0"
+                        disabled={isCompleting}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isCompleting}
+                      onClick={() => {
+                        const amount = Number(repaymentAmount);
+                        if (!validateLedgerPayment(amount, selectedCustomer.creditBalance ?? 0)) {
+                          setRepaymentNote(t("pay.repaymentInvalid"));
+                          return;
+                        }
+                        const clientEntryId = crypto.randomUUID();
+                        const storeId = activeClient?.storeId ?? "";
+                        const terminal = getCashierTerminalSession(storeId);
+                        void (async () => {
+                          if (terminal && navigator.onLine && !forceOffline) {
+                            const result = await recordTerminalCustomerRepayment({
+                              storeId,
+                              terminalToken: terminal.token,
+                              customerId: selectedCustomer.id,
+                              amount,
+                              method: "cash",
+                              clientEntryId
+                            });
+                            if (result.data !== undefined) {
+                              setSelectedCustomer({ ...selectedCustomer, creditBalance: result.data });
+                              setRepaymentAmount("");
+                              setRepaymentNote(t("pay.repaymentDone", { balance: formatMoney(result.data) }));
+                              return;
+                            }
+                            if (!result.unavailable && result.error) {
+                              setRepaymentNote(result.error);
+                              return;
+                            }
+                          }
+                          await queueCatalogOperation({
+                            localId: `repayment:${clientEntryId}`,
+                            storeId,
+                            operation: "customer_repayment",
+                            payload: { customerId: selectedCustomer.id, amount, method: "cash", clientEntryId },
+                            createdAt: new Date().toISOString(),
+                            syncStatus: "queued"
+                          });
+                          setSelectedCustomer({
+                            ...selectedCustomer,
+                            creditBalance: (selectedCustomer.creditBalance ?? 0) - amount
+                          });
+                          setRepaymentAmount("");
+                          setRepaymentNote(t("pay.repaymentQueued"));
+                        })();
+                      }}
+                    >
+                      {t("pay.takeRepayment")}
+                    </button>
+                    {repaymentNote && <span>{repaymentNote}</span>}
+                  </div>
+                )}
               </div>
             ) : (
               <>
