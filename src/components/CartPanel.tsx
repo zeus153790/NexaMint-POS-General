@@ -18,6 +18,7 @@ import {
 } from "../utils/cartMath";
 import { approveTerminalDiscount, discountApprovalCovers } from "../services/discountApprovalService";
 import { useT } from "../i18n/language";
+import { ReprintConfirmModal } from "./ReprintConfirmModal";
 
 interface CartPanelProps {
   totals: CartTotals;
@@ -115,6 +116,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
   const receiptStoreId = activeClient?.storeId ?? activeClientId;
   const [lastReceipt, setLastReceipt] = useState<LastReceipt | null>(() => getLastReceipt(receiptStoreId));
   const [reprintError, setReprintError] = useState("");
+  const [reprintConfirmOpen, setReprintConfirmOpen] = useState(false);
   useEffect(() => {
     const refresh = () => setLastReceipt(getLastReceipt(receiptStoreId));
     refresh();
@@ -123,6 +125,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
   }, [receiptStoreId]);
   const reprintLast = async () => {
     if (!lastReceipt) return;
+    setReprintConfirmOpen(false);
     setReprintError("");
     try {
       await printReceipt(lastReceipt.transaction, lastReceipt.printerSettings, { reprint: true });
@@ -355,7 +358,7 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <button
             className="reprint-last-button"
             type="button"
-            onClick={() => void reprintLast()}
+            onClick={() => setReprintConfirmOpen(true)}
             title={`${t("cart.reprintLast")} · ${lastReceipt.transaction.transactionNumber}`}
           >
             <Printer size={16} />
@@ -365,6 +368,14 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
         )}
         {reprintError && <p className="reprint-error" role="alert">{reprintError}</p>}
       </footer>
+      {reprintConfirmOpen && lastReceipt && (
+        <ReprintConfirmModal
+          receiptNumber={lastReceipt.transaction.transactionNumber}
+          total={lastReceipt.transaction.totals.total}
+          onCancel={() => setReprintConfirmOpen(false)}
+          onConfirm={() => void reprintLast()}
+        />
+      )}
     </section>
   );
 }

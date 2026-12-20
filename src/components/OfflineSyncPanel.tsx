@@ -20,6 +20,7 @@ import { usePOSStore } from "../stores/posStore";
 import type { OpenOrder, POSTransaction } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT, type Translator } from "../i18n/language";
+import { ReprintConfirmModal } from "./ReprintConfirmModal";
 
 function syncStatusLabel(status: string, t: Translator) {
   return status === "queued" ? t("sync.statusQueued") : status === "synced" ? t("sync.statusSynced") : status === "failed" ? t("sync.statusFailed") : status === "dead_letter" ? t("sync.statusDeadLetter") : status === "local" ? t("sync.statusLocal") : status;
@@ -34,6 +35,7 @@ export function OfflineSyncPanel() {
   const [loading, setLoading] = useState(false);
   const sessionRole = usePOSStore((state) => state.sessionRole);
   const [reprintError, setReprintError] = useState("");
+  const [pendingReprint, setPendingReprint] = useState<POSTransaction | null>(null);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const clients = usePOSStore((state) => state.clients);
   const activeStoreId = useMemo(
@@ -80,6 +82,7 @@ export function OfflineSyncPanel() {
   // Reprint any sale still on this device (queued or synced), marked as a
   // copy, using the terminal's current receipt settings.
   const reprint = async (transaction: POSTransaction) => {
+    setPendingReprint(null);
     setReprintError("");
     try {
       await printReceipt(transaction, getReceiptSettings(activeStoreId), { reprint: true });
@@ -246,7 +249,7 @@ export function OfflineSyncPanel() {
             <button
               type="button"
               className="sync-reprint-button"
-              onClick={() => void reprint(transaction)}
+              onClick={() => setPendingReprint(transaction)}
               title={t("sync.reprint")}
               aria-label={`${t("sync.reprint")} ${transaction.transactionNumber}`}
             >
@@ -287,6 +290,14 @@ export function OfflineSyncPanel() {
             </article>
           ))}
         </div>
+      )}
+      {pendingReprint && (
+        <ReprintConfirmModal
+          receiptNumber={pendingReprint.transactionNumber}
+          total={pendingReprint.totals.total}
+          onCancel={() => setPendingReprint(null)}
+          onConfirm={() => void reprint(pendingReprint)}
+        />
       )}
     </section>
   );
