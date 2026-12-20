@@ -531,6 +531,12 @@ export const en = {
   "scanner.unsupportedSettings": "This camera does not support the requested scan settings. Try again or use hardware scanner/manual code.",
   "scanner.couldNotStart": "Camera scanner could not start. {message}",
   "scanner.useManualCode": "Use hardware scanner/manual code.",
+  "scanner.accepted": "Scanned",
+  "scanner.sameItemWait": "Same item — move it away from the camera, wait a moment, then scan again. For more quantity, use + in the cart.",
+  "scanner.cooldownTitle": "Same-item scan wait",
+  "scanner.cooldownHelp": "After a scan, the same barcode must leave the camera view and wait this long before it can add again. A different barcode always scans immediately. Saved on this device only.",
+  "scanner.cooldownOff": "Off",
+  "scanner.cooldownSeconds": "{seconds}s",
 
   // Cash shifts dashboard (manager/owner)
   "shiftsDash.title": "Cash shifts",
@@ -1546,6 +1552,12 @@ export const my: Record<StringKey, string> = {
   "scanner.unsupportedSettings": "ဒီကင်မရာက တောင်းထားတဲ့ စကင် ဆက်တင်ကို မပံ့ပိုးပါ။ ထပ်ကြိုးစားပါ ဒါမှမဟုတ် hardware စကင်နာ/ကိုယ်တိုင် ကုဒ် သုံးပါ။",
   "scanner.couldNotStart": "ကင်မရာ စကင်နာ စလို့ မရပါ။ {message}",
   "scanner.useManualCode": "Hardware စကင်နာ/ကိုယ်တိုင် ကုဒ် သုံးပါ။",
+  "scanner.accepted": "စကင်ဖတ်ပြီးပြီ",
+  "scanner.sameItemWait": "ပစ္စည်းတူပဲ ဖြစ်နေတယ် — ကင်မရာကနေ ဖယ်ပြီး ခဏစောင့်ပြီးမှ ထပ်စကင်ဖတ်ပါ။ အရေအတွက် တိုးချင်ရင် cart ထဲက + ကို သုံးပါ။",
+  "scanner.cooldownTitle": "ပစ္စည်းတူ ထပ်စကင်ဖတ်ရန် စောင့်ချိန်",
+  "scanner.cooldownHelp": "စကင်ဖတ်ပြီးနောက် barcode တူတာကို ထပ်ထည့်ဖို့ ကင်မရာမြင်ကွင်းကနေ ဖယ်ပြီး ဒီအချိန်အထိ စောင့်ရမယ်။ Barcode မတူရင် ချက်ချင်း စကင်ဖတ်နိုင်တယ်။ ဒီစက်မှာပဲ သိမ်းထားမယ်။",
+  "scanner.cooldownOff": "ပိတ်ထား",
+  "scanner.cooldownSeconds": "{seconds} စက္ကန့်",
 
   "shiftsDash.title": "ငွေကိုင်အလှည့်များ",
   "shiftsDash.eyebrow": "ငွေအံဆွဲ စီမံမှု",

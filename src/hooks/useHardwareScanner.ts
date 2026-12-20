@@ -1,9 +1,12 @@
 import { useEffect, useRef } from "react";
 import { normalizeScannedCode } from "../utils/scanner";
+import { createScanGate, HARDWARE_SCAN_DEDUPE_MS, type ScanGate } from "../utils/scanCooldown";
 
 interface UseHardwareScannerOptions {
   enabled: boolean;
   onScan: (code: string) => void;
+  /** Called when the same code is deduped inside the cooldown window. */
+  onIgnoredRepeat?: (code: string) => void;
   minLength?: number;
   maxInterKeyDelayMs?: number;
   duplicateCooldownMs?: number;
@@ -16,22 +19,34 @@ const DEFAULT_TERMINATORS = ["Enter", "Tab"];
 export function useHardwareScanner({
   enabled,
   onScan,
+  onIgnoredRepeat,
   minLength = 4,
   maxInterKeyDelayMs = 80,
-  // Hardware scanners send one complete key sequence per physical scan, so a short
-  // debounce stops key-bounce without dropping a cashier's next identical item.
-  duplicateCooldownMs = 180,
+  // Hardware scanners send one complete key sequence per physical scan, so a
+  // short 300ms dedupe (shared scan gate, no leaves-frame rule) stops
+  // double-fires without dropping a cashier's next identical item.
+  duplicateCooldownMs = HARDWARE_SCAN_DEDUPE_MS,
   terminators = DEFAULT_TERMINATORS,
   ignoreWhenInputFocused = true
 }: UseHardwareScannerOptions) {
   const buffer = useRef("");
   const lastKeyAt = useRef(0);
-  const lastScan = useRef({ code: "", at: 0 });
+  const gateRef = useRef<ScanGate | null>(null);
+  gateRef.current ??= createScanGate({ cooldownMs: duplicateCooldownMs });
   const onScanRef = useRef(onScan);
+  const onIgnoredRepeatRef = useRef(onIgnoredRepeat);
 
   useEffect(() => {
     onScanRef.current = onScan;
   }, [onScan]);
+
+  useEffect(() => {
+    onIgnoredRepeatRef.current = onIgnoredRepeat;
+  }, [onIgnoredRepeat]);
+
+  useEffect(() => {
+    gateRef.current?.setCooldownMs(duplicateCooldownMs);
+  }, [duplicateCooldownMs]);
 
   useEffect(() => {
     if (!enabled) {
@@ -46,12 +61,12 @@ export function useHardwareScanner({
         return;
       }
 
-      const now = Date.now();
-      if (lastScan.current.code === code && now - lastScan.current.at < duplicateCooldownMs) {
+      const decision = gateRef.current?.observe(code, Date.now());
+      if (decision?.status === "ignored-repeat") {
+        onIgnoredRepeatRef.current?.(code);
         return;
       }
 
-      lastScan.current = { code, at: now };
       onScanRef.current(code);
     }
 
