@@ -270,7 +270,7 @@ function OnlineStatus({
       title={lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : undefined}
     >
       <Icon size={16} />
-      {effectiveOnline ? t("common.online") : t("common.offline")}
+      <span className="status-pill-label">{effectiveOnline ? t("common.online") : t("common.offline")}</span>
       {effectiveOnline && realtimeMode ? (
         <small className="status-pill-synced">
           {realtimeMode === "live" ? t("common.live") : t("common.polling")}
@@ -1101,7 +1101,7 @@ function App() {
           <div className="brand-mark">
             <ReceiptText size={24} />
           </div>
-          <div>
+          <div className="brand-copy">
             <strong>NexaMint POS</strong>
             <span>{storeName} · {cashierName}</span>
           </div>
@@ -1141,7 +1141,7 @@ function App() {
           </button>
 
           <button
-            className={`icon-toggle ${forceOffline ? "active" : ""}`}
+            className={`icon-toggle offline-toggle ${forceOffline ? "active" : ""}`}
             type="button"
             onClick={() => setForceOffline(!forceOffline)}
             title={t("app.toggleOfflineMode")} aria-label={t("app.toggleOfflineMode")}

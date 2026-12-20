@@ -8752,6 +8752,11 @@ body,
   }
 }
 
+@media (max-width: 1280px) {
+  html[data-theme="glass"] .cart-panel header .hold-order-button kbd {
+    display: none;
+  }
+}
 @media (max-width: 520px) {
   .quick-calculator-trigger {
     width: 40px;
@@ -10365,3 +10370,1066 @@ html[data-theme="glass"] .side-card { color: #fff; }
   }
 }
 html[data-theme="glass"] .lock-shell { background: transparent; }
+
+/* ============================================================
+   Liquid glass v3 — layout organization (2026-12-20)
+   Same v2 Apple glass material; this layer only organizes:
+   spacing scale, one button system, single-row header,
+   compact workspace header, sell grid hierarchy, sticky
+   cart + pay CTA, tidy sidebar/bottom-nav, uniform
+   forms/modals/stat cards. Scoped to glass so Classic is
+   untouched. Touch targets stay >= 44px, no horizontal
+   overflow at 1280 / 1024 / 390.
+   ============================================================ */
+html[data-theme="glass"] {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 12px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 26px;
+  --cart-w: 348px;
+  --header-h: 64px;
+}
+
+/* ---------- Button system ---------- */
+html[data-theme="glass"] .admin-primary,
+html[data-theme="glass"] .complete-payment,
+html[data-theme="glass"] .pay-action,
+html[data-theme="glass"] .product-add-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-5);
+  border-radius: 999px;
+  font-weight: 850;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html[data-theme="glass"] .queue-action,
+html[data-theme="glass"] .scan-action,
+html[data-theme="glass"] .hold-order-button,
+html[data-theme="glass"] .manual-sale button,
+html[data-theme="glass"] .code-field button,
+html[data-theme="glass"] .product-grid-more,
+html[data-theme="glass"] .form-secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html[data-theme="glass"] .queue-action,
+html[data-theme="glass"] .hold-order-button,
+html[data-theme="glass"] .product-grid-more,
+html[data-theme="glass"] .form-secondary-action {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+html[data-theme="glass"] .scan-action {
+  background: linear-gradient(135deg, rgba(13, 24, 48, 0.92), rgba(23, 42, 74, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
+  box-shadow: 0 12px 26px rgba(2, 8, 23, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+html[data-theme="glass"] .manual-sale button,
+html[data-theme="glass"] .code-field button {
+  background: rgba(15, 118, 110, 0.12);
+  border: 1px solid rgba(15, 118, 110, 0.32);
+  color: #0b5f58;
+}
+html[data-theme="glass"] .icon-toggle,
+html[data-theme="glass"] .quick-calculator-trigger,
+html[data-theme="glass"] .cart-panel header > button:not(.hold-order-button),
+html[data-theme="glass"] .line-remove {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+html[data-theme="glass"] .line-remove,
+html[data-theme="glass"] button.danger,
+html[data-theme="glass"] .split-remove-tender,
+html[data-theme="glass"] .receive-line-remove {
+  background: rgba(220, 38, 38, 0.07);
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  color: #b91c1c;
+}
+html[data-theme="glass"] button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+  box-shadow: none;
+}
+html[data-theme="glass"] .pay-action:disabled {
+  background: rgba(100, 116, 139, 0.55);
+  color: #1e293b;
+  opacity: 1;
+}
+
+/* ---------- Header: grouped, single row at every width ---------- */
+html[data-theme="glass"] .topbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--header-h);
+  padding: var(--space-2) var(--space-3);
+}
+html[data-theme="glass"] .brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+html[data-theme="glass"] .brand-mark {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+}
+html[data-theme="glass"] .brand-copy {
+  min-width: 0;
+}
+html[data-theme="glass"] .brand-copy strong,
+html[data-theme="glass"] .brand-copy span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .brand-copy span {
+  max-width: 230px;
+}
+html[data-theme="glass"] .topbar-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+html[data-theme="glass"] .topbar-actions > * {
+  flex: 0 0 auto;
+}
+html[data-theme="glass"] .preset-select,
+html[data-theme="glass"] .status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+html[data-theme="glass"] .preset-select {
+  max-width: 190px;
+}
+html[data-theme="glass"] .preset-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .preset-select select {
+  min-width: 0;
+  max-width: 150px;
+  text-overflow: ellipsis;
+}
+html[data-theme="glass"] .status-pill-label,
+html[data-theme="glass"] .status-pill-synced {
+  white-space: nowrap;
+}
+html[data-theme="glass"] .status-pill-synced:first-of-type {
+  display: inline;
+}
+html[data-theme="glass"] .language-toggle,
+html[data-theme="glass"] .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 3px;
+  border-radius: 999px;
+}
+html[data-theme="glass"] .language-toggle button,
+html[data-theme="glass"] .theme-toggle button {
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .quick-calculator-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (max-width: 1440px) {
+  html[data-theme="glass"] .quick-calculator-trigger {
+    width: 44px;
+    padding: 0;
+  }
+  html[data-theme="glass"] .quick-calculator-trigger span {
+    display: none;
+  }
+  /* Synced clock is detail; keep the Live/Polling state. */
+  html[data-theme="glass"] .status-pill-synced:last-of-type:not(:only-of-type) {
+    display: none;
+  }
+  html[data-theme="glass"] .brand-copy span {
+    max-width: 170px;
+  }
+}
+@media (max-width: 1280px) {
+  html[data-theme="glass"] .theme-toggle button span {
+    display: none;
+  }
+  html[data-theme="glass"] .theme-toggle button {
+    padding: 0 10px;
+  }
+  html[data-theme="glass"] .language-toggle button {
+    padding: 0 9px;
+  }
+}
+@media (max-width: 1100px) {
+  /* Branch becomes icon-only (owner select shrinks, still tappable). */
+  html[data-theme="glass"] .preset-select > span {
+    display: none;
+  }
+  html[data-theme="glass"] .preset-select {
+    padding: 0 11px;
+  }
+  html[data-theme="glass"] .preset-select select {
+    max-width: 76px;
+  }
+  /* Online status compacts to icon + Live; offline keeps its label. */
+  html[data-theme="glass"] .status-pill.online .status-pill-label {
+    display: none;
+  }
+  html[data-theme="glass"] .brand-copy span {
+    display: none;
+  }
+}
+
+/* ---------- Frame + sidebar ---------- */
+html[data-theme="glass"] .app-frame {
+  grid-template-columns: 236px minmax(0, 1fr);
+}
+html[data-theme="glass"] .side-nav {
+  width: auto;
+  top: 84px;
+  height: calc(100dvh - 96px);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-3);
+}
+html[data-theme="glass"] .side-card {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+}
+html[data-theme="glass"] .side-card strong,
+html[data-theme="glass"] .side-card small,
+html[data-theme="glass"] .side-card span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .side-nav .nav-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+html[data-theme="glass"] .side-nav .nav-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  text-align: left;
+  font-weight: 750;
+}
+html[data-theme="glass"] .side-nav .nav-tabs button svg {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+html[data-theme="glass"] .side-nav .nav-label-long {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .nav-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+  html[data-theme="glass"] .app-frame {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+  html[data-theme="glass"] {
+    --cart-w: 304px;
+  }
+}
+
+/* ---------- Workspace header: compact, title left, stats right ---------- */
+html[data-theme="glass"] .workspace-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+}
+html[data-theme="glass"] .workspace-header {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto auto;
+  grid-template-areas: "title metrics actions";
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+}
+html[data-theme="glass"] .workspace-header > div:first-child {
+  grid-area: title;
+  min-width: 0;
+}
+html[data-theme="glass"] .workspace-header p {
+  margin: 0 0 2px;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+}
+html[data-theme="glass"] .workspace-header h1 {
+  margin: 0;
+  font-size: clamp(1.3rem, 2vw, 1.65rem);
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .workspace-header > div:first-child > span {
+  display: none;
+}
+html[data-theme="glass"] .workspace-metrics {
+  grid-area: metrics;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(88px, auto));
+  gap: var(--space-2);
+}
+html[data-theme="glass"] .workspace-metrics > div {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+html[data-theme="glass"] .workspace-metrics span {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .desktop-checkout-actions {
+  grid-area: actions;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+html[data-theme="glass"] .checkout-actions button {
+  min-width: 0;
+}
+html[data-theme="glass"] .pay-action {
+  min-height: 54px;
+  font-size: 1.02rem;
+  background: linear-gradient(135deg, #0f766e, #1d4ed8 62%, #f97316 135%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  color: #fff;
+  box-shadow: 0 16px 36px rgba(15, 118, 110, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+html[data-theme="glass"] .primary-action-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+html[data-theme="glass"] .primary-action-copy kbd {
+  opacity: 0.75;
+}
+/* Desktop: pay CTA lives at the bottom of the cart column,
+   always visible while the cart summary scrolls above it. */
+@media (min-width: 901px) {
+  html[data-theme="glass"] .desktop-checkout-actions .pay-action {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    z-index: 28;
+    width: calc(var(--cart-w) - var(--space-5));
+    justify-content: center;
+  }
+  html[data-theme="glass"] .cart-totals {
+    padding-bottom: 84px;
+  }
+}
+
+/* ---------- Sell layout ---------- */
+html[data-theme="glass"] .pos-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--cart-w);
+  gap: var(--space-3);
+  align-items: start;
+}
+html[data-theme="glass"] .workbench,
+html[data-theme="glass"] .cart-rail {
+  min-width: 0;
+}
+html[data-theme="glass"] .product-grid-shell {
+  display: grid;
+  gap: var(--space-3);
+}
+html[data-theme="glass"] .terminal-toolbar,
+html[data-theme="glass"] .manual-sale {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.3));
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(20px) saturate(1.7) brightness(1.06);
+  -webkit-backdrop-filter: blur(20px) saturate(1.7) brightness(1.06);
+  padding: var(--space-3);
+}
+html[data-theme="glass"] .terminal-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+html[data-theme="glass"] .search-field,
+html[data-theme="glass"] .code-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+}
+html[data-theme="glass"] .search-field {
+  min-height: 54px;
+}
+html[data-theme="glass"] .search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1.02rem;
+}
+html[data-theme="glass"] .code-field {
+  min-height: 50px;
+  padding-right: 4px;
+}
+html[data-theme="glass"] .code-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-theme="glass"] .code-field button {
+  flex: 0 0 auto;
+  min-width: 92px;
+}
+@media (min-width: 1500px) {
+  html[data-theme="glass"] .terminal-toolbar {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}
+html[data-theme="glass"] .manual-sale {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  gap: 10px;
+  align-items: center;
+}
+html[data-theme="glass"] .manual-sale > div {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+html[data-theme="glass"] .manual-sale input {
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+}
+html[data-theme="glass"] .manual-sale button {
+  min-width: 104px;
+  min-height: 46px;
+}
+html[data-theme="glass"] .counter-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+html[data-theme="glass"] .counter-tabs::-webkit-scrollbar,
+html[data-theme="glass"] .frequent-chips::-webkit-scrollbar {
+  display: none;
+}
+html[data-theme="glass"] .counter-tabs button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: 999px;
+  white-space: nowrap;
+  font-weight: 800;
+  cursor: pointer;
+}
+html[data-theme="glass"] .frequent-strip {
+  margin: 0;
+}
+html[data-theme="glass"] .frequent-strip > strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+html[data-theme="glass"] .frequent-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+html[data-theme="glass"] .frequent-chips button {
+  flex: 0 0 auto;
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+}
+html[data-theme="glass"] .product-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--muted);
+}
+html[data-theme="glass"] .shortcut-hints {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-3);
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+@media (max-width: 1439px) {
+  html[data-theme="glass"] .shortcut-hints {
+    display: none;
+  }
+}
+html[data-theme="glass"] .product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: var(--space-3);
+}
+html[data-theme="glass"] .product-tile {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+}
+
+/* ---------- Cart: sticky panel, summary above pay CTA ---------- */
+html[data-theme="glass"] .cart-panel {
+  position: sticky;
+  top: 92px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 110px);
+  overflow: hidden;
+  padding: 0;
+}
+html[data-theme="glass"] .cart-panel header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-4);
+}
+html[data-theme="glass"] .cart-panel header > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-theme="glass"] .cart-panel header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .cart-panel header .hold-order-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 44px;
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+html[data-theme="glass"] .cart-panel header .hold-order-button span {
+  white-space: nowrap;
+}
+html[data-theme="glass"] .cart-lines {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+}
+html[data-theme="glass"] .discount-field {
+  margin: 0 var(--space-4) var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+}
+html[data-theme="glass"] .cart-totals {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+html[data-theme="glass"] .cart-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) 10px;
+  align-items: center;
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-md);
+}
+html[data-theme="glass"] .cart-line .line-copy {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+html[data-theme="glass"] .cart-line .line-remove {
+  grid-column: 2;
+  grid-row: 1;
+}
+html[data-theme="glass"] .cart-line .qty-stepper {
+  grid-column: 1;
+  grid-row: 2;
+  width: max-content;
+}
+html[data-theme="glass"] .cart-line > strong {
+  grid-column: 2;
+  grid-row: 2;
+  text-align: right;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .grand-total {
+  font-size: 1.18rem;
+}
+
+/* ---------- Forms, modals, stat cards ---------- */
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .offline-summary > div {
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+html[data-theme="glass"] .payment-modal header,
+html[data-theme="glass"] .scanner-modal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+html[data-theme="glass"] .payment-methods {
+  gap: 10px;
+  padding: var(--space-4) var(--space-5);
+}
+html[data-theme="glass"] .payment-methods button {
+  min-height: 76px;
+  border-radius: var(--radius-md);
+}
+html[data-theme="glass"] .complete-payment {
+  width: calc(100% - 40px);
+  margin: 0 var(--space-5) var(--space-5);
+  min-height: 54px;
+}
+html[data-theme="glass"] .product-form-actions,
+html[data-theme="glass"] .customer-form-actions,
+html[data-theme="glass"] .supplier-form-actions,
+html[data-theme="glass"] .staff-form-actions,
+html[data-theme="glass"] .branch-form-actions,
+html[data-theme="glass"] .expense-form-actions,
+html[data-theme="glass"] .financial-toolbar-actions,
+html[data-theme="glass"] .cash-shifts-actions,
+html[data-theme="glass"] .sync-actions,
+html[data-theme="glass"] .open-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+html[data-theme="glass"] .product-form-actions button,
+html[data-theme="glass"] .customer-form-actions button,
+html[data-theme="glass"] .supplier-form-actions button,
+html[data-theme="glass"] .staff-form-actions button,
+html[data-theme="glass"] .branch-form-actions button,
+html[data-theme="glass"] .expense-form-actions button,
+html[data-theme="glass"] .open-order-actions button {
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html[data-theme="glass"] .field-block,
+html[data-theme="glass"] .product-form-grid label,
+html[data-theme="glass"] .customer-form-grid label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+html[data-theme="glass"] input,
+html[data-theme="glass"] select,
+html[data-theme="glass"] textarea {
+  min-height: 44px;
+}
+html[data-theme="glass"] .search-field input,
+html[data-theme="glass"] .code-field input,
+html[data-theme="glass"] .preset-select select {
+  min-height: 0;
+}
+
+html[data-theme="glass"] .open-orders-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+html[data-theme="glass"] .open-orders-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+html[data-theme="glass"] .order-view-toggle {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+}
+html[data-theme="glass"] .order-view-toggle button,
+html[data-theme="glass"] .secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html[data-theme="glass"] .order-view-toggle button {
+  border-radius: 999px;
+  min-height: 38px;
+}
+html[data-theme="glass"] .secondary-action {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+}
+html[data-theme="glass"] .sync-state {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+html[data-theme="glass"] .order-cancel {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  background: rgba(220, 38, 38, 0.07);
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  color: #b91c1c;
+  cursor: pointer;
+}
+html[data-theme="glass"] .open-orders-empty {
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+}
+
+/* ---------- Mobile: one header row, products first, pay in thumb zone ---------- */
+@media (max-width: 900px) {
+  html[data-theme="glass"] .app-frame {
+    display: block;
+  }
+  html[data-theme="glass"] .topbar {
+    flex-direction: row;
+    margin: 8px 8px 0;
+    padding: 6px 8px;
+    gap: var(--space-2);
+  }
+  html[data-theme="glass"] .brand-mark {
+    width: 38px;
+    height: 38px;
+  }
+  html[data-theme="glass"] .brand-copy span {
+    display: none;
+  }
+  html[data-theme="glass"] .preset-select,
+  html[data-theme="glass"] .quick-calculator-trigger,
+  html[data-theme="glass"] .offline-toggle {
+    display: none;
+  }
+  html[data-theme="glass"] .language-toggle button {
+    padding: 0 8px;
+    font-size: 0.8rem;
+  }
+  html[data-theme="glass"] .theme-toggle button {
+    padding: 0 9px;
+  }
+  html[data-theme="glass"] .theme-toggle button span {
+    display: none;
+  }
+  html[data-theme="glass"] .status-pill {
+    padding: 0 10px;
+  }
+  html[data-theme="glass"] .status-pill.online .status-pill-label,
+  html[data-theme="glass"] .status-pill-synced:last-of-type:not(:only-of-type) {
+    display: none;
+  }
+  html[data-theme="glass"] .workspace-panel {
+    padding: var(--space-3);
+    padding-bottom: 196px;
+  }
+  html[data-theme="glass"] .workspace-header {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "title"
+      "metrics";
+    gap: 10px;
+    padding: var(--space-3);
+  }
+  html[data-theme="glass"] .desktop-checkout-actions {
+    display: none;
+  }
+  html[data-theme="glass"] .workspace-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  html[data-theme="glass"] .workspace-metrics > div {
+    min-height: 50px;
+    padding: var(--space-2) 10px;
+  }
+  html[data-theme="glass"] .workspace-metrics strong {
+    font-size: 0.92rem;
+  }
+  /* Pay bar floats above the bottom nav, in the thumb zone. */
+  html[data-theme="glass"] .mobile-checkout-actions {
+    position: fixed;
+    width: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    z-index: 30;
+    display: grid;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 0.8fr) minmax(0, 1.45fr);
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.58));
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    box-shadow: 0 20px 46px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(24px) saturate(1.8) brightness(1.06);
+    -webkit-backdrop-filter: blur(24px) saturate(1.8) brightness(1.06);
+  }
+  html[data-theme="glass"] .mobile-checkout-actions button {
+    width: 100%;
+    min-width: 0;
+    min-height: 52px;
+    padding: 0 8px;
+    font-size: 0.88rem;
+    overflow: hidden;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions .pay-action {
+    grid-column: auto;
+    font-size: 0.95rem;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions kbd {
+    display: none;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions .queue-action svg {
+    display: none;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions .pay-action > svg {
+    display: none;
+  }
+  html[data-theme="glass"] .mobile-checkout-actions button {
+    font-size: 0.82rem;
+  }
+  /* Products first; cart summary follows, pay bar stays visible. */
+  html[data-theme="glass"] .pos-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  html[data-theme="glass"] .workbench {
+    order: 1;
+    width: 100%;
+  }
+  html[data-theme="glass"] .cart-rail {
+    order: 2;
+    width: 100%;
+  }
+  html[data-theme="glass"] .cart-panel {
+    position: static;
+    max-height: none;
+  }
+  html[data-theme="glass"] .cart-lines {
+    max-height: 300px;
+  }
+  html[data-theme="glass"] .manual-sale {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html[data-theme="glass"] .manual-sale input:first-of-type {
+    grid-column: 1 / -1;
+  }
+  html[data-theme="glass"] .product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  /* Bottom nav: uniform items, single-line short labels. */
+  html[data-theme="glass"] .side-nav {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 6px;
+  }
+  html[data-theme="glass"] .side-nav .nav-tabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(60px, 1fr);
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html[data-theme="glass"] .side-nav .nav-tabs button {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 3px;
+    min-height: 58px;
+    min-width: 60px;
+    padding: 6px 2px;
+    text-align: center;
+  }
+  html[data-theme="glass"] .side-nav .nav-label-long {
+    display: none;
+  }
+  html[data-theme="glass"] .side-nav .nav-label-short {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.66rem;
+    line-height: 1.3;
+  }
+  html[data-theme="glass"] .side-nav .nav-badge {
+    position: absolute;
+    margin: 0;
+  }
+  html[data-theme="glass"] .side-nav .nav-tabs button {
+    position: relative;
+  }
+  html[data-theme="glass"] .side-nav .nav-badge {
+    top: 4px;
+    right: 6px;
+    min-width: 18px;
+    height: 18px;
+    font-size: 0.66rem;
+  }
+}
+@media (max-width: 520px) {
+  /* Brand mark alone keeps the header on one row at 390px;
+     language/theme/status/lock/logout stay reachable. */
+  html[data-theme="glass"] .brand-copy {
+    display: none;
+  }
+  html[data-theme="glass"] .topbar-actions {
+    gap: 5px;
+  }
+  html[data-theme="glass"] .language-toggle button {
+    padding: 0 7px;
+  }
+  /* Status collapses to the wifi dot so the header stays one row. */
+  html[data-theme="glass"] .status-pill .status-pill-synced:first-of-type {
+    display: none;
+  }
+  html[data-theme="glass"] .theme-toggle button {
+    padding: 0 8px;
+  }
+  html[data-theme="glass"] .status-pill {
+    padding: 0 11px;
+  }
+  html[data-theme="glass"] .cart-panel header .hold-order-button kbd {
+    display: none;
+  }
+}
