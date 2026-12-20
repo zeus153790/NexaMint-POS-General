@@ -12000,3 +12000,445 @@ html[data-theme="glass"] .side-card {
   html[data-theme="glass"] .counter-tabs button,
   html[data-theme="glass"] .frequent-chips button { background: rgba(255,255,255,0.97); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+
+/* ============================================================
+   Liquid glass v6 — UI holes fix (2026-12-20)
+   Zeus screenshot: Reports > Inventory health labels rendered
+   as vertical letters ("In ve nt or y...") in huge empty cards.
+   Root causes (classic rules glass never overrode):
+   1. .inventory-health > div was a 2-column grid (label | value);
+      a long money value squeezed the label column to ~9px and
+      overflow-wrap:anywhere broke it letter by letter, stretching
+      the whole row to ~470px tall.
+   2. Stat cards carried fixed min-heights + grid stretch, so
+      short cards became tall empty boxes.
+   3. Money scaling (v5 container units) only covered Products
+      stats; Reports/Finances money wrapped "MMK / 12,480,000".
+   4. Grid items kept min-width:auto, so fixed-minmax panels
+      (owner-admin-grid, hero KPIs) pushed past the workspace.
+   5. Only product/customer form labels stacked caption-over-
+      control; other form grids left label+input colliding inline
+      and inputs kept their intrinsic width (placeholder cut).
+   Fix: ONE stat-card system for every summary grid — label
+   above value, auto-fit minmax tracks, height auto, labels
+   never break mid-word, money scales with its card.
+   Glass-scoped only; Classic untouched.
+   ============================================================ */
+
+/* ---------- 1. Nothing may push past the workspace ---------- */
+html[data-theme="glass"] .workspace-panel > *,
+html[data-theme="glass"] .reports-shell,
+html[data-theme="glass"] .manager-shell,
+html[data-theme="glass"] .inventory-shell,
+html[data-theme="glass"] .offline-shell,
+html[data-theme="glass"] .returns-shell,
+html[data-theme="glass"] .owner-admin-shell,
+html[data-theme="glass"] .staff-manager-shell,
+html[data-theme="glass"] .branch-manager-shell,
+html[data-theme="glass"] .cash-shifts-dashboard,
+html[data-theme="glass"] .financial-shell,
+html[data-theme="glass"] .business-tools-workspace {
+  min-width: 0;
+  max-width: 100%;
+}
+html[data-theme="glass"] .reports-layout,
+html[data-theme="glass"] .financial-two-column,
+html[data-theme="glass"] .shop-settings-grid,
+html[data-theme="glass"] .branch-management-grid,
+html[data-theme="glass"] .business-tool-grid,
+html[data-theme="glass"] .inventory-grid {
+  align-items: start;
+}
+html[data-theme="glass"] .reports-layout > *,
+html[data-theme="glass"] .financial-two-column > *,
+html[data-theme="glass"] .shop-settings-grid > *,
+html[data-theme="glass"] .branch-management-grid > *,
+html[data-theme="glass"] .business-tool-grid > *,
+html[data-theme="glass"] .owner-admin-grid > *,
+html[data-theme="glass"] .inventory-grid > * {
+  min-width: 0;
+}
+/* Fixed 360+300+420px columns overflowed a 1280 laptop workspace. */
+html[data-theme="glass"] .owner-admin-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+}
+html[data-theme="glass"] .shop-settings-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+html[data-theme="glass"] .financial-two-column,
+html[data-theme="glass"] .branch-management-grid,
+html[data-theme="glass"] .business-tool-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+
+/* ---------- 2. One stat-card system, every summary grid ---------- */
+html[data-theme="glass"] .manager-summary,
+html[data-theme="glass"] .offline-summary,
+html[data-theme="glass"] .reports-grid,
+html[data-theme="glass"] .financial-kpis,
+html[data-theme="glass"] .inventory-valuation-grid,
+html[data-theme="glass"] .return-receipt-summary,
+html[data-theme="glass"] .cash-shifts-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+/* Inventory health lives in a narrow report column: smaller track
+   so it stays 2-up there and on phones instead of squeezing. */
+html[data-theme="glass"] .inventory-health {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+html[data-theme="glass"] .owner-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+/* Shift metrics were flung to opposite edges (space-between). */
+html[data-theme="glass"] .cash-shift-active-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+/* Card: icon, label ABOVE value, note below. Height fits content. */
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .inventory-valuation-grid > div,
+html[data-theme="glass"] .financial-kpis > article,
+html[data-theme="glass"] .owner-kpis > div,
+html[data-theme="glass"] .return-receipt-summary > div,
+html[data-theme="glass"] .cash-shifts-summary > div,
+html[data-theme="glass"] .cash-shift-metric,
+html[data-theme="glass"] .cash-summary > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 14px;
+  container-type: inline-size;
+}
+html[data-theme="glass"] .cash-shifts-summary > div {
+  padding: 0;
+}
+/* Labels: horizontal, wrap between words only — never vertical. */
+html[data-theme="glass"] .manager-summary > div > span,
+html[data-theme="glass"] .offline-summary > div > span,
+html[data-theme="glass"] .report-card > span,
+html[data-theme="glass"] .inventory-health > div > span,
+html[data-theme="glass"] .inventory-valuation-grid > div > span,
+html[data-theme="glass"] .financial-kpis > article > span,
+html[data-theme="glass"] .owner-kpis > div > span,
+html[data-theme="glass"] .return-receipt-summary > div > span,
+html[data-theme="glass"] .cash-shifts-summary > div > span,
+html[data-theme="glass"] .cash-shift-metric > span,
+html[data-theme="glass"] .cash-summary > div > span {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  white-space: normal;
+  text-align: left;
+}
+/* Values: scale with the card, wrap only at the space in
+   "MMK 146,310,471", never mid-number, never ellipsis. */
+html[data-theme="glass"] .manager-summary > div > strong,
+html[data-theme="glass"] .offline-summary > div > strong,
+html[data-theme="glass"] .report-card > strong,
+html[data-theme="glass"] .inventory-health > div > strong,
+html[data-theme="glass"] .inventory-valuation-grid > div > strong,
+html[data-theme="glass"] .financial-kpis > article > strong,
+html[data-theme="glass"] .owner-kpis > div > strong,
+html[data-theme="glass"] .return-receipt-summary > div > strong,
+html[data-theme="glass"] .cash-shifts-summary > div > strong,
+html[data-theme="glass"] .cash-shift-metric > strong,
+html[data-theme="glass"] .cash-summary > div > strong {
+  align-self: auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: clamp(0.95rem, 10.5cqi, 1.32rem);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
+  text-align: left;
+}
+html[data-theme="glass"] .report-card > small,
+html[data-theme="glass"] .financial-kpis > article > small,
+html[data-theme="glass"] .return-receipt-summary > div > small {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.35;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* Header metrics: same scaling so a big cart total can't spill. */
+html[data-theme="glass"] .workspace-metrics > div {
+  min-width: 0;
+  container-type: inline-size;
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  font-size: clamp(0.8rem, 15cqi, 1rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* Breakdown rows (previous period etc.): label keeps its width. */
+html[data-theme="glass"] .breakdown-list > div,
+html[data-theme="glass"] .report-list > div {
+  min-width: 0;
+}
+html[data-theme="glass"] .breakdown-list > div > span,
+html[data-theme="glass"] .report-list > div > span {
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+html[data-theme="glass"] .breakdown-list > div > strong,
+html[data-theme="glass"] .report-list > div > strong {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: nowrap;
+}
+
+/* ---------- 3. Platform hero: KPIs wrap under the title ---------- */
+html[data-theme="glass"] .owner-admin-hero {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: start;
+  min-width: 0;
+}
+html[data-theme="glass"] .owner-admin-hero > * {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  html[data-theme="glass"] .owner-admin-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- 4. Every form: caption above control, full width ---------- */
+html[data-theme="glass"] .supplier-form-grid label,
+html[data-theme="glass"] .staff-form-grid label,
+html[data-theme="glass"] .branch-form-grid label,
+html[data-theme="glass"] .branch-transfer-grid label,
+html[data-theme="glass"] .expense-form-grid label,
+html[data-theme="glass"] .financial-form-grid label,
+html[data-theme="glass"] .inventory-operation-fields label,
+html[data-theme="glass"] .cash-shift-close-grid label,
+html[data-theme="glass"] .cash-shift-open-grid label,
+html[data-theme="glass"] .shop-settings-card label,
+html[data-theme="glass"] .business-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+/* Client form keeps its icon-inside-field look, input flexes. */
+html[data-theme="glass"] .client-form-grid label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+html[data-theme="glass"] .client-form-grid label > svg {
+  flex: 0 0 auto;
+}
+html[data-theme="glass"] .client-form-grid label > input,
+html[data-theme="glass"] .client-form-grid label > select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+/* Inputs fill their field instead of keeping intrinsic width
+   (which cut placeholders and collided with captions). */
+html[data-theme="glass"] .product-form-grid input,
+html[data-theme="glass"] .product-form-grid select,
+html[data-theme="glass"] .customer-form-grid input,
+html[data-theme="glass"] .customer-form-grid select,
+html[data-theme="glass"] .supplier-form-grid input,
+html[data-theme="glass"] .supplier-form-grid select,
+html[data-theme="glass"] .staff-form-grid input,
+html[data-theme="glass"] .staff-form-grid select,
+html[data-theme="glass"] .branch-form-grid input,
+html[data-theme="glass"] .branch-form-grid select,
+html[data-theme="glass"] .branch-transfer-grid input,
+html[data-theme="glass"] .branch-transfer-grid select,
+html[data-theme="glass"] .expense-form-grid input,
+html[data-theme="glass"] .expense-form-grid select,
+html[data-theme="glass"] .financial-form-grid input,
+html[data-theme="glass"] .financial-form-grid select,
+html[data-theme="glass"] .inventory-operation-fields input,
+html[data-theme="glass"] .inventory-operation-fields select,
+html[data-theme="glass"] .cash-shift-close-grid input,
+html[data-theme="glass"] .cash-shift-open-grid input,
+html[data-theme="glass"] .shop-settings-card input,
+html[data-theme="glass"] .shop-settings-card select,
+html[data-theme="glass"] .return-search-row input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+/* Form grids: tracks that shrink instead of overflowing. */
+html[data-theme="glass"] .customer-form-grid,
+html[data-theme="glass"] .supplier-form-grid,
+html[data-theme="glass"] .expense-form-grid,
+html[data-theme="glass"] .financial-form-grid,
+html[data-theme="glass"] .client-form-grid,
+html[data-theme="glass"] .branch-transfer-grid,
+html[data-theme="glass"] .inventory-operation-fields,
+html[data-theme="glass"] .cash-shift-close-grid,
+html[data-theme="glass"] .cash-shift-open-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+}
+html[data-theme="glass"] .staff-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: end;
+}
+html[data-theme="glass"] .branch-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  align-items: start;
+}
+html[data-theme="glass"] .customer-form-wide,
+html[data-theme="glass"] .supplier-form-wide,
+html[data-theme="glass"] .branch-form-wide,
+html[data-theme="glass"] .expense-form-wide,
+html[data-theme="glass"] .financial-form-grid .wide {
+  grid-column: 1 / -1;
+}
+
+/* ---------- 5. List rows: copy shrinks, actions never squeeze ---------- */
+html[data-theme="glass"] .customer-list > article,
+html[data-theme="glass"] .supplier-list > article,
+html[data-theme="glass"] .branch-list > article,
+html[data-theme="glass"] .staff-profile-list > article,
+html[data-theme="glass"] .terminal-device-list > article,
+html[data-theme="glass"] .activity-entry,
+html[data-theme="glass"] .expense-list > article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+html[data-theme="glass"] .customer-list > article > div:first-child,
+html[data-theme="glass"] .supplier-list > article > div:first-child,
+html[data-theme="glass"] .branch-list > article > div:first-child,
+html[data-theme="glass"] .staff-profile-list > article > div:first-child,
+html[data-theme="glass"] .terminal-device-list > article > div:first-child,
+html[data-theme="glass"] .activity-entry > div:first-child {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+html[data-theme="glass"] .customer-list > article strong,
+html[data-theme="glass"] .supplier-list > article strong,
+html[data-theme="glass"] .branch-list > article strong,
+html[data-theme="glass"] .staff-profile-list > article strong,
+html[data-theme="glass"] .activity-entry strong,
+html[data-theme="glass"] .customer-list > article small,
+html[data-theme="glass"] .supplier-list > article small,
+html[data-theme="glass"] .branch-list > article small {
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+html[data-theme="glass"] .staff-profile-actions,
+html[data-theme="glass"] .customer-list > article > div:last-child,
+html[data-theme="glass"] .supplier-list > article > div:last-child,
+html[data-theme="glass"] .branch-list > article > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+html[data-theme="glass"] .staff-profile-actions button,
+html[data-theme="glass"] .activity-filter-row button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .activity-entry-meta {
+  display: grid;
+  gap: 2px;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+html[data-theme="glass"] .activity-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+html[data-theme="glass"] .activity-filter-row select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* ---------- 6. Panels/cards: content height, no stretched holes ---------- */
+html[data-theme="glass"] .report-panel,
+html[data-theme="glass"] .shop-settings-card,
+html[data-theme="glass"] .staff-manager-card,
+html[data-theme="glass"] .branch-manager-card,
+html[data-theme="glass"] .owner-panel,
+html[data-theme="glass"] .financial-section,
+html[data-theme="glass"] .inventory-panel {
+  align-content: start;
+  height: auto;
+  min-width: 0;
+}
+html[data-theme="glass"] .reports-layout {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+/* v6 tuning: inventory money one line in its narrow column;
+   client-form fields are one shell, not a pill inside a box;
+   staff action buttons size to content (icon or text). */
+html[data-theme="glass"] .inventory-health {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+}
+html[data-theme="glass"] .inventory-health > div > strong {
+  font-size: clamp(0.9rem, 9.5cqi, 1.25rem);
+}
+html[data-theme="glass"] .client-form-grid label > input,
+html[data-theme="glass"] .client-form-grid label > select {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 40px;
+}
+html[data-theme="glass"] .staff-profile-actions button,
+html[data-theme="glass"] .terminal-device-actions button,
+html[data-theme="glass"] .customer-list > article button,
+html[data-theme="glass"] .supplier-list > article button,
+html[data-theme="glass"] .branch-list > article button {
+  width: auto;
+  min-width: 40px;
+  height: auto;
+  min-height: 40px;
+}
