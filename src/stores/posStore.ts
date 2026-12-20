@@ -1328,7 +1328,7 @@ export const usePOSStore = create<POSState>()(
           cost,
           stock,
           lowStockThreshold: Math.max(0, boundedNumber(input.lowStockThreshold)),
-          trackingModes: normalizedTrackingModes(input.trackingModes),
+          trackingModes: normalizedTrackingModes(input.openingExpiryDate ? [...(input.trackingModes ?? []), "expiry"] : input.trackingModes),
           unitLabel: input.unitLabel?.trim() || "pcs",
           shelfCode: input.shelfCode?.trim() || undefined,
           wholesalePrice: input.wholesalePrice,
@@ -1336,6 +1336,21 @@ export const usePOSStore = create<POSState>()(
           packSize: input.packSize,
           packPrice: input.packPrice,
           packBarcode: input.packBarcode?.trim() || undefined,
+          openingExpiryDate: input.openingExpiryDate || undefined,
+          // Opening stock with an expiry date is a dated FEFO lot from the
+          // start, locally and (via the create sync plan) on the server.
+          lots:
+            input.openingExpiryDate && stock > 0
+              ? [
+                  {
+                    id: `opening-${sku}`,
+                    expiryDate: input.openingExpiryDate,
+                    quantity: stock,
+                    branchId: activeTenant.branchId,
+                    unitCost: cost
+                  }
+                ]
+              : undefined,
           color: input.color || productColor(`${name}-${sku}`)
         };
 

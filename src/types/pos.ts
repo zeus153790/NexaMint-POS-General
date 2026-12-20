@@ -395,6 +395,12 @@ export interface Product {
   packBarcode?: string;
   /** Received lots with stock (FEFO overlay on branch stock, U3). */
   lots?: StockLot[];
+  /**
+   * Expiry date entered for the opening stock at creation (YYYY-MM-DD).
+   * Kept on the queued create payload so sync can receive the opening
+   * quantity as a dated lot; the catalog lot list is the display truth.
+   */
+  openingExpiryDate?: string;
   /** Shop-wide near-expiry alert window in days (U3, default 30). */
   expiryAlertDays?: number;
   /** Shop policy for expired-only stock at sale (U3). */
@@ -425,10 +431,12 @@ export interface CreateProductInput {
   packSize?: number;
   packPrice?: number;
   packBarcode?: string;
+  /** Expiry date for the opening stock lot (YYYY-MM-DD, optional). */
+  openingExpiryDate?: string;
 }
 
 /** Product edits deliberately exclude stock so every quantity change remains auditable. */
-export type UpdateProductInput = Omit<CreateProductInput, "stock">;
+export type UpdateProductInput = Omit<CreateProductInput, "stock" | "openingExpiryDate">;
 
 export type InventoryMovementType = "receive" | "adjustment" | "sale" | "return" | "transfer";
 

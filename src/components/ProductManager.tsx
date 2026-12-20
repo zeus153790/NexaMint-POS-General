@@ -13,7 +13,8 @@ import { VariantEditor } from "./VariantEditor";
 import { ScannerModal } from "./ScannerModal";
 import { usePOSStore } from "../stores/posStore";
 import type { Product, TrackingMode } from "../types/pos";
-import { formatMoney } from "../utils/currency";
+import { formatMoney, yangonBusinessDate } from "../utils/currency";
+import { fefoLots } from "../utils/expiry";
 import { normalizeScannedCode, scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
 import { playScanSound, primeScanSound } from "../utils/scanSound";
 
@@ -38,6 +39,7 @@ function emptyProductForm(counterId: string): {
   packSize: string;
   packPrice: string;
   packBarcode: string;
+  expiryDate: string;
   trackingModes: TrackingMode[];
 } {
   return {
@@ -59,6 +61,7 @@ function emptyProductForm(counterId: string): {
     packSize: "",
     packPrice: "",
     packBarcode: "",
+    expiryDate: "",
     trackingModes: ["simple"]
   };
 }
@@ -231,6 +234,10 @@ export function ProductManager() {
       setFormNote(t("products.invalidForm"));
       return;
     }
+    if (!editingProduct && form.expiryDate && !(stock > 0)) {
+      setFormNote(t("products.expiryNeedsStock"));
+      return;
+    }
     if (editingProductId && !editingProduct) {
       cancelProductEdit();
       setFormNote(t("products.noLongerAvailable"));
@@ -295,10 +302,9 @@ export function ProductManager() {
           unitLabel: form.unitLabel,
           shelfCode: form.shelfCode,
           wholesalePrice: form.wholesalePrice.trim() ? Number(form.wholesalePrice) : undefined,
-          packLabel: form.packLabel.trim() || undefined,
-          packSize: form.packSize.trim() ? Number(form.packSize) : undefined,
-          packPrice: form.packPrice.trim() ? Number(form.packPrice) : undefined,
-          packBarcode: form.packBarcode.trim() || undefined,
+          // Pack/carton setup lives in product edit (advanced); creating a
+          // product never sets pack fields.
+          openingExpiryDate: form.expiryDate || undefined,
           trackingModes: form.trackingModes
         });
 
@@ -589,26 +595,42 @@ export function ProductManager() {
             onChange={(event) => setForm((current) => ({ ...current, wholesalePrice: event.target.value }))}
             placeholder={t("trade.wholesalePrice")}
           />
-          <input
-            value={form.packLabel} maxLength={40}
-            onChange={(event) => setForm((current) => ({ ...current, packLabel: event.target.value }))}
-            placeholder={t("trade.packLabel")}
-          />
-          <input
-            inputMode="numeric" type="number" min="0" value={form.packSize}
-            onChange={(event) => setForm((current) => ({ ...current, packSize: event.target.value }))}
-            placeholder={t("trade.packSize")}
-          />
-          <input
-            inputMode="numeric" type="number" min="0" value={form.packPrice}
-            onChange={(event) => setForm((current) => ({ ...current, packPrice: event.target.value }))}
-            placeholder={t("trade.packPrice")}
-          />
-          <input
-            value={form.packBarcode} maxLength={80}
-            onChange={(event) => setForm((current) => ({ ...current, packBarcode: event.target.value }))}
-            placeholder={t("trade.packBarcode")}
-          />
+          {!editingProduct && (
+            <label className="product-expiry-field">
+              <span>{t("products.expiryDate")}</span>
+              <input
+                type="date"
+                value={form.expiryDate}
+                onChange={(event) => setForm((current) => ({ ...current, expiryDate: event.target.value }))}
+                aria-label={t("products.expiryDate")}
+              />
+            </label>
+          )}
+          {editingProduct && (
+            <>
+              <span className="product-form-section">{t("products.packAdvanced")}</span>
+              <input
+                value={form.packLabel} maxLength={40}
+                onChange={(event) => setForm((current) => ({ ...current, packLabel: event.target.value }))}
+                placeholder={t("trade.packLabel")}
+              />
+              <input
+                inputMode="numeric" type="number" min="0" value={form.packSize}
+                onChange={(event) => setForm((current) => ({ ...current, packSize: event.target.value }))}
+                placeholder={t("trade.packSize")}
+              />
+              <input
+                inputMode="numeric" type="number" min="0" value={form.packPrice}
+                onChange={(event) => setForm((current) => ({ ...current, packPrice: event.target.value }))}
+                placeholder={t("trade.packPrice")}
+              />
+              <input
+                value={form.packBarcode} maxLength={80}
+                onChange={(event) => setForm((current) => ({ ...current, packBarcode: event.target.value }))}
+                placeholder={t("trade.packBarcode")}
+              />
+            </>
+          )}
         </div>
         <div className="product-form-actions">
           <button className="admin-primary" type="button" onClick={() => void submitProduct()}>
@@ -699,6 +721,16 @@ export function ProductManager() {
                 <td className={product.stock <= product.lowStockThreshold ? "table-low" : ""}>
                   {product.stock} {product.unitLabel ?? "pcs"}
                   {product.shelfCode && <span>{product.shelfCode}</span>}
+                  {(() => {
+                    const earliest = fefoLots(product.lots).find((lot) => lot.expiryDate);
+                    if (!earliest?.expiryDate) return null;
+                    const expired = earliest.expiryDate < yangonBusinessDate();
+                    return (
+                      <span className={expired ? "table-low" : undefined}>
+                        {t("products.expiryOn", { date: earliest.expiryDate })}
+                      </span>
+                    );
+                  })()}
                 </td>
                 <td>{formatMoney(product.cost)}</td>
                 <td>{formatMoney(product.price)}</td>
