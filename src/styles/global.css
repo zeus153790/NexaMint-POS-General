@@ -10182,3 +10182,186 @@ html[data-theme="glass"] .toast {
   .quick-calculator-trigger span { display: none; }
   .topbar-actions { flex-wrap: nowrap; }
 }
+
+/* ============================================================
+   Liquid glass v2 — Apple-style real transparency (2026-12-20)
+   Highly transparent frosted material: strong blur + saturate +
+   brightness, specular edge highlights, floating chrome, vibrant
+   wallpaper mesh showing through. Text/money keep AA contrast via
+   dark ink on light glass; Classic toggle + reduced-transparency
+   fallback restore solid surfaces.
+   ============================================================ */
+html[data-theme="glass"] body {
+  background:
+    radial-gradient(46rem 32rem at 6% -8%, rgba(20, 184, 166, 0.75), transparent 62%),
+    radial-gradient(42rem 30rem at 98% 2%, rgba(59, 130, 246, 0.72), transparent 62%),
+    radial-gradient(38rem 28rem at 78% 108%, rgba(249, 115, 22, 0.62), transparent 64%),
+    radial-gradient(32rem 24rem at 14% 98%, rgba(236, 72, 153, 0.45), transparent 64%),
+    radial-gradient(26rem 20rem at 52% 42%, rgba(168, 85, 247, 0.28), transparent 66%),
+    linear-gradient(155deg, #d9f2ec 0%, #dbe7fd 48%, #fde8d7 100%);
+  background-attachment: fixed;
+}
+
+/* Floating glass chrome */
+html[data-theme="glass"] .topbar {
+  top: 10px;
+  margin: 10px 12px 0;
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(255,255,255,0.42), rgba(255,255,255,0.24));
+  border: 1px solid rgba(255,255,255,0.65);
+  box-shadow: 0 18px 44px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(255,255,255,0.35), inset 1px 0 0 rgba(255,255,255,0.5);
+  backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
+  -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
+}
+html[data-theme="glass"] .side-nav {
+  margin: 12px 0 12px 12px;
+  border-radius: 26px;
+  height: calc(100vh - 108px);
+  top: 96px;
+  background: linear-gradient(170deg, rgba(20,60,80,0.42), rgba(10,18,38,0.52));
+  border: 1px solid rgba(255,255,255,0.35);
+  box-shadow: 0 22px 50px rgba(2,8,23,0.28), inset 0 1px 0 rgba(255,255,255,0.45), inset 1px 0 0 rgba(255,255,255,0.25);
+  backdrop-filter: blur(28px) saturate(1.8) brightness(1.05);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8) brightness(1.05);
+}
+html[data-theme="glass"] .side-nav .nav-tabs button.active {
+  background: linear-gradient(135deg, rgba(255,255,255,0.85), rgba(255,255,255,0.55));
+  box-shadow: 0 10px 26px rgba(2,8,23,0.3), inset 0 1px 0 #fff, inset 0 -1px 0 rgba(255,255,255,0.4);
+  backdrop-filter: blur(14px) saturate(1.6);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6);
+}
+
+/* Glass panels & cards — real transparency */
+html[data-theme="glass"] .workspace-header,
+html[data-theme="glass"] .workspace-panel,
+html[data-theme="glass"] .cart-panel,
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .workspace-metrics > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .lock-panel,
+html[data-theme="glass"] .open-orders-shell,
+html[data-theme="glass"] .inventory-panel,
+html[data-theme="glass"] .cash-shift-panel,
+html[data-theme="glass"] .khaata-panel {
+  background: linear-gradient(150deg, rgba(255,255,255,0.5), rgba(255,255,255,0.3));
+  border: 1px solid rgba(255,255,255,0.7);
+  border-radius: 26px;
+  box-shadow: 0 22px 52px rgba(15,23,42,0.14), inset 0 1px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(255,255,255,0.3), inset 1px 0 0 rgba(255,255,255,0.45);
+  backdrop-filter: blur(24px) saturate(1.8) brightness(1.07);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8) brightness(1.07);
+}
+
+/* Product tiles + cart lines: lighter glass, still readable */
+html[data-theme="glass"] .product-tile {
+  background: linear-gradient(155deg, rgba(255,255,255,0.62), rgba(255,255,255,0.42));
+  border: 1px solid rgba(255,255,255,0.75);
+  border-radius: 22px;
+  box-shadow: 0 12px 30px rgba(15,23,42,0.1), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+html[data-theme="glass"] .cart-line {
+  background: rgba(255,255,255,0.5);
+  border: 1px solid rgba(255,255,255,0.65);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
+}
+
+/* Translucent inputs, clear focus */
+html[data-theme="glass"] input,
+html[data-theme="glass"] select,
+html[data-theme="glass"] textarea {
+  background: rgba(255,255,255,0.55);
+  border: 1px solid rgba(255,255,255,0.8);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 4px rgba(15,23,42,0.06), inset 0 1px 0 rgba(255,255,255,0.7);
+}
+html[data-theme="glass"] input:focus,
+html[data-theme="glass"] select:focus,
+html[data-theme="glass"] textarea:focus {
+  background: rgba(255,255,255,0.82);
+  outline: 2px solid rgba(13,148,136,0.7);
+  outline-offset: 1px;
+}
+
+/* Floating pill controls */
+html[data-theme="glass"] .preset-select,
+html[data-theme="glass"] .status-pill,
+html[data-theme="glass"] .icon-toggle,
+html[data-theme="glass"] .quick-calculator-trigger,
+html[data-theme="glass"] .language-toggle,
+html[data-theme="glass"] .theme-toggle {
+  background: linear-gradient(135deg, rgba(255,255,255,0.55), rgba(255,255,255,0.32));
+  border: 1px solid rgba(255,255,255,0.8);
+  box-shadow: 0 10px 26px rgba(15,23,42,0.12), inset 0 1px 0 rgba(255,255,255,0.95);
+  backdrop-filter: blur(18px) saturate(1.8) brightness(1.06);
+  -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(1.06);
+}
+
+/* Modals: clearest glass */
+html[data-theme="glass"] .modal-backdrop {
+  background: rgba(10,18,38,0.3);
+  backdrop-filter: blur(14px) saturate(1.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+}
+html[data-theme="glass"] .payment-modal,
+html[data-theme="glass"] .scanner-modal,
+html[data-theme="glass"] .quick-calculator {
+  background: linear-gradient(155deg, rgba(255,255,255,0.62), rgba(255,255,255,0.42));
+  border: 1px solid rgba(255,255,255,0.85);
+  border-radius: 32px;
+  box-shadow: 0 40px 90px rgba(2,8,23,0.35), inset 0 1px 0 #fff, inset 0 -1px 0 rgba(255,255,255,0.35);
+  backdrop-filter: blur(32px) saturate(1.9) brightness(1.08);
+  -webkit-backdrop-filter: blur(32px) saturate(1.9) brightness(1.08);
+}
+
+/* Glass pill primary buttons with specular top edge */
+html[data-theme="glass"] .admin-primary,
+html[data-theme="glass"] .complete-payment,
+html[data-theme="glass"] .product-add-cta {
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.55);
+  box-shadow: 0 16px 36px rgba(15,118,110,0.38), inset 0 1px 0 rgba(255,255,255,0.65), inset 0 -8px 16px rgba(255,255,255,0.14);
+}
+
+@media (max-width: 900px) {
+  html[data-theme="glass"] .topbar { margin: 8px 8px 0; border-radius: 20px; }
+  html[data-theme="glass"] .side-nav {
+    margin: 0 10px calc(10px + env(safe-area-inset-bottom));
+    border-radius: 26px;
+    height: auto;
+    background: linear-gradient(135deg, rgba(16,32,58,0.55), rgba(10,18,38,0.65));
+    border: 1px solid rgba(255,255,255,0.35);
+    box-shadow: 0 20px 46px rgba(2,8,23,0.35), inset 0 1px 0 rgba(255,255,255,0.45);
+  }
+}
+
+/* Reduced transparency / no backdrop-filter: solid, readable */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="glass"] .topbar,
+  html[data-theme="glass"] .workspace-header,
+  html[data-theme="glass"] .cart-panel,
+  html[data-theme="glass"] .product-tile,
+  html[data-theme="glass"] .lock-panel,
+  html[data-theme="glass"] .payment-modal,
+  html[data-theme="glass"] .scanner-modal { background: rgba(255,255,255,0.97); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html[data-theme="glass"] .side-nav { background: var(--navy); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* Liquid glass v2 contrast/position fixes */
+html[data-theme="glass"] .side-nav {
+  background: linear-gradient(170deg, rgba(13,42,64,0.66), rgba(8,16,34,0.74));
+}
+html[data-theme="glass"] .side-nav .nav-tabs button { color: rgba(255,255,255,0.92); }
+html[data-theme="glass"] .side-card { color: #fff; }
+@media (max-width: 900px) {
+  html[data-theme="glass"] .side-nav {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    margin: 0;
+  }
+}
+html[data-theme="glass"] .lock-shell { background: transparent; }
