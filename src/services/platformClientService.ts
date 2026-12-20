@@ -5,6 +5,7 @@ import { defaultPreset, shopPresets } from "../data/presets";
 
 const platformClientSelect =
   "id, auth_user_id, store_id, business_name, owner_name, owner_email, plan, preset_id, modules, monthly_price, setup_fee, trial_ends_at, is_active, notes, created_at, updated_at";
+const platformClientBillingSelect = `${platformClientSelect}, subscription_status, current_period_end, grace_days`;
 
 export interface ProvisionClientResult {
   client?: ClientAccount;
@@ -57,6 +58,9 @@ interface PlatformClientRow {
   monthly_price: number | string | null;
   setup_fee: number | string | null;
   trial_ends_at: string | null;
+  subscription_status?: ClientAccount["subscriptionStatus"] | null;
+  current_period_end?: string | null;
+  grace_days?: number | null;
   is_active: boolean;
   notes: string | null;
   created_at: string;
@@ -96,6 +100,9 @@ function mapPlatformClient(row: PlatformClientRow, counters: CounterRow[]): Clie
     monthlyPrice: Number(row.monthly_price ?? 0),
     setupFee: Number(row.setup_fee ?? 0),
     trialEndsAt: row.trial_ends_at ?? "",
+    subscriptionStatus: row.subscription_status ?? undefined,
+    currentPeriodEnd: row.current_period_end ?? undefined,
+    graceDays: row.grace_days === null || row.grace_days === undefined ? undefined : Number(row.grace_days),
     isActive: row.is_active,
     // Provisioned shops verify the PIN through a server RPC. Never persist it in the browser.
     cashierPin: "",
@@ -127,10 +134,20 @@ export async function listPlatformClients(): Promise<PlatformClientSyncResult> {
     return { skippedReason: "Supabase is not configured. Showing local clients only." };
   }
 
-  const { data: clientRows, error } = await supabase
+  // Billing columns arrive with the U4b migration; fall back to the
+  // pre-migration select so the console keeps working until it is applied.
+  let { data: clientRows, error } = await supabase
     .from("platform_clients")
-    .select(platformClientSelect)
+    .select(platformClientBillingSelect)
     .order("created_at", { ascending: false });
+  if (error) {
+    const fallback = await supabase
+      .from("platform_clients")
+      .select(platformClientSelect)
+      .order("created_at", { ascending: false });
+    clientRows = fallback.data as typeof clientRows;
+    error = fallback.error;
+  }
 
   if (error) {
     return { error: error.message };
