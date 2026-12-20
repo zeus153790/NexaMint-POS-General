@@ -11603,3 +11603,400 @@ html[data-theme="glass"] .quick-calculator {
   html[data-theme="glass"] .mobile-checkout-actions .pay-action { font-size: 0.86rem; padding: 0 6px; }
   html[data-theme="glass"] .mobile-checkout-actions .pay-action .primary-action-copy { gap: 5px; }
 }
+
+/* ============================================================
+   Liquid glass v5 — form big-box fix + Apple-closer polish
+   (2026-12-20, Zeus screenshot: Products > Create product)
+   Root cause: v3 set `.product-form-grid label {display:grid}`
+   and a blanket glass `input,select {min-height:44px}`. The
+   barcode composite (.product-scan-field, a <label>) became a
+   grid stacking select+input+scan button (~140px tall), the
+   expiry label stacked text+input (~72px), and grid stretch
+   inflated every bare sibling input in those rows to match.
+   The blanket min-height also beat the composite inner-field
+   resets (higher specificity), and hit checkboxes/color.
+   Fix: fixed 48px field height, align-items:start + auto rows
+   on every form grid, composite fields back to one compact
+   row, inner/checkbox exemptions, stat money scales with its
+   card (container units) and wraps only at the space.
+   Polish: stronger specular edges, floating glass pills,
+   Control-Center dark sidebar, subtle refraction highlight,
+   vibrant-but-calm wallpaper. Workspace stays light; every
+   rule is glass-scoped so Classic is untouched.
+   ============================================================ */
+
+/* ---------- 1. Fields: one normal height, never stretched ---------- */
+html[data-theme="glass"] input,
+html[data-theme="glass"] select {
+  height: 48px;
+  min-height: 48px;
+  max-height: 48px;
+}
+html[data-theme="glass"] textarea {
+  height: auto;
+  min-height: 88px;
+  max-height: none;
+  align-self: start;
+}
+html[data-theme="glass"] input[type="checkbox"],
+html[data-theme="glass"] input[type="radio"] {
+  width: 19px;
+  height: 19px;
+  min-height: 0;
+  max-height: none;
+  flex: 0 0 auto;
+  accent-color: #0b6e63;
+}
+html[data-theme="glass"] input[type="color"] {
+  height: 48px;
+  min-height: 48px;
+  padding: 4px;
+}
+html[data-theme="glass"] input[type="range"],
+html[data-theme="glass"] input[type="hidden"] {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  box-shadow: none;
+}
+html[data-theme="glass"] input[type="file"] {
+  height: auto;
+  min-height: 48px;
+  padding: 10px 12px;
+}
+
+/* Composite fields: inner controls inherit the shell height,
+   they do not each become a 48px box of their own. */
+html[data-theme="glass"] .search-field input,
+html[data-theme="glass"] .code-field input,
+html[data-theme="glass"] .manual-code input,
+html[data-theme="glass"] .discount-field input,
+html[data-theme="glass"] .lock-field input,
+html[data-theme="glass"] .lock-field select,
+html[data-theme="glass"] .qty-stepper input,
+html[data-theme="glass"] .preset-select select,
+html[data-theme="glass"] .staff-form-grid label:first-child input {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ---------- 2. Form grids: rows auto, items top-aligned ---------- */
+html[data-theme="glass"] .product-form-grid,
+html[data-theme="glass"] .customer-form-grid,
+html[data-theme="glass"] .supplier-form-grid,
+html[data-theme="glass"] .staff-form-grid,
+html[data-theme="glass"] .branch-form-grid,
+html[data-theme="glass"] .expense-form-grid,
+html[data-theme="glass"] .financial-form-grid,
+html[data-theme="glass"] .financial-filters,
+html[data-theme="glass"] .payment-account-form-grid,
+html[data-theme="glass"] .client-form-grid,
+html[data-theme="glass"] .shop-settings-grid,
+html[data-theme="glass"] .business-tool-grid,
+html[data-theme="glass"] .inventory-valuation-grid,
+html[data-theme="glass"] .inventory-operation-fields,
+html[data-theme="glass"] .branch-management-grid,
+html[data-theme="glass"] .branch-transfer-grid,
+html[data-theme="glass"] .wallet-closeout-filters,
+html[data-theme="glass"] .wallet-reconciliation-fields,
+html[data-theme="glass"] .cash-payout-fields,
+html[data-theme="glass"] .cash-shift-open-grid,
+html[data-theme="glass"] .cash-shift-close-grid {
+  align-items: start;
+  align-content: start;
+  grid-auto-rows: auto;
+}
+/* Labelled fields: caption + control pack at the top of the
+   cell; a taller neighbour (textarea/toggle) cannot stretch
+   this field's control. */
+html[data-theme="glass"] .product-form-grid label,
+html[data-theme="glass"] .customer-form-grid label,
+html[data-theme="glass"] .supplier-form-grid label,
+html[data-theme="glass"] .staff-form-grid label,
+html[data-theme="glass"] .branch-form-grid label,
+html[data-theme="glass"] .expense-form-grid label,
+html[data-theme="glass"] .financial-form-grid label,
+html[data-theme="glass"] .payment-account-form-grid label,
+html[data-theme="glass"] .client-form-grid label,
+html[data-theme="glass"] .field-block {
+  align-content: start;
+  align-self: start;
+  grid-auto-rows: auto;
+  min-width: 0;
+}
+/* Toggle rows sit centred at field height, checkbox stays small. */
+html[data-theme="glass"] .supplier-active-toggle,
+html[data-theme="glass"] .payment-account-toggle,
+html[data-theme="glass"] .customer-active-toggle,
+html[data-theme="glass"] .staff-active-toggle,
+html[data-theme="glass"] .branch-active-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  min-height: 48px;
+  gap: 9px;
+}
+
+/* ---------- 3. Product create: barcode + expiry one compact row ---------- */
+html[data-theme="glass"] .product-form-grid .product-scan-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 6px 0 10px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+html[data-theme="glass"] .product-scan-field select {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 92px;
+  font-size: 0.85rem;
+  height: 36px;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  border-right: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 20px 0 0;
+}
+html[data-theme="glass"] .product-scan-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 4px;
+}
+html[data-theme="glass"] .product-scan-field button {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+}
+html[data-theme="glass"] .product-form-grid .product-expiry-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 6px 0 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+html[data-theme="glass"] .product-expiry-field span {
+  white-space: normal;
+  line-height: 1.15;
+  max-width: 96px;
+  font-size: 0.8rem;
+  font-weight: 750;
+  color: #475569;
+}
+html[data-theme="glass"] .product-expiry-field input {
+  height: 36px;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 2px;
+  min-width: 0;
+}
+html[data-theme="glass"] .product-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+}
+/* Create panel itself never distributes spare height into rows. */
+html[data-theme="glass"] .product-create-panel,
+html[data-theme="glass"] .inventory-panel {
+  align-content: start;
+  grid-auto-rows: auto;
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(255,255,255,0.88), rgba(255,255,255,0.76));
+  border: 1px solid rgba(255,255,255,0.9);
+  box-shadow: 0 18px 44px rgba(15,23,42,0.1), inset 0 1px 0 #fff, inset 0 -1px 0 rgba(15,23,42,0.05);
+}
+
+/* ---------- 4. Stat money: scales with card, never breaks mid-number ---------- */
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .workspace-metrics > div,
+html[data-theme="glass"] .owner-kpis > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .reports-grid > article {
+  container-type: inline-size;
+  min-width: 0;
+}
+html[data-theme="glass"] .manager-summary strong,
+html[data-theme="glass"] .owner-kpis strong,
+html[data-theme="glass"] .offline-summary strong,
+html[data-theme="glass"] .inventory-health strong,
+html[data-theme="glass"] .financial-kpis strong,
+html[data-theme="glass"] .report-card strong {
+  font-size: clamp(0.78rem, 10.5cqi, 1.32rem);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="glass"] .workspace-metrics strong {
+  font-size: clamp(0.8rem, 12cqi, 1.05rem);
+  white-space: nowrap;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  html[data-theme="glass"] .manager-summary strong {
+    font-size: clamp(0.74rem, 10.5cqi, 1.05rem);
+  }
+}
+
+/* ---------- 5. Apple-closer material ---------- */
+/* Vibrant but calm wallpaper: colour lives at the edges,
+   the workspace centre stays pale for reading. */
+html[data-theme="glass"] body {
+  background:
+    radial-gradient(42rem 30rem at 2% -6%, rgba(20, 184, 166, 0.42), transparent 62%),
+    radial-gradient(40rem 28rem at 102% 0%, rgba(59, 130, 246, 0.38), transparent 62%),
+    radial-gradient(30rem 22rem at 88% 112%, rgba(249, 115, 22, 0.2), transparent 64%),
+    radial-gradient(26rem 20rem at 8% 108%, rgba(139, 92, 246, 0.16), transparent 64%),
+    linear-gradient(160deg, #eef7f4 0%, #eef3fb 55%, #f7f2ec 100%);
+  background-attachment: fixed;
+}
+/* Specular edges + faint refraction sheen on glass surfaces. */
+html[data-theme="glass"] .topbar,
+html[data-theme="glass"] .workspace-header,
+html[data-theme="glass"] .workspace-panel,
+html[data-theme="glass"] .manager-summary > div,
+html[data-theme="glass"] .workspace-metrics > div,
+html[data-theme="glass"] .reports-grid > article,
+html[data-theme="glass"] .inventory-health > div,
+html[data-theme="glass"] .offline-summary > div,
+html[data-theme="glass"] .lock-panel,
+html[data-theme="glass"] .open-orders-shell,
+html[data-theme="glass"] .inventory-panel,
+html[data-theme="glass"] .cash-shift-panel,
+html[data-theme="glass"] .khaata-panel,
+html[data-theme="glass"] .terminal-toolbar,
+html[data-theme="glass"] .manual-sale,
+html[data-theme="glass"] .payment-modal,
+html[data-theme="glass"] .scanner-modal,
+html[data-theme="glass"] .quick-calculator {
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 22px 52px rgba(15, 23, 42, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.06),
+    inset 1px 0 0 rgba(255, 255, 255, 0.65),
+    inset -1px 0 0 rgba(255, 255, 255, 0.35);
+}
+html[data-theme="glass"] .product-tile {
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 34px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+}
+/* Inputs: recessed glass with a bright top lip. */
+html[data-theme="glass"] input,
+html[data-theme="glass"] select,
+html[data-theme="glass"] textarea {
+  border-radius: 16px;
+  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.07), inset 0 -1px 0 rgba(255, 255, 255, 0.95);
+}
+/* Floating glass pills: tabs, chips, header controls. */
+html[data-theme="glass"] .counter-tabs button,
+html[data-theme="glass"] .frequent-chips button,
+html[data-theme="glass"] .preset-select,
+html[data-theme="glass"] .status-pill,
+html[data-theme="glass"] .language-toggle,
+html[data-theme="glass"] .theme-toggle,
+html[data-theme="glass"] .quick-calculator-trigger,
+html[data-theme="glass"] .icon-toggle {
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 10px 26px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(18px) saturate(1.6) brightness(1.05);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6) brightness(1.05);
+}
+html[data-theme="glass"] .counter-tabs button.active {
+  background: linear-gradient(135deg, rgba(11, 110, 99, 0.92), rgba(30, 64, 175, 0.9));
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+  box-shadow: 0 12px 28px rgba(11, 110, 99, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+/* Sidebar: Control-Center dark glass. */
+html[data-theme="glass"] .side-nav {
+  background: linear-gradient(170deg, rgba(34, 42, 60, 0.78), rgba(16, 20, 34, 0.84));
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 26px 56px rgba(2, 8, 23, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(30px) saturate(1.7) brightness(1.04);
+  -webkit-backdrop-filter: blur(30px) saturate(1.7) brightness(1.04);
+}
+html[data-theme="glass"] .side-nav .nav-tabs button {
+  color: rgba(255, 255, 255, 0.88);
+  border: 1px solid transparent;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+html[data-theme="glass"] .side-nav .nav-tabs button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+html[data-theme="glass"] .side-nav .nav-tabs button.active {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.78));
+  border-color: rgba(255, 255, 255, 0.9);
+  color: #111827;
+  box-shadow:
+    0 12px 28px rgba(2, 8, 23, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+}
+html[data-theme="glass"] .side-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  color: #fff;
+}
+@media (max-width: 900px) {
+  html[data-theme="glass"] .side-nav {
+    background: linear-gradient(150deg, rgba(34, 42, 60, 0.82), rgba(16, 20, 34, 0.88));
+    backdrop-filter: blur(28px) saturate(1.7);
+    -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  }
+  /* Phone create form: one column, every field exactly 48px. */
+  html[data-theme="glass"] .product-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="glass"] .side-nav { background: #141a2a; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html[data-theme="glass"] .counter-tabs button,
+  html[data-theme="glass"] .frequent-chips button { background: rgba(255,255,255,0.97); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
