@@ -12729,3 +12729,170 @@ html[data-theme="glass"] .workspace-header .workspace-metrics {
 @media (max-width: 900px) {
   html[data-theme="glass"] .workspace-header .workspace-metrics { width: auto; }
 }
+
+/* v8: cart summary never overlaps; reprint confirms before printing.
+   Root cause of the Total/reprint overlap: the sticky cart panel is a
+   height-capped flex column, but only the header/totals were pinned
+   flex:none — the discount/tier blocks could shrink and the totals
+   grid rows compressed, painting the reprint pill over the Total row
+   on shorter viewports. Pin every block except the lines list, which
+   is the only part allowed to shrink/scroll. */
+.cart-panel {
+  display: flex;
+  flex-direction: column;
+}
+.cart-panel > header,
+.cart-panel > .price-tier-toggle,
+.cart-panel > .discount-field,
+.cart-panel > .cart-totals {
+  flex: 0 0 auto;
+}
+.cart-panel > .cart-lines {
+  flex: 1 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+}
+.cart-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cart-totals > div {
+  flex: 0 0 auto;
+  min-height: 1.35em;
+  align-items: baseline;
+}
+.cart-totals .grand-total {
+  margin-top: 4px;
+  padding-top: 10px;
+  line-height: 1.25;
+}
+.cart-totals .reprint-last-button {
+  flex: 0 0 auto;
+  position: static;
+  margin-top: 8px;
+}
+.cart-totals .reprint-error {
+  flex: 0 0 auto;
+}
+@media (max-width: 900px) {
+  .cart-panel > .cart-lines {
+    min-height: 0;
+  }
+}
+
+/* Reprint confirmation modal (both themes). */
+.reprint-confirm-modal {
+  width: min(420px, 100%);
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface, #fff);
+  box-shadow: var(--shadow);
+  padding: 20px;
+  display: grid;
+  gap: 16px;
+}
+.reprint-confirm-modal header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reprint-confirm-modal header strong {
+  display: block;
+  font-size: 1.12rem;
+  color: #0f172a;
+}
+.reprint-confirm-modal header span {
+  display: block;
+  margin-top: 4px;
+  color: #475569;
+  line-height: 1.45;
+}
+.reprint-confirm-modal header button {
+  flex: 0 0 auto;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+}
+.reprint-confirm-details {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.9);
+}
+.reprint-confirm-details > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: baseline;
+}
+.reprint-confirm-details dt {
+  color: #64748b;
+  font-weight: 700;
+}
+.reprint-confirm-details dd {
+  margin: 0;
+  font-weight: 850;
+  color: #0f172a;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.reprint-confirm-modal footer {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.reprint-confirm-modal footer button {
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.reprint-confirm-cancel {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: #0f172a;
+}
+.reprint-confirm-action {
+  border: 1px solid transparent;
+  background: linear-gradient(135deg, #0b6e63, #1e40af);
+  color: #fff;
+  box-shadow: 0 12px 28px rgba(11, 110, 99, 0.3);
+}
+html[data-theme="glass"] .reprint-confirm-modal {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.6));
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 28px;
+  box-shadow: 0 40px 90px rgba(2, 8, 23, 0.35), inset 0 1px 0 #fff;
+  backdrop-filter: blur(32px) saturate(1.6) brightness(1.05);
+  -webkit-backdrop-filter: blur(32px) saturate(1.6) brightness(1.05);
+}
+html[data-theme="glass"] .reprint-confirm-details {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+@media (max-width: 480px) {
+  .reprint-confirm-modal footer {
+    flex-direction: column-reverse;
+  }
+  .reprint-confirm-modal footer button {
+    justify-content: center;
+    width: 100%;
+  }
+}
