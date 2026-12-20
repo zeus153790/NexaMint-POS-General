@@ -279,6 +279,42 @@ export async function listOpenOrders(storeId: string, branchId: string, includeH
   return { orders };
 }
 
+/**
+ * Held-order badge count without downloading every held order's items
+ * every poll (S4). Uses count_open_orders when the migration is applied;
+ * before that (RPC missing) falls back to the full list length so the
+ * badge keeps working pre-migration. Local unsynced held orders are
+ * added on top of the server count.
+ */
+export async function countHeldOrders(storeId: string, branchId: string, access: AccessContext = {}) {
+  const localOrders = await getQueuedOpenOrders(storeId);
+  const localUnsynced = localOrders.filter(
+    (order) =>
+      order.branchId === branchId &&
+      order.syncStatus !== "synced" &&
+      !order.checkoutLocalId &&
+      matchesOrderView(order, false)
+  ).length;
+  if (!canUseRemote(storeId, access)) {
+    const localActive = localOrders.filter(
+      (order) => order.branchId === branchId && matchesOrderView(order, false)
+    ).length;
+    return { count: localActive };
+  }
+  const { data, error } = await supabase!.rpc("count_open_orders", {
+    target_store_id: storeId,
+    target_branch_id: branchId && isSupabaseUuid(branchId) ? branchId : null,
+    terminal_token: access.terminalToken ?? null
+  });
+  if (!error && typeof data === "number") {
+    return { count: data + localUnsynced };
+  }
+  // Pre-migration (function missing) or unexpected shape: full-list fallback.
+  const fallback = await listOpenOrders(storeId, branchId, false, access);
+  if (fallback.error && !fallback.orders.length) return { error: fallback.error };
+  return { count: fallback.orders.length };
+}
+
 export async function reloadSavedOpenOrder(order: OpenOrder, access: AccessContext = {}): Promise<{ order?: OpenOrder; error?: string }> {
   if (!canUseRemote(order.storeId, access) || !isSupabaseUuid(order.branchId)) {
     return { error: "Connect to this shop to reload its saved order." };

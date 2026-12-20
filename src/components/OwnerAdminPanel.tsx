@@ -26,6 +26,7 @@ import {
 import { usePOSStore } from "../stores/posStore";
 import type { ClientAccount, PosModule } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import { isWeakPin } from "../lib/pinPolicy";
 
 function daysLeft(value: string) {
   const diff = new Date(value).getTime() - Date.now();
@@ -82,6 +83,10 @@ export function OwnerAdminPanel() {
     }
     if (!/^\d{4,12}$/.test(form.cashierPin.trim())) {
       setProvisionNote("Cashier PIN must be 4 to 12 digits.");
+      return;
+    }
+    if (isWeakPin(form.cashierPin)) {
+      setProvisionNote("That cashier PIN is too easy to guess (like 1234 or 1111). Choose a less obvious PIN.");
       return;
     }
     if (form.ownerPassword && form.ownerPassword.length < 8) {

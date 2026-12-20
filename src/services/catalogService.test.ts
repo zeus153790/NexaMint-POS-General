@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchAllPages } from "./catalogService";
+import { ACTIVITY_ROW_CAP, ACTIVITY_WINDOW_DAYS, catalogFingerprint, fetchAllPages } from "./catalogService";
+import type { Product } from "../types/pos";
 
 function mockFetcher(totalRows: number) {
   const all = Array.from({ length: totalRows }, (_, index) => ({ id: index }));
@@ -58,5 +59,33 @@ describe("fetchAllPages", () => {
     const result = await fetchAllPages(fetchPage, 1000, 20000);
     expect(result.error).toBe("boom");
     expect(result.rows).toHaveLength(1000);
+  });
+});
+
+function product(overrides: Partial<Product> = {}): Product {
+  return {
+    id: "p1", tenantId: "t1", storeId: "t1", name: "Milk", sku: "MILK",
+    counterId: "general", category: "General", price: 1000, cost: 700,
+    stock: 5, lowStockThreshold: 1, trackingModes: ["simple"],
+    unitLabel: "pcs", color: "#0f766e", ...overrides
+  } as Product;
+}
+
+describe("catalogFingerprint (polling unchanged-skip)", () => {
+  it("is stable for identical catalogs", () => {
+    expect(catalogFingerprint([product()])).toBe(catalogFingerprint([product()]));
+  });
+  it("changes when price or stock changes", () => {
+    const base = catalogFingerprint([product()]);
+    expect(catalogFingerprint([product({ price: 1100 })])).not.toBe(base);
+    expect(catalogFingerprint([product({ stock: 4 })])).not.toBe(base);
+    expect(catalogFingerprint([product(), product({ id: "p2" })])).not.toBe(base);
+  });
+});
+
+describe("activity polling bounds (S4)", () => {
+  it("caps rows and window well below the old 20k full-history poll", () => {
+    expect(ACTIVITY_ROW_CAP).toBeLessThanOrEqual(5000);
+    expect(ACTIVITY_WINDOW_DAYS).toBeGreaterThan(0);
   });
 });

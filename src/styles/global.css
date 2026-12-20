@@ -774,7 +774,7 @@ button:disabled {
 
 .qty-stepper {
   display: grid;
-  grid-template-columns: 44px 34px 44px;
+  grid-template-columns: 44px 36px 44px;
   align-items: center;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -787,6 +787,8 @@ button:disabled {
   display: grid;
   width: 44px;
   height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   place-items: center;
   background: transparent;
   cursor: pointer;
@@ -9516,4 +9518,14 @@ textarea:focus-visible {
     grid-column: 1 / -1;
     justify-content: center;
   }
+/* S4 accessibility: visible keyboard focus everywhere (inputs set
+   outline: 0 in places), without showing rings for mouse/touch taps. */
+:focus-visible {
+  outline: 2px solid var(--accent, #0f766e);
+  outline-offset: 2px;
+}
+
+.terminal-locked-note {
+  color: #b45309;
+  font-weight: 600;
 }
