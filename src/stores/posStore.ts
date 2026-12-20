@@ -77,6 +77,7 @@ interface POSState {
   setActiveBranch: (branchId: string) => void;
   createClient: (input: CreateClientInput) => ClientAccount;
   mergeClients: (clients: ClientAccount[]) => void;
+  refreshActiveClientProfile: (client: ClientAccount) => void;
   replaceClientsForSession: (clients: ClientAccount[]) => void;
   updateClientModules: (clientId: string, modules: PosModule[]) => void;
   toggleClientActive: (clientId: string) => void;
@@ -842,6 +843,21 @@ export const usePOSStore = create<POSState>()(
             tenantInventory: saved.tenantInventory,
             clients: merged,
             ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {})
+          };
+        }),
+      refreshActiveClientProfile: (incoming) =>
+        set((state) => {
+          if (incoming.id !== state.activeClientId) return {};
+          const clients = state.clients.map((client) =>
+            client.id === incoming.id
+              ? { ...client, ...incoming, cashierPin: client.cashierPin }
+              : client
+          );
+          return {
+            clients,
+            counters: incoming.counters?.length ? incoming.counters : state.counters,
+            enabledModules: supportedModules(incoming.modules),
+            storeName: incoming.businessName || state.storeName
           };
         }),
       replaceClientsForSession: (incomingClients) =>

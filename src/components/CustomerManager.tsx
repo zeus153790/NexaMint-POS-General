@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { Archive, History, Pencil, Plus, RefreshCw, Save, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -82,6 +83,9 @@ export function CustomerManager() {
     },
     [remoteStore, storeId]
   );
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 30000, runImmediately: false });
 
   useEffect(() => {
     void refresh();

@@ -1,4 +1,5 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   BadgeDollarSign,
   Building2,
@@ -138,20 +139,24 @@ export function OwnerAdminPanel() {
     }));
   };
 
-  const refreshClients = async () => {
-    setSyncing(true);
+  const refreshClients = useCallback(async (silent = false) => {
+    if (!silent) setSyncing(true);
     try {
       const result = await listPlatformClients();
       if (result.clients) {
         mergeClients(result.clients);
-        setProvisionNote(`Loaded ${result.clients.length} Supabase clients.`);
-      } else {
+        if (!silent) setProvisionNote(`Loaded ${result.clients.length} Supabase clients.`);
+      } else if (!silent) {
         setProvisionNote(result.error ?? result.skippedReason ?? "No remote clients loaded.");
       }
     } finally {
-      setSyncing(false);
+      if (!silent) setSyncing(false);
     }
-  };
+  }, [mergeClients]);
+
+  // Module licensing / trial / client status changes from another admin
+  // device appear within a minute.
+  useLiveRefresh(useCallback(() => refreshClients(true), [refreshClients]), { intervalMs: 60000, runImmediately: false });
 
   const toggleClientModule = async (client: ClientAccount, module: PosModule) => {
     const nextModules = client.modules.includes(module)
@@ -355,7 +360,7 @@ export function OwnerAdminPanel() {
           <header>
             <Store size={20} />
             <strong>Clients</strong>
-            <button className="owner-mini-action" type="button" onClick={refreshClients} disabled={syncing}>
+            <button className="owner-mini-action" type="button" onClick={() => void refreshClients()} disabled={syncing}>
               <RefreshCw size={16} />
               {syncing ? "Syncing" : "Refresh"}
             </button>

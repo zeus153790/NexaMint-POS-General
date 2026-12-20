@@ -6,6 +6,7 @@ import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { CartItem, OpenOrder } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT } from "../i18n/language";
+import { formatSyncedTime, useLiveRefresh } from "../hooks/useLiveRefresh";
 
 interface OpenOrdersPanelProps {
   onResume: () => void;
@@ -38,13 +39,13 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   const [expandedOrderId, setExpandedOrderId] = useState("");
   const [orderEvents, setOrderEvents] = useState<Record<string, OpenOrderEvent[]>>({});
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (silent = false) => {
     if (!storeId || !branch?.id) {
       setOrders([]);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await listOpenOrders(storeId, branch.id, includeHistory, access);
       setOrders(result.orders.filter((order) => order.branchId === branch.id));
@@ -52,19 +53,21 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     } catch (error) {
       setNotice(error instanceof Error ? t("orders.loadFailedDetail", { message: error.message }) : t("orders.loadFailed"));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [access, branch?.id, includeHistory, storeId, t]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  // Cross-device: another till holding/updating/cancelling an order must
+  // appear here within seconds, without manual refresh. Poll every 5s
+  // while visible; focus/visibility/online refresh immediately.
+  const { lastSyncedAt, syncing } = useLiveRefresh(
+    useCallback(() => refresh(true), [refresh]),
+    { intervalMs: 5000 }
+  );
   useEffect(() => {
-    const handleRefresh = () => void refresh();
+    const handleRefresh = () => void refresh(true);
     window.addEventListener("nexamint:offline-queue-changed", handleRefresh);
-    window.addEventListener("focus", handleRefresh);
-    return () => {
-      window.removeEventListener("nexamint:offline-queue-changed", handleRefresh);
-      window.removeEventListener("focus", handleRefresh);
-    };
+    return () => window.removeEventListener("nexamint:offline-queue-changed", handleRefresh);
   }, [refresh]);
 
   const currentItems = (order: OpenOrder): { items: CartItem[]; priceChanges: number; missing: string[] } => {
@@ -93,7 +96,8 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     return { items, priceChanges, missing };
   };
 
-  const resume = async (order: OpenOrder) => {
+  const resume = async (initialOrder: OpenOrder) => {
+    let order = initialOrder;
     if (order.checkoutLocalId) {
       setNotice(t("orders.paymentWaitingSync"));
       return;
@@ -102,6 +106,20 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
     setBusyOrderId(order.localId);
     setNotice("");
     try {
+      // Another device may have updated/completed/cancelled this order
+      // since the list loaded. Reload the server version before resuming
+      // so two tills never check out the same held order twice.
+      if (order.serverId && order.syncStatus === "synced") {
+        const reloaded = await reloadSavedOpenOrder(order, access);
+        if (reloaded.order && (reloaded.order.status === "completed" || reloaded.order.status === "cancelled")) {
+          setNotice(t("orders.alreadyFinished"));
+          await refresh(true);
+          return;
+        }
+        if (reloaded.order && reloaded.order.version !== order.version) {
+          order = reloaded.order;
+        }
+      }
       const refreshed = currentItems(order);
       if (refreshed.missing.length) {
         setNotice(t("orders.unavailableProducts", { names: refreshed.missing.join(", ") }));
@@ -218,6 +236,9 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
             <button type="button" className={!includeHistory ? "active" : ""} aria-pressed={!includeHistory} onClick={() => setIncludeHistory(false)}>{t("orders.open")}</button>
             <button type="button" className={includeHistory ? "active" : ""} aria-pressed={includeHistory} onClick={() => setIncludeHistory(true)}>{t("orders.history")}</button>
           </div>
+          <span className="sync-state" role="status">
+            {syncing ? t("common.syncing") : lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : ""}
+          </span>
           <button type="button" className="secondary-action" onClick={() => void refresh()} disabled={loading} title={t("orders.refreshTitle")}>
             <RefreshCw size={17} /> {t("common.refresh")}
           </button>

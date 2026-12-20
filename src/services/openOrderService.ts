@@ -1,5 +1,5 @@
 import type { CartItem, OpenOrder, OpenOrderStatus } from "../types/pos";
-import { getQueuedOpenOrders, getQueuedTransactions, queueOpenOrder } from "./offlineQueue";
+import { deleteQueuedOpenOrder, getQueuedOpenOrders, getQueuedTransactions, queueOpenOrder } from "./offlineQueue";
 import { isSupabaseUuid } from "./catalogService";
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { getCashierTerminalSession } from "./terminalSession";
@@ -184,6 +184,57 @@ function serverOrderId(order: OpenOrder) {
   return candidate && isSupabaseUuid(candidate) ? candidate : null;
 }
 
+
+/**
+ * Merge server held orders with this device's local copies.
+ * Server is source of truth:
+ * - a local SYNCED order absent from the server active list was completed
+ *   or cancelled on another device -> tombstone it (returned in
+ *   `tombstonedLocalIds` so the caller deletes the local copy), never keep
+ *   showing it as held;
+ * - a local unsynced edit only overrides the server copy when it is not
+ *   older than the server version (another device may have moved first);
+ * - checkout-pending orders stay visible until their sale syncs.
+ */
+export function mergeOpenOrders(
+  remoteOrders: OpenOrder[],
+  localOrders: OpenOrder[],
+  branchId: string,
+  includeHistory: boolean,
+  transactionStatusById: Map<string, "queued" | "syncing" | "synced" | "failed">
+): { orders: OpenOrder[]; tombstonedLocalIds: string[] } {
+  const merged = new Map(remoteOrders.map((order) => [order.localId, order]));
+  const tombstonedLocalIds: string[] = [];
+  for (const order of localOrders) {
+    if (order.branchId !== branchId) continue;
+    if (order.checkoutLocalId) {
+      const pendingOrder = pendingCheckoutOrder(order, transactionStatusById.get(order.checkoutLocalId));
+      if (pendingOrder && !includeHistory) merged.set(order.localId, pendingOrder);
+      else if (includeHistory && !pendingOrder && order.status === "completed") merged.set(order.localId, order);
+      else merged.delete(order.localId);
+      continue;
+    }
+    const remoteOrder = merged.get(order.localId);
+    if (order.syncStatus !== "synced") {
+      if (remoteOrder && remoteOrder.version > order.version) {
+        // Another device saved a newer version; server wins, local stale
+        // edit must not silently overwrite it on next sync either.
+        tombstonedLocalIds.push(order.localId);
+        continue;
+      }
+      if (matchesOrderView(order, includeHistory)) merged.set(order.localId, order);
+      else merged.delete(order.localId);
+    } else if (!remoteOrder) {
+      if (!includeHistory && matchesOrderView(order, false)) {
+        tombstonedLocalIds.push(order.localId);
+      } else if (matchesOrderView(order, includeHistory)) {
+        merged.set(order.localId, order);
+      }
+    }
+  }
+  return { orders: [...merged.values()], tombstonedLocalIds };
+}
+
 export async function listOpenOrders(storeId: string, branchId: string, includeHistory = false, access: AccessContext = {}) {
   const localOrders = await getQueuedOpenOrders(storeId);
   const queuedTransactions = await getQueuedTransactions(storeId);
@@ -219,25 +270,13 @@ export async function listOpenOrders(storeId: string, branchId: string, includeH
     if (localOrder?.syncStatus !== "synced" || localOrder.checkoutLocalId) continue;
     await queueOpenOrder(order, false);
   }
-  const merged = new Map(remoteOrders.map((order) => [order.localId, order]));
-  for (const order of localOrders) {
-    if (order.branchId !== branchId) continue;
-    if (order.checkoutLocalId) {
-      const pendingOrder = pendingCheckoutOrder(order, transactionStatusById.get(order.checkoutLocalId));
-      if (pendingOrder && !includeHistory) merged.set(order.localId, pendingOrder);
-      else if (includeHistory && !pendingOrder && order.status === "completed") merged.set(order.localId, order);
-      else merged.delete(order.localId);
-      continue;
-    }
-    const remoteOrder = merged.get(order.localId);
-    if (order.syncStatus !== "synced") {
-      if (matchesOrderView(order, includeHistory)) merged.set(order.localId, order);
-      else merged.delete(order.localId);
-    } else if (!remoteOrder && matchesOrderView(order, includeHistory)) {
-      merged.set(order.localId, order);
-    }
+  const { orders, tombstonedLocalIds } = mergeOpenOrders(
+    remoteOrders, localOrders, branchId, includeHistory, transactionStatusById
+  );
+  for (const localId of tombstonedLocalIds) {
+    await deleteQueuedOpenOrder(localId).catch(() => undefined);
   }
-  return { orders: [...merged.values()] };
+  return { orders };
 }
 
 export async function reloadSavedOpenOrder(order: OpenOrder, access: AccessContext = {}): Promise<{ order?: OpenOrder; error?: string }> {

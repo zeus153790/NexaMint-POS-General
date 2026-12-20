@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   BadgeCheck,
   CalendarDays,
@@ -235,6 +236,9 @@ export function FinancialManagementPanel() {
       setLoading(false);
     }
   }, [categoryFilter, configured, dates.end, dates.start, selectedBranchId, storeId, t]);
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 45000, runImmediately: false });
 
   useEffect(() => {
     void refresh();

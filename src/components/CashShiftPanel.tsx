@@ -1,5 +1,6 @@
 import { Banknote, CircleCheck, CircleDollarSign, LockKeyhole, Printer, RefreshCw, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   closeCashShift,
   getActiveCashShift,
@@ -160,18 +161,15 @@ export function CashShiftPanel() {
     void loadShift();
   }, [loadShift]);
 
+  // Cross-device: another till opening/closing/paying out of this shift
+  // appears within 15s; pauses while hidden.
+  useLiveRefresh(useCallback(() => loadShift(true), [loadShift]), { intervalMs: 15000, runImmediately: false });
   useEffect(() => {
     const refresh = () => void loadShift(true);
-    const timer = window.setInterval(refresh, 20000);
     window.addEventListener("nexamint:cash-shift-refresh", refresh);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("online", refresh);
     return () => {
       shiftLoadSequence.current += 1;
-      window.clearInterval(timer);
       window.removeEventListener("nexamint:cash-shift-refresh", refresh);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("online", refresh);
     };
   }, [loadShift]);
 

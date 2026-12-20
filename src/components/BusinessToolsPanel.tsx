@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { Calculator, ChartNoAxesCombined, CirclePlus, Download, History, Save } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -171,6 +172,9 @@ export function BusinessToolsPanel() {
     const error = calculationResult.error ?? calculationResult.skippedReason ?? targetResult.error ?? targetResult.skippedReason;
     if (error) setNotice(error);
   }, [configured, storeId]);
+
+    // Cross-device: pick up other devices' changes without manual refresh.
+  useLiveRefresh(refresh, { intervalMs: 30000, runImmediately: false });
 
   useEffect(() => { void refresh(); }, [refresh]);
 

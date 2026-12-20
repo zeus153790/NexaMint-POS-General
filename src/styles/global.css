@@ -9294,3 +9294,30 @@ kbd {
     display: none !important;
   }
 }
+
+/* Cross-device sync indicators */
+.sync-state {
+  color: var(--muted, #64748b);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.status-pill-synced {
+  font-size: 0.72rem;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .status-pill-synced { display: none; }
+}
+.nav-badge {
+  margin-left: auto;
+  min-width: 1.35rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

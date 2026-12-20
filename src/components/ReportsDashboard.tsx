@@ -1,3 +1,4 @@
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   BarChart3,
   Boxes,
@@ -166,41 +167,30 @@ export function ReportsDashboard() {
     };
   }, [refreshOfflineAttention]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const refreshOperatingExpenses = useCallback(async () => {
     if (!hasRemoteExpenseLedger) {
       setOperatingExpenses([]);
       setExpenseLedgerState("local");
       setExpenseLedgerMessage("");
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
-
-    setExpenseLedgerState("loading");
-    setExpenseLedgerMessage("");
-    void listStoreOperatingExpenses(activeStoreId, {
+    const result = await listStoreOperatingExpenses(activeStoreId, {
       branchId: activeBranchId,
       startDate: activeReportDateRange.startDate,
       endDate: activeReportDateRange.endDate
-    }).then((result) => {
-      if (cancelled) {
-        return;
-      }
-      if (result.expenses) {
-        setOperatingExpenses(result.expenses);
-        setExpenseLedgerState("ready");
-        return;
-      }
-      setOperatingExpenses([]);
-      setExpenseLedgerState("error");
-      setExpenseLedgerMessage(result.error ?? result.skippedReason ?? t("reports.expenseLoadFailed"));
     });
-
-    return () => {
-      cancelled = true;
-    };
+    if (result.expenses) {
+      setOperatingExpenses(result.expenses);
+      setExpenseLedgerState("ready");
+      return;
+    }
+    setExpenseLedgerState("error");
+    setExpenseLedgerMessage(result.error ?? result.skippedReason ?? t("reports.expenseLoadFailed"));
   }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger, t]);
+
+  // Sales come via App activity polling (45s); expenses poll here too so
+  // reports stay current across devices without manual refresh.
+  useLiveRefresh(refreshOperatingExpenses, { intervalMs: 45000 });
 
   const productMeta = useMemo(
     () => new Map(products.map((product) => [product.id, { category: product.category, counterId: product.counterId }])),
