@@ -1,5 +1,7 @@
 import type { CashShift, POSTransaction, PrinterSettings } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
+import { formatQuantity } from "../utils/cartMath";
+import { qrSvg } from "../utils/qrCode";
 
 export interface ReturnReceipt {
   storeName: string;
@@ -34,11 +36,45 @@ function escapeHtml(value: string) {
   });
 }
 
+/**
+ * Receipt header lines under the shop name: branch, address, phone.
+ * Address/phone come from the sale-time branch snapshot when the terminal
+ * knew it, else from this terminal's receipt settings (cashier terminals
+ * only learn the branch name from their session).
+ */
+function receiptHeaderLines(
+  settings: PrinterSettings,
+  branch?: { branchName?: string; branchAddress?: string; branchPhone?: string }
+): string[] {
+  const address = branch?.branchAddress?.trim() || settings.shopAddress?.trim();
+  const phone = branch?.branchPhone?.trim() || settings.shopPhone?.trim();
+  return [branch?.branchName?.trim(), address, phone ? `Tel: ${phone}` : undefined].filter(
+    (line): line is string => Boolean(line)
+  );
+}
+
+function receiptLogoHtml(settings: PrinterSettings): string {
+  const logo = settings.logoText?.trim();
+  return logo ? `<div class="logo">${escapeHtml(logo)}</div>` : "";
+}
+
+function receiptQrHtml(code: string): string {
+  try {
+    return `<section class="receipt-qr">${qrSvg(code, { margin: 2 })}<div class="meta">${escapeHtml(code)}</div></section>`;
+  } catch {
+    return `<div class="meta">${escapeHtml(code)}</div>`;
+  }
+}
+
+const receiptQrCss = `.logo { font-size: 20px; font-weight: 800; text-align: center; letter-spacing: 1px; margin-bottom: 2px; }
+      .receipt-qr { text-align: center; margin-top: 12px; }
+      .receipt-qr svg { width: 132px; height: 132px; }`;
+
 function receiptRows(transaction: POSTransaction) {
   return transaction.items
     .map((item) => {
       const label = item.variantLabel ? `${item.productName} (${item.variantLabel})` : item.productName;
-      return `<tr><td>${escapeHtml(label)}</td><td>${item.quantity}</td><td>${formatMoney(item.unitPrice)}</td><td>${formatMoney(
+      return `<tr><td>${escapeHtml(label)}</td><td>${formatQuantity(item.quantity)}</td><td>${formatMoney(item.unitPrice)}</td><td>${formatMoney(
         item.unitPrice * item.quantity
       )}</td></tr>`;
     })
@@ -111,12 +147,15 @@ export function buildReceiptHtml(
       .totals { margin-top: 12px; font-size: 12px; }
       .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
       .grand { font-size: 16px; font-weight: 800; border-top: 1px solid #111827; margin-top: 4px; padding-top: 6px; }
+      ${receiptQrCss}
       @media print { .receipt { padding: 10px; } }
     </style>
   </head>
   <body>
     <main class="receipt">
+      ${receiptLogoHtml(settings)}
       <h1>${escapeHtml(transaction.storeName)}</h1>
+      ${receiptHeaderLines(settings, transaction).map((line) => `<div class="meta">${escapeHtml(line)}</div>`).join("")}
       <div class="meta">NexaMint POS</div>
       ${options.reprint ? "<h2>REPRINT COPY</h2>" : ""}
       <div class="meta">${escapeHtml(transaction.transactionNumber)}</div>
@@ -133,6 +172,7 @@ export function buildReceiptHtml(
         <div class="grand"><span>Total</span><strong>${formatMoney(transaction.totals.total)}</strong></div>
         ${receiptPaymentRows(transaction)}
       </section>
+      ${receiptQrHtml(transaction.transactionNumber)}
       <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
     </main>
   </body>
@@ -172,12 +212,15 @@ export function buildReturnReceiptHtml(receipt: ReturnReceipt, settings: Printer
       .totals { margin-top: 12px; font-size: 12px; }
       .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
       .grand { font-size: 16px; font-weight: 800; border-top: 1px solid #111827; margin-top: 4px; padding-top: 6px; }
+      ${receiptQrCss}
       @media print { .receipt { padding: 10px; } }
     </style>
   </head>
   <body>
     <main class="receipt">
+      ${receiptLogoHtml(settings)}
       <h1>${escapeHtml(receipt.storeName)}</h1>
+      ${receiptHeaderLines(settings).map((line) => `<div class="meta">${escapeHtml(line)}</div>`).join("")}
       <div class="meta">NexaMint POS</div>
       <h2>RETURN RECEIPT</h2>
       <div class="meta">${escapeHtml(receipt.transactionNumber)}</div>
@@ -191,6 +234,7 @@ export function buildReturnReceiptHtml(receipt: ReturnReceipt, settings: Printer
         <div class="grand"><span>Refunded</span><strong>${formatMoney(receipt.refundAmount)}</strong></div>
         <div><span>Reason</span><strong>${escapeHtml(receipt.reason)}</strong></div>
       </section>
+      ${receiptQrHtml(receipt.originalTransactionNumber)}
       <p class="footer">${escapeHtml(settings.receiptFooter)}</p>
     </main>
   </body>
@@ -282,7 +326,9 @@ export function buildCashShiftSummaryHtml(shift: CashShift, storeName: string, s
   </head>
   <body>
     <main class="receipt">
+      ${receiptLogoHtml(settings)}
       <h1>${escapeHtml(storeName)}</h1>
+      ${receiptHeaderLines(settings, { branchName: shift.branchName }).map((line) => `<div class="meta">${escapeHtml(line)}</div>`).join("")}
       <div class="meta">NexaMint POS</div>
       <h2>SHIFT CLOSE SUMMARY</h2>
       <div class="meta">${escapeHtml(shift.cashierName)}${shift.branchName ? ` · ${escapeHtml(shift.branchName)}` : ""}</div>
@@ -340,12 +386,56 @@ function escPosPaymentLines(transaction: POSTransaction) {
   });
 }
 
+/**
+ * ESC/POS QR Code commands (GS ( k): model 2, module size, error
+ * correction level M, store data, print. The printer renders the QR
+ * itself, so the transaction number stays scannable for returns even on
+ * thermal paper. Printers without GS(k) support ignore the sequence and
+ * the printed number above it remains the fallback.
+ */
+export function escPosQrBytes(code: string, moduleSize = 6): Uint8Array {
+  const data = new TextEncoder().encode(code);
+  const storeLength = data.length + 3;
+  return new Uint8Array([
+    0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, Math.max(1, Math.min(16, moduleSize)),
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31,
+    0x1d, 0x28, 0x6b, storeLength & 0xff, (storeLength >> 8) & 0xff, 0x31, 0x50, 0x30,
+    ...data,
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30
+  ]);
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+function escPosHeaderLines(
+  storeName: string,
+  settings: PrinterSettings,
+  branch?: { branchName?: string; branchAddress?: string; branchPhone?: string }
+): string[] {
+  const clean = (line: string) => line.replace(/[\r\n]+/g, " ");
+  return [
+    ...(settings.logoText?.trim() ? [clean(settings.logoText.trim())] : []),
+    storeName.toUpperCase(),
+    ...receiptHeaderLines(settings, branch).map(clean),
+    "NexaMint POS"
+  ];
+}
+
 export function encodeEscPos(transaction: POSTransaction, settings: PrinterSettings, options: ReceiptPrintOptions = {}) {
   const lines = [
     "\x1b@",
     "\x1ba\x01",
-    transaction.storeName.toUpperCase(),
-    "NexaMint POS",
+    ...escPosHeaderLines(transaction.storeName, settings, transaction),
     ...(options.reprint ? ["*** REPRINT COPY ***"] : []),
     transaction.transactionNumber,
     formatDateTime(transaction.createdAt),
@@ -356,7 +446,7 @@ export function encodeEscPos(transaction: POSTransaction, settings: PrinterSetti
     "------------------------------",
     ...transaction.items.map((item) => {
       const name = item.variantLabel ? `${item.productName} ${item.variantLabel}` : item.productName;
-      return `${name}\n${item.quantity} x ${item.unitPrice} = ${item.unitPrice * item.quantity}`;
+      return `${name}\n${formatQuantity(item.quantity)} x ${item.unitPrice} = ${item.unitPrice * item.quantity}`;
     }),
     "------------------------------",
     `Subtotal ${transaction.totals.subtotal}`,
@@ -368,27 +458,29 @@ export function encodeEscPos(transaction: POSTransaction, settings: PrinterSetti
     `TOTAL ${transaction.totals.total}`,
     ...escPosPaymentLines(transaction),
     "",
-    settings.receiptFooter,
-    "\n\n\n",
-    "\x1dV\x00"
+    settings.receiptFooter
   ];
 
-  return new TextEncoder().encode(lines.join("\n"));
+  const encoder = new TextEncoder();
+  return concatBytes([
+    encoder.encode(`${lines.join("\n")}\n\x1ba\x01`),
+    escPosQrBytes(transaction.transactionNumber, settings.paperWidth === "58mm" ? 5 : 6),
+    encoder.encode(`\n${transaction.transactionNumber}\n\n\n\x1dV\x00`)
+  ]);
 }
 
 function encodeEscPosReturn(receipt: ReturnReceipt, settings: PrinterSettings) {
   const lines = [
     "\x1b@",
     "\x1ba\x01",
-    receipt.storeName.toUpperCase(),
-    "NexaMint POS",
+    ...escPosHeaderLines(receipt.storeName, settings),
     "RETURN RECEIPT",
     receipt.transactionNumber,
     `Original ${receipt.originalTransactionNumber}`,
     formatDateTime(receipt.createdAt),
     "\x1ba\x00",
     "------------------------------",
-    ...receipt.items.map((item) => `${item.productName}\n${item.quantity} x ${item.unitPrice} = ${item.unitPrice * item.quantity}`),
+    ...receipt.items.map((item) => `${item.productName}\n${formatQuantity(item.quantity)} x ${item.unitPrice} = ${item.unitPrice * item.quantity}`),
     "------------------------------",
     ...(receipt.merchandiseRefund !== undefined ? [`Merchandise ${receipt.merchandiseRefund}`] : []),
     ...(receipt.refundTax ? [`Tax refund ${receipt.refundTax}`] : []),
@@ -396,12 +488,15 @@ function encodeEscPosReturn(receipt: ReturnReceipt, settings: PrinterSettings) {
     `Method ${receipt.refundMethod}`,
     `Reason ${receipt.reason}`,
     "",
-    settings.receiptFooter,
-    "\n\n\n",
-    "\x1dV\x00"
+    settings.receiptFooter
   ];
 
-  return new TextEncoder().encode(lines.join("\n"));
+  const encoder = new TextEncoder();
+  return concatBytes([
+    encoder.encode(`${lines.join("\n")}\n\x1ba\x01`),
+    escPosQrBytes(receipt.originalTransactionNumber, settings.paperWidth === "58mm" ? 5 : 6),
+    encoder.encode(`\n${receipt.originalTransactionNumber}\n\n\n\x1dV\x00`)
+  ]);
 }
 
 export async function requestEscPosSerialPort() {

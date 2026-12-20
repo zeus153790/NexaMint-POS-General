@@ -24,6 +24,33 @@ import type {
 } from "../types/pos";
 import { roundToTwoDecimals, roundToWholeKyat } from "../utils/currency";
 import { scannedCodeCandidates, scannedCodeMatches } from "../utils/scanner";
+import { roundQuantity } from "../utils/cartMath";
+import { noteFrequentAdd } from "../utils/frequentProducts";
+
+/**
+ * Cart hidden by Lock/idle. The visible cart is always empty while locked;
+ * this snapshot returns only when the same identity unlocks (cashier id,
+ * or the shop owner for an owner-built cart). A different cashier, an
+ * explicit logout, an admin visit, or 12 hours passing clears it. The
+ * discount is deliberately not snapshotted: a manager-approved discount
+ * must be re-approved after a lock, never resurrected.
+ */
+export interface LockedCart {
+  items: CartItem[];
+  /** "cashier:<memberId>", "owner:<clientId>", or "" for demo/local. */
+  ownerKey: string;
+  savedAt: string;
+  activeOrderId: string;
+  activeOrderRound: number;
+}
+
+/** Single-sale manager discount approval; never persisted. */
+export interface DiscountApproval {
+  token: string;
+  managerName: string;
+  maxDiscount: number;
+  expiresAt: string;
+}
 
 interface TenantInventorySnapshot {
   products: Product[];
@@ -55,6 +82,10 @@ interface POSState {
   activeCounterId: string;
   search: string;
   cart: CartItem[];
+  lockedCart: LockedCart | null;
+  /** Identity that owns the visible cart, for lock/persist snapshots. */
+  cartOwnerKey: string;
+  discountApproval: DiscountApproval | null;
   activeOrderId: string;
   activeOrderRound: number;
   discount: number;
@@ -65,12 +96,14 @@ interface POSState {
   setStoreProfile: (storeName: string, cashierName: string) => void;
   unlockWithPin: (pin: string) => boolean;
   unlockClientSession: (clientId: string, pin: string) => boolean;
-  unlockVerifiedClientSession: (clientId: string) => boolean;
+  unlockVerifiedClientSession: (clientId: string, cashierId?: string) => boolean;
   unlockShopOwnerSession: (clientId: string) => boolean;
   unlockAdmin: (pin: string) => boolean;
   seedDemoData: (clients: ClientAccount[], products: Product[], adminPin: string) => void;
   unlockAdminSession: () => void;
-  lockTerminal: () => void;
+  lockTerminal: (options?: { ownerKey?: string; clearLockedCart?: boolean }) => void;
+  clearLockedCart: () => void;
+  setDiscountApproval: (approval: DiscountApproval | null) => void;
   setPreset: (presetId: string) => void;
   setActiveClient: (clientId: string) => void;
   setBranches: (branches: Branch[], preferredBranchId?: string) => void;
@@ -335,8 +368,9 @@ function persistedBranchForClient(
  * held-order cart is never persisted (the held order itself is the durable
  * record; restoring its lines as a walk-in sale could double-sell), and
  * unitCost is stripped like the cashier-safe catalog cache (the server
- * re-derives cost at checkout). Locking the terminal still clears the
- * cart, as before; this only covers the browser dying mid-sale.
+ * re-derives cost at checkout). Locking hides the cart in a lockedCart
+ * snapshot instead (U2); this walk-in form covers the browser dying
+ * mid-sale and is folded into that snapshot when persisted.
  */
 export function persistableCart(cart: CartItem[], activeOrderId: string): CartItem[] {
   if (activeOrderId) {
@@ -367,6 +401,93 @@ export function restoredCart(value: unknown): CartItem[] {
     .map((item) => ({ ...item, unitCost: undefined, roundNumber: 1 }));
 }
 
+export const LOCKED_CART_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/** Validate a persisted locked cart; corrupt snapshots drop out. */
+export function restoredLockedCart(value: unknown): LockedCart | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<LockedCart>;
+  const items = restoredCart(raw.items).map((item, index) => ({
+    ...item,
+    roundNumber: Array.isArray(raw.items) ? (raw.items[index]?.roundNumber ?? 1) : 1
+  }));
+  if (!items.length || typeof raw.savedAt !== "string" || !Number.isFinite(new Date(raw.savedAt).getTime())) {
+    return null;
+  }
+  return {
+    items,
+    ownerKey: typeof raw.ownerKey === "string" ? raw.ownerKey : "",
+    savedAt: raw.savedAt,
+    activeOrderId: typeof raw.activeOrderId === "string" ? raw.activeOrderId : "",
+    activeOrderRound:
+      typeof raw.activeOrderRound === "number" && raw.activeOrderRound >= 1 ? raw.activeOrderRound : 1
+  };
+}
+
+function snapshotLockedCart(
+  cart: CartItem[],
+  ownerKey: string,
+  activeOrderId: string,
+  activeOrderRound: number
+): LockedCart | null {
+  if (!cart.length) return null;
+  return {
+    items: cart.slice(0, 200).map((item) => ({ ...item, unitCost: undefined })),
+    ownerKey,
+    savedAt: new Date().toISOString(),
+    activeOrderId,
+    activeOrderRound
+  };
+}
+
+type UnlockMode = "cashier" | "owner" | "admin" | "demo";
+
+/**
+ * Decide what an unlock does with the hidden cart. Same identity restores
+ * it; a different cashier clears it; an owner visit keeps a cashier's cart
+ * hidden (and vice versa) so neither destroys the other's sale; admin and
+ * expired snapshots clear. Unknown-owner snapshots (demo/local, or a
+ * pre-U2 persisted cart) restore for the first unlock — the lock screen's
+ * same-cashier gate and explicit logout still guard managed terminals.
+ */
+function lockedCartOnUnlock(
+  state: Pick<POSState, "lockedCart">,
+  ownerKey: string | undefined,
+  mode: UnlockMode
+): Pick<POSState, "cart" | "activeOrderId" | "activeOrderRound" | "lockedCart" | "cartOwnerKey"> {
+  const empty = { cart: [], activeOrderId: "", activeOrderRound: 1, cartOwnerKey: ownerKey ?? "" };
+  const locked = state.lockedCart;
+  if (mode === "admin") {
+    return { ...empty, lockedCart: null };
+  }
+  if (!locked) {
+    return { ...empty, lockedCart: null };
+  }
+  if (Date.now() - new Date(locked.savedAt).getTime() > LOCKED_CART_MAX_AGE_MS) {
+    return { ...empty, lockedCart: null };
+  }
+  const restore =
+    locked.ownerKey === "" ||
+    (ownerKey !== undefined && locked.ownerKey === ownerKey) ||
+    (mode === "cashier" && ownerKey === undefined) ||
+    mode === "demo";
+  if (restore) {
+    return {
+      cart: locked.items,
+      activeOrderId: locked.activeOrderId,
+      activeOrderRound: locked.activeOrderRound,
+      lockedCart: null,
+      cartOwnerKey: ownerKey ?? locked.ownerKey
+    };
+  }
+  if (mode === "cashier" && locked.ownerKey.startsWith("cashier:")) {
+    // A different cashier is taking over: the previous sale is gone, not
+    // handed over. (Logout clears earlier; this is the backstop.)
+    return { ...empty, lockedCart: null };
+  }
+  return { ...empty, lockedCart: locked };
+}
+
 function applyClient(
   client: ClientAccount,
   cashierName?: string,
@@ -391,7 +512,8 @@ function applyClient(
     cart: [],
     activeOrderId: "",
     activeOrderRound: 1,
-    discount: 0
+    discount: 0,
+    discountApproval: null
   };
 }
 
@@ -529,6 +651,9 @@ function emptyPersistedSession(previous: Partial<POSState>) {
     tenantInventory: {},
     activeCounterId: "all",
     cart: [],
+    lockedCart: null,
+    cartOwnerKey: "",
+    discountApproval: null,
     activeOrderId: "",
     activeOrderRound: 1,
     discount: 0,
@@ -562,6 +687,9 @@ export const usePOSStore = create<POSState>()(
       activeCounterId: "all",
       search: "",
       cart: [],
+      lockedCart: null,
+      cartOwnerKey: "",
+      discountApproval: null,
       activeOrderId: "",
       activeOrderRound: 1,
       discount: 0,
@@ -590,6 +718,7 @@ export const usePOSStore = create<POSState>()(
             ...(client
               ? applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state)
               : {}),
+            ...lockedCartOnUnlock(state, undefined, "demo"),
             isUnlocked: true,
             sessionRole: "client",
             taxRate: 0
@@ -612,6 +741,7 @@ export const usePOSStore = create<POSState>()(
             tenantInventory: cashierTenantInventory(tenantId, tenantData),
             clients: [cashierSafeClient(client)],
             ...applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state),
+            ...lockedCartOnUnlock(state, undefined, "demo"),
             isUnlocked: true,
             sessionRole: "client",
             taxRate: 0
@@ -619,7 +749,7 @@ export const usePOSStore = create<POSState>()(
         }
         return isValid;
       },
-      unlockVerifiedClientSession: (clientId) => {
+      unlockVerifiedClientSession: (clientId, cashierId) => {
         const state = get();
         const client = state.clients.find((item) => item.id === clientId);
         if (!canClientOpen(client) || !client) {
@@ -633,6 +763,7 @@ export const usePOSStore = create<POSState>()(
           tenantInventory: cashierTenantInventory(tenantId, tenantData),
           clients: [cashierSafeClient(client)],
           ...applyClient(cashierSafeClient(client), state.cashierName, cashierSafeInventory(tenantData), state),
+          ...lockedCartOnUnlock(state, cashierId ? `cashier:${cashierId}` : undefined, "cashier"),
           isUnlocked: true,
           sessionRole: "client",
           taxRate: 0
@@ -652,6 +783,7 @@ export const usePOSStore = create<POSState>()(
         set({
           tenantInventory: { [tenantId]: tenantData },
           ...applyClient(client, state.cashierName, tenantData, state),
+          ...lockedCartOnUnlock(state, `owner:${clientId}`, "owner"),
           isUnlocked: true,
           sessionRole: "shop_owner"
         });
@@ -669,6 +801,7 @@ export const usePOSStore = create<POSState>()(
             return {
               tenantInventory: activeClient ? cashierTenantInventory(tenantKeyForClient(activeClient), tenantData) : {},
               ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {}),
+              ...lockedCartOnUnlock(state, undefined, "admin"),
               isUnlocked: true,
               sessionRole: "super_admin"
             };
@@ -686,6 +819,7 @@ export const usePOSStore = create<POSState>()(
           return {
             tenantInventory: activeClient ? cashierTenantInventory(tenantKeyForClient(activeClient), tenantData) : {},
             ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {}),
+            ...lockedCartOnUnlock(state, undefined, "admin"),
             isUnlocked: true,
             sessionRole: "super_admin"
           };
@@ -731,7 +865,7 @@ export const usePOSStore = create<POSState>()(
           };
         });
       },
-      lockTerminal: () =>
+      lockTerminal: (options) =>
         set((state) => {
           const activeTenant = currentTenantInventory(state);
           const activeClient = state.clients.find((client) => client.id === state.activeClientId);
@@ -749,6 +883,20 @@ export const usePOSStore = create<POSState>()(
             clients: activeClient ? [cashierSafeClient(activeClient)] : [],
             isUnlocked: false,
             sessionRole: "client",
+            // U2: the sale survives Lock/idle hidden in lockedCart; the
+            // visible cart is empty while locked. Logout/admin/expiry
+            // clear it via clearLockedCart. An empty visible cart never
+            // overwrites a hidden one (owner visit over a cashier sale).
+            lockedCart: options?.clearLockedCart
+              ? null
+              : (snapshotLockedCart(
+                  state.cart,
+                  options?.ownerKey ?? state.cartOwnerKey,
+                  state.activeOrderId,
+                  state.activeOrderRound
+                ) ?? state.lockedCart),
+            cartOwnerKey: "",
+            discountApproval: null,
             cart: [],
             activeOrderId: "",
             activeOrderRound: 1,
@@ -756,6 +904,8 @@ export const usePOSStore = create<POSState>()(
             taxRate: 0
           };
         }),
+      clearLockedCart: () => set({ lockedCart: null }),
+      setDiscountApproval: (approval) => set({ discountApproval: approval }),
       setPreset: (presetId) => {
         const preset = shopPresets.find((item) => item.id === presetId) ?? defaultPreset;
         set(applyPreset(preset));
@@ -774,6 +924,8 @@ export const usePOSStore = create<POSState>()(
           // Supabase instead of reusing a browser cache from another shop.
           tenantInventory: { [tenantKeyForClient(client)]: tenantData },
           ...applyClient(client, state.cashierName, tenantData),
+          lockedCart: null,
+          cartOwnerKey: "",
           branches: [branch],
           activeBranchId: branch.id,
           taxRate: 0
@@ -792,7 +944,7 @@ export const usePOSStore = create<POSState>()(
             availableBranches[0];
 
           if (!nextBranch) {
-            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [], activeOrderId: "", activeOrderRound: 1 };
+            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [], lockedCart: null, discountApproval: null, activeOrderId: "", activeOrderRound: 1 };
           }
 
           if (nextBranch.id === state.activeBranchId) {
@@ -807,6 +959,8 @@ export const usePOSStore = create<POSState>()(
             inventoryMovements: [],
             salesLedger: [],
             cart: [],
+            lockedCart: null,
+            discountApproval: null,
             activeOrderId: "",
             activeOrderRound: 1,
             discount: 0,
@@ -830,6 +984,8 @@ export const usePOSStore = create<POSState>()(
             inventoryMovements: [],
             salesLedger: [],
             cart: [],
+            lockedCart: null,
+            discountApproval: null,
             activeOrderId: "",
             activeOrderRound: 1,
             discount: 0,
@@ -873,6 +1029,8 @@ export const usePOSStore = create<POSState>()(
             },
             clients: [client, ...state.clients],
             ...applyClient(client, state.cashierName, tenantData, state),
+            lockedCart: null,
+            cartOwnerKey: "",
             taxRate: 0
           };
         });
@@ -914,7 +1072,10 @@ export const usePOSStore = create<POSState>()(
           return {
             tenantInventory: saved.tenantInventory,
             clients: merged,
-            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {})
+            ...(activeClient ? applyClient(activeClient, state.cashierName, tenantData, state) : {}),
+            ...(activeClient && activeClient.id !== state.activeClientId
+              ? { lockedCart: null, cartOwnerKey: "" }
+              : {})
           };
         }),
       refreshActiveClientProfile: (incoming) =>
@@ -1421,6 +1582,7 @@ export const usePOSStore = create<POSState>()(
           if (availableStock <= existingQuantity) {
             return {};
           }
+          noteFrequentAdd(state.activeClientId, product.id);
           const firstLot = product.lots?.[0];
           if (existing) {
             return {
@@ -1512,13 +1674,22 @@ export const usePOSStore = create<POSState>()(
               const availableStock = item.productId === "manual" ? quantity : variant?.stock ?? product?.stock ?? 0;
               return {
                 ...item,
-                quantity: Math.min(Math.max(0, quantity), availableStock)
+                quantity: roundQuantity(Math.min(Math.max(0, quantity), availableStock))
               };
             })
             .filter((item) => item.quantity > 0)
         })),
       removeLine: (lineId) => set((state) => ({ cart: state.cart.filter((item) => item.lineId !== lineId) })),
-      setDiscount: (discount) => set({ discount }),
+      setDiscount: (discount) =>
+        set((state) => ({
+          discount,
+          // Raising the discount past what a manager approved voids the
+          // approval; lowering it keeps the approval valid.
+          discountApproval:
+            state.discountApproval && discount <= state.discountApproval.maxDiscount
+              ? state.discountApproval
+              : null
+        })),
       setTaxRate: (taxRate) => set({ taxRate: normalizedTaxRate(taxRate) }),
       canCompleteSale: (saleCart) => canFulfillCart(get().products, saleCart ?? get().cart),
       completeSale: (createdAt = new Date().toISOString(), saleCart, transactionId, saleDiscount = 0) => {
@@ -1700,16 +1871,16 @@ export const usePOSStore = create<POSState>()(
 
         return saleEntries;
       },
-      clearCart: () => set({ cart: [], discount: 0, activeOrderId: "", activeOrderRound: 1 }),
+      clearCart: () => set({ cart: [], discount: 0, discountApproval: null, activeOrderId: "", activeOrderRound: 1 }),
       setCartFromOpenOrder: (order, items = order.items) => {
         const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
         const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);
-        set({ cart, discount: order.discount, activeOrderId: order.id, activeOrderRound: latestRound + 1 });
+        set({ cart, discount: order.discount, discountApproval: null, activeOrderId: order.id, activeOrderRound: latestRound + 1 });
       }
     }),
     {
       name: "general-pos-store",
-      version: 10,
+      version: 11,
       migrate: (persistedState) => {
         const previous = persistedState as Partial<POSState>;
         const previousActiveClient = restorablePersistedClient(previous.clients ?? [], previous.activeClientId);
@@ -1743,7 +1914,14 @@ export const usePOSStore = create<POSState>()(
           salesLedger: [],
           tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
-          cart: restoredCart(previous.cart),
+          // U2: a restored cart is hidden until the same identity unlocks;
+          // it is never sitting in the visible cart behind the lock screen.
+          cart: [],
+          lockedCart:
+            restoredLockedCart(previous.lockedCart) ??
+            snapshotLockedCart(restoredCart(previous.cart), previous.cartOwnerKey ?? "", "", 1),
+          cartOwnerKey: "",
+          discountApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -1792,7 +1970,12 @@ export const usePOSStore = create<POSState>()(
           // session (or owner intent) without a PIN, else shows the PIN.
           isUnlocked: false,
           sessionRole: "client",
-          cart: restoredCart(merged.cart),
+          cart: [],
+          lockedCart:
+            restoredLockedCart(merged.lockedCart) ??
+            snapshotLockedCart(restoredCart(merged.cart), merged.cartOwnerKey ?? "", "", 1),
+          cartOwnerKey: "",
+          discountApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -1827,7 +2010,17 @@ export const usePOSStore = create<POSState>()(
           salesLedger: clientScopedState ? activeTenantInventory.salesLedger : [],
           tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
           activeCounterId: "all",
-          cart: clientScopedState ? persistableCart(state.cart, state.activeOrderId) : [],
+          // The visible cart persists as a hidden lockedCart snapshot
+          // (power-cut recovery + lock survival in one slot). Held-order
+          // carts keep their order id so they restore as held, never as a
+          // duplicate walk-in sale. Discount approval is never persisted.
+          cart: [],
+          lockedCart: clientScopedState
+            ? (snapshotLockedCart(state.cart, state.cartOwnerKey, state.activeOrderId, state.activeOrderRound) ??
+              state.lockedCart)
+            : null,
+          cartOwnerKey: clientScopedState ? state.cartOwnerKey : "",
+          discountApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,

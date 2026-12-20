@@ -27,7 +27,55 @@ import {
   type SplitTenderInput,
   type TenderMethod
 } from "../utils/splitPayment";
+import { walletQrPayload } from "../utils/emvQr";
+import { qrSvg } from "../utils/qrCode";
+import { discountApprovalCovers } from "../services/discountApprovalService";
 import { useT } from "../i18n/language";
+
+interface WalletQrViewProps {
+  label: string;
+  storedPayload: string;
+  amount: number;
+  onExpand?: () => void;
+}
+
+/**
+ * Customer-facing wallet QR: EMV/MMQR payloads carry the amount inside
+ * the code; other payloads render as stored with the amount in large
+ * type for manual entry. Tap expands to full screen for scanning.
+ */
+function WalletQrView({ label, storedPayload, amount, onExpand }: WalletQrViewProps) {
+  const t = useT();
+  const { payload, amountEmbedded } = walletQrPayload(storedPayload, amount);
+  let svg = "";
+  try {
+    svg = qrSvg(payload, { margin: 2 });
+  } catch {
+    svg = "";
+  }
+  if (!svg) {
+    return <p className="wallet-payment-note">{t("pay.qrTooLarge")}</p>;
+  }
+  return (
+    <div className="wallet-qr">
+      <strong>{t("pay.scanToPay", { amount: formatMoney(amount) })}</strong>
+      <button
+        type="button"
+        className="wallet-qr-image"
+        onClick={onExpand}
+        title={t("pay.showQrFullScreen")}
+        aria-label={t("pay.showQrFullScreen")}
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+      <span>{label}</span>
+      <small>
+        {amountEmbedded
+          ? t("pay.qrAmountIncluded")
+          : t("pay.qrEnterAmount", { amount: formatMoney(amount) })}
+      </small>
+    </div>
+  );
+}
 
 interface PaymentModalProps {
   open: boolean;
@@ -99,6 +147,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState("");
   const [paymentAccountNote, setPaymentAccountNote] = useState("");
   const [paymentAccountsLoading, setPaymentAccountsLoading] = useState(false);
+  const [qrOverlay, setQrOverlay] = useState<{ label: string; storedPayload: string; amount: number } | null>(null);
   const [terminalCustomers, setTerminalCustomers] = useState<TerminalCustomer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<TerminalCustomer | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
@@ -109,6 +158,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(defaultPrinterSettings);
   const cart = usePOSStore((state) => state.cart);
   const discount = usePOSStore((state) => state.discount);
+  const discountApproval = usePOSStore((state) => state.discountApproval);
   const taxRate = usePOSStore((state) => state.taxRate);
   const clearCart = usePOSStore((state) => state.clearCart);
   const activeOrderId = usePOSStore((state) => state.activeOrderId);
@@ -190,6 +240,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setIsCompleting(false);
     setReceiptOptionsOpen(false);
     setSelectedPaymentAccountId("");
+    setQrOverlay(null);
     setTerminalCustomers([]);
     setSelectedCustomer(null);
     setCustomerQuery("");
@@ -413,6 +464,20 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
     const createdAt = new Date().toISOString();
     const terminalSession = getCashierTerminalSession(activeClient?.storeId);
+    // A non-manager cashier discount without a live manager approval would
+    // be rejected by the server on sync; stop here with a clear message
+    // instead of queueing a sale that can never settle.
+    const needsDiscountApproval = Boolean(
+      sessionRole === "client" &&
+        isSupabaseConfigured &&
+        activeClient?.storeId &&
+        isSupabaseUuid(activeClient.storeId) &&
+        terminalSession?.cashierRole !== "manager"
+    );
+    if (needsDiscountApproval && discount > 0 && !discountApprovalCovers(discountApproval, discount)) {
+      setStatus(t("cart.discountNeedsApproval"));
+      return;
+    }
     const requiresCashShift = Boolean(
       sessionRole === "client" &&
         isSupabaseConfigured &&
@@ -497,6 +562,16 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       cashShiftId: terminalSession?.activeShiftId,
       branchId: terminalSession?.branchId ?? activeBranch?.id,
       branchName: terminalSession?.branchName ?? activeBranch?.name,
+      branchAddress: activeBranch?.address,
+      branchPhone: activeBranch?.phone,
+      discountApprovalToken:
+        discount > 0 && discountApprovalCovers(discountApproval, discount)
+          ? discountApproval?.token
+          : undefined,
+      discountApprovedBy:
+        discount > 0 && discountApprovalCovers(discountApproval, discount)
+          ? discountApproval?.managerName
+          : undefined,
       createdAt,
       items: saleCart,
       totals: saleTotals,
@@ -814,6 +889,23 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                         disabled={isCompleting}
                       />
                       {account && <span>{account.label}</span>}
+                      {account?.qrPayload && Number(row.amount) > 0 && (
+                        <button
+                          type="button"
+                          className="split-show-qr"
+                          onClick={() =>
+                            setQrOverlay({
+                              label: account.label,
+                              storedPayload: account.qrPayload!,
+                              amount: Number(row.amount)
+                            })
+                          }
+                          disabled={isCompleting}
+                        >
+                          <QrCode size={16} />
+                          {t("pay.showQrFullScreen")}
+                        </button>
+                      )}
                     </label>
                   )}
                 </div>
@@ -873,6 +965,20 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   </button>
                 )}
               </div>
+            )}
+            {selectedPaymentAccount?.qrPayload && (
+              <WalletQrView
+                label={selectedPaymentAccount.label}
+                storedPayload={selectedPaymentAccount.qrPayload}
+                amount={totals.total}
+                onExpand={() =>
+                  setQrOverlay({
+                    label: selectedPaymentAccount.label,
+                    storedPayload: selectedPaymentAccount.qrPayload!,
+                    amount: totals.total
+                  })
+                }
+              />
             )}
             {!paymentAccountsLoading && !selectedPaymentAccount && (
               <p className="wallet-payment-note">{t("pay.noMerchantAccount")}</p>
@@ -1023,6 +1129,33 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                   disabled={isCompleting}
                 />
               </label>
+              <label className="receipt-footer-field">
+                {t("pay.logoText")}
+                <input
+                  value={printerSettings.logoText ?? ""}
+                  onChange={(event) => updatePrinterSettings({ logoText: event.target.value.slice(0, 60) })}
+                  placeholder={t("pay.logoTextPlaceholder")}
+                  disabled={isCompleting}
+                />
+              </label>
+              <label className="receipt-footer-field">
+                {t("pay.shopAddress")}
+                <input
+                  value={printerSettings.shopAddress ?? ""}
+                  onChange={(event) => updatePrinterSettings({ shopAddress: event.target.value.slice(0, 180) })}
+                  placeholder={t("pay.shopAddressPlaceholder")}
+                  disabled={isCompleting}
+                />
+              </label>
+              <label className="receipt-footer-field">
+                {t("pay.shopPhone")}
+                <input
+                  value={printerSettings.shopPhone ?? ""}
+                  onChange={(event) => updatePrinterSettings({ shopPhone: event.target.value.slice(0, 40) })}
+                  placeholder={t("pay.shopPhonePlaceholder")}
+                  disabled={isCompleting}
+                />
+              </label>
             </div>
           )}
         </section>
@@ -1045,6 +1178,20 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           </button>
         )}
       </section>
+      {qrOverlay && (
+        <div className="wallet-qr-overlay" role="dialog" aria-modal="true" aria-label={t("pay.showQrFullScreen")} onClick={() => setQrOverlay(null)}>
+          <button
+            type="button"
+            className="wallet-qr-overlay-close"
+            onClick={() => setQrOverlay(null)}
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <X size={22} />
+          </button>
+          <WalletQrView label={qrOverlay.label} storedPayload={qrOverlay.storedPayload} amount={qrOverlay.amount} />
+        </div>
+      )}
     </div>
   );
 }

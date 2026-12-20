@@ -113,3 +113,18 @@ begin
   end loop;
   raise notice 'SMOKE PASS: anon owner-RPC revocation';
 end $$;
+
+-- U2 2026-12-20: manager discount approval RPC + table (20261220160000).
+do $$
+begin
+  if to_regprocedure('public.approve_terminal_discount(uuid,text,text,numeric)') is null then
+    raise exception 'SMOKE FAIL: approve_terminal_discount missing';
+  end if;
+  if not has_function_privilege('anon', 'public.approve_terminal_discount(uuid,text,text,numeric)', 'execute') then
+    raise exception 'SMOKE FAIL: approve_terminal_discount lost anon execute';
+  end if;
+  if to_regclass('public.discount_approvals') is null then
+    raise exception 'SMOKE FAIL: discount_approvals table missing';
+  end if;
+  raise notice 'SMOKE PASS: U2 discount approval';
+end $$;
