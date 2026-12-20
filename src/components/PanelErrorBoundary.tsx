@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createTranslator, type Language } from "../i18n/strings";
 import { useLanguageStore } from "../i18n/language";
+import { reportClientError } from "../services/errorBeacon";
 
 interface PanelErrorBoundaryProps {
   children: ReactNode;
@@ -41,6 +42,9 @@ export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, Panel
     // Keep the failure visible in the console for support/debugging;
     // the shop-facing UI only shows the friendly fallback below.
     console.error("Panel crashed:", error, info.componentStack);
+    // S2: also beacon it to Supabase so Zeus sees shop crashes without
+    // opening devtools on the tablet. Fail-silent.
+    void reportClientError("panel", error);
   }
 
   private retry = () => {
