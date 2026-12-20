@@ -4,6 +4,15 @@ import { VitePWA } from "vite-plugin-pwa";
 import { brandIconsPlugin } from "./scripts/generate-icons.mjs";
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        // Name the html5-qrcode chunk so the PWA precache can exclude it.
+        manualChunks: (id: string) =>
+          id.includes("html5-qrcode") ? "scanner-lib" : undefined
+      }
+    }
+  },
   plugins: [
     react(),
     // Generates favicon.ico, apple-touch-icon.png, icon-192/512.png and
@@ -50,7 +59,45 @@ export default defineConfig({
       workbox: {
         navigateFallback: "/index.html",
         globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
+        // U1 precache trim: first install over Myanmar mobile data must not
+        // download the ~360KB camera scanner or owner-only panels. Those
+        // chunks runtime-cache on first online use instead (below), so
+        // they still work offline afterwards. Cashier core (index,
+        // PaymentModal, OpenOrdersPanel, ReturnsPanel, QuickCalculator)
+        // stays precached.
+        globIgnores: [
+          "**/assets/ScannerModal-*.js",
+          "**/assets/scanner-lib-*.js",
+          "**/assets/OwnerAdminPanel-*.js",
+          "**/assets/ProductManager-*.js",
+          "**/assets/InventoryDashboard-*.js",
+          "**/assets/ReportsDashboard-*.js",
+          "**/assets/FinancialManagementPanel-*.js",
+          "**/assets/BusinessToolsPanel-*.js",
+          "**/assets/StaffManager-*.js",
+          "**/assets/BranchManager-*.js",
+          "**/assets/ShopSettingsPanel-*.js",
+          "**/assets/OwnerActivityPanel-*.js",
+          "**/assets/CashShiftsDashboard-*.js",
+          "**/assets/financialService-*.js"
+        ],
         runtimeCaching: [
+          {
+            // Hashed lazy chunks (scanner + owner panels): cache-first is
+            // safe because filenames change every deploy.
+            urlPattern: ({ url, request }) =>
+              url.origin === self.location.origin &&
+              url.pathname.startsWith("/assets/") &&
+              request.destination === "script",
+            handler: "CacheFirst",
+            options: {
+              cacheName: "nexamint-pos-chunks",
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              }
+            }
+          },
           {
             urlPattern: ({ request }) => request.destination === "image",
             handler: "CacheFirst",

@@ -23,6 +23,9 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   const taxRate = usePOSStore((state) => state.taxRate);
   const sessionRole = usePOSStore((state) => state.sessionRole);
   const setCartFromOpenOrder = usePOSStore((state) => state.setCartFromOpenOrder);
+  const cart = usePOSStore((state) => state.cart);
+  const activeOrderId = usePOSStore((state) => state.activeOrderId);
+  const discount = usePOSStore((state) => state.discount);
   const storeId = useMemo(
     () => clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId,
     [activeClientId, clients]
@@ -117,6 +120,23 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   };
 
   const resume = async (initialOrder: OpenOrder) => {
+    // Resume guard: never silently replace a non-empty cart. Resuming the
+    // order already in the cart is fine; anything else needs a confirm.
+    const isCurrentOrder =
+      activeOrderId === initialOrder.id || activeOrderId === initialOrder.localId;
+    if (cart.length > 0 && !isCurrentOrder) {
+      const cartTotals = calculateCartTotals(cart, discount, taxRate);
+      const confirmed = window.confirm(
+        t("orders.resumeReplaceConfirm", {
+          count: cart.reduce((sum, item) => sum + item.quantity, 0),
+          total: formatMoney(cartTotals.total),
+          order: initialOrder.customerName
+            ? `${initialOrder.orderNumber} (${initialOrder.customerName})`
+            : initialOrder.orderNumber
+        })
+      );
+      if (!confirmed) return;
+    }
     let order = initialOrder;
     if (order.checkoutLocalId) {
       setNotice(t("orders.paymentWaitingSync"));
@@ -174,6 +194,34 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
       onResume();
     } catch (error) {
       setNotice(error instanceof Error ? t("orders.openFailedDetail", { message: error.message }) : t("orders.openFailed"));
+    } finally {
+      setBusyOrderId("");
+    }
+  };
+
+  const renameLabel = async (order: OpenOrder) => {
+    if (busyOrderId || order.checkoutLocalId) return;
+    const input = window.prompt(t("orders.labelPrompt"), order.customerName ?? "");
+    if (input === null) return;
+    const customerName = input.trim().slice(0, 120) || undefined;
+    setBusyOrderId(order.localId);
+    setNotice("");
+    try {
+      const saved = await saveOpenOrder({ ...order, customerName }, access);
+      if (saved.error) {
+        setNotice(t("orders.labelSaveFailed", { message: saved.error }));
+        return;
+      }
+      setOrders((current) =>
+        current.map((item) => (item.localId === order.localId ? saved.order : item))
+      );
+      setNotice(t("orders.labelSaved"));
+    } catch (error) {
+      setNotice(
+        t("orders.labelSaveFailed", {
+          message: error instanceof Error ? error.message : t("orders.loadFailed")
+        })
+      );
     } finally {
       setBusyOrderId("");
     }
@@ -285,7 +333,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
             <article className={`open-order-row ${includeHistory ? "history" : ""}`} key={order.localId}>
               <div className="open-order-main">
                 <div className="open-order-title">
-                  <strong>{order.orderNumber}</strong>
+                  <strong>{order.customerName ? `${order.customerName} · ${order.orderNumber}` : order.orderNumber}</strong>
                   <span className={`order-sync-state ${order.syncStatus}`}>
                     {order.checkoutLocalId
                       ? order.syncStatus === "failed" ? t("orders.paymentSyncNeeded") : t("orders.paymentPending")
@@ -305,6 +353,11 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                 </span>
               </div>
               <div className="open-order-actions">
+                {!includeHistory && !order.checkoutLocalId && (
+                  <button type="button" onClick={() => void renameLabel(order)} disabled={Boolean(busyOrderId)}>
+                    {t("orders.renameLabel")}
+                  </button>
+                )}
                 {!includeHistory && <button type="button" onClick={() => void resume(order)} disabled={Boolean(busyOrderId) || Boolean(order.checkoutLocalId)}>
                   <RotateCcw size={16} /> {order.checkoutLocalId ? t("orders.paymentPending") : busyOrderId === order.localId ? t("orders.opening") : t("orders.resume")}
                 </button>}

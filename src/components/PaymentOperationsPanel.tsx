@@ -13,6 +13,8 @@ import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import type { DigitalPaymentMethod, StorePaymentAccount, WalletReconciliation } from "../types/pos";
 import { formatMoney, yangonBusinessDate } from "../utils/currency";
+import { parseActualAmount } from "../utils/cashCount";
+import { useT } from "../i18n/language";
 
 const paymentMethodOptions: Array<{ id: DigitalPaymentMethod; label: string }> = [
   { id: "mmqr", label: "MMQR" },
@@ -50,6 +52,7 @@ function accountForm(account: StorePaymentAccount) {
 }
 
 export function PaymentOperationsPanel() {
+  const t = useT();
   const clients = usePOSStore((state) => state.clients);
   const activeClientId = usePOSStore((state) => state.activeClientId);
   const branches = usePOSStore((state) => state.branches);
@@ -185,9 +188,11 @@ export function PaymentOperationsPanel() {
 
   const saveReconciliation = async (row: WalletReconciliation) => {
     const branchId = reconciliationBranchId || defaultBranchId;
-    const actualAmount = Number(actualAmounts[row.paymentAccountId]);
-    if (!Number.isFinite(actualAmount) || actualAmount < 0) {
-      setNote(`Enter the actual received amount for ${row.label}.`);
+    // Blank-actual guard: empty means "not counted", never zero. An
+    // explicit 0 is accepted only when the owner typed it.
+    const actualAmount = parseActualAmount(actualAmounts[row.paymentAccountId]);
+    if (actualAmount === undefined) {
+      setNote(t("closeout.actualRequired", { label: row.label }));
       return;
     }
 
@@ -368,7 +373,7 @@ export function PaymentOperationsPanel() {
                         <span>Note</span>
                         <input value={reconciliationNotes[row.paymentAccountId] ?? ""} maxLength={500} onChange={(event) => setReconciliationNotes((current) => ({ ...current, [row.paymentAccountId]: event.target.value }))} placeholder="Optional variance note" />
                       </label>
-                      <button type="button" className="wallet-closeout-save" onClick={() => void saveReconciliation(row)} disabled={loading}>
+                      <button type="button" className="wallet-closeout-save" onClick={() => void saveReconciliation(row)} disabled={loading || parseActualAmount(entered) === undefined}>
                         <CheckCircle2 size={17} />
                         Save closeout
                       </button>

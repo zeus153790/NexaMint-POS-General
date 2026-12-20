@@ -149,7 +149,10 @@ export function ShopSettingsPanel() {
       {enabledModules.includes("customers") && <CustomerManager />}
       <SupplierManager />
       <PaymentOperationsPanel />
-      {!enabledModules.includes("expense_management") && <ExpenseManager />}
+      {/* Legacy ledger stays visible even with Finances on: its entries count
+          in both Reports net profit and Finances P&L (U1 unify). */}
+      <p className="settings-help">{t("settings.legacyExpenseNote")}</p>
+      <ExpenseManager />
       <CounterManager />
     </section>
   );

@@ -503,6 +503,12 @@ function App() {
           order.localId === state.activeOrderId ||
           (failedHoldLocalIdRef.current && order.localId === failedHoldLocalIdRef.current)
       );
+      // Held-order label: ask who/what this order is for so the held list
+      // is recognisable, not just order numbers. Cancel aborts the hold;
+      // blank keeps no label.
+      const labelInput = window.prompt(t("orders.labelPrompt"), existing?.customerName ?? "");
+      if (labelInput === null) return;
+      const heldLabel = labelInput.trim().slice(0, 120) || undefined;
       const localId = existing?.localId ?? crypto.randomUUID();
       const totalsForOrder = calculateCartTotals(state.cart, state.discount, state.taxRate);
       const now = new Date().toISOString();
@@ -514,7 +520,7 @@ function App() {
         branchId: terminalSession?.branchId ?? activeBranch.id,
         branchName: terminalSession?.branchName ?? activeBranch.name,
         orderNumber: existing?.orderNumber ?? `LOCAL-${now.replace(/[-:.TZ]/g, "").slice(4, 14)}`,
-        customerName: existing?.customerName,
+        customerName: heldLabel,
         tableReference: existing?.tableReference,
         customerReference: existing?.customerReference,
         assignedToMemberId: existing?.assignedToMemberId ?? terminalSession?.cashierId,

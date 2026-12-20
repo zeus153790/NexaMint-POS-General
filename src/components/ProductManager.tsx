@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
 import { useT } from "../i18n/language";
 import type { Translator } from "../i18n/strings";
-import { isSupabaseUuid } from "../services/catalogService";
+import { isSupabaseUuid, listRetiredProducts, setProductActiveInSupabase } from "../services/catalogService";
+import { paginateProducts } from "../utils/productTable";
 import { queueCatalogOperation } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
@@ -104,15 +105,51 @@ export function ProductManager() {
   const setActiveCounter = usePOSStore((state) => state.setActiveCounter);
   const createProduct = usePOSStore((state) => state.createProduct);
   const updateProduct = usePOSStore((state) => state.updateProduct);
+  const setProductActive = usePOSStore((state) => state.setProductActive);
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
+  const storeId = clients.find((client) => client.id === activeClientId)?.storeId ?? "";
   const defaultCounterId = activeCounterId === "all" ? counters[0]?.id ?? "general" : activeCounterId;
   const [form, setForm] = useState(() => emptyProductForm(defaultCounterId));
   const [formNote, setFormNote] = useState("");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [showRetired, setShowRetired] = useState(false);
+  const [retiredProducts, setRetiredProducts] = useState<Product[]>([]);
+  const [tablePage, setTablePage] = useState(1);
+  const [retireBusyId, setRetireBusyId] = useState("");
   const editingProduct = products.find((product) => product.id === editingProductId);
+
+  // Retired products leave the owner catalog RPC, so the restore list is
+  // loaded separately (plus any locally retired rows not yet refreshed).
+  useEffect(() => {
+    if (!showRetired || !isSupabaseConfigured || !isSupabaseUuid(storeId)) return;
+    let cancelled = false;
+    void listRetiredProducts(storeId, activeBranchId).then((result) => {
+      if (cancelled) return;
+      if (result.products) setRetiredProducts(result.products);
+      else if (result.error) setFormNote(result.error);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranchId, showRetired, storeId]);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [activeCounterId, query, showRetired]);
 
   const rows = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return products.filter((product) => {
+    const visible = showRetired
+      ? [
+          ...products.filter((product) => product.isActive === false),
+          ...retiredProducts.filter(
+            (retired) => !products.some((product) => product.id === retired.id)
+          )
+        ]
+      : products.filter((product) => product.isActive !== false);
+    return visible.filter((product) => {
       const matchesCounter = activeCounterId === "all" || product.counterId === activeCounterId;
       const matchesQuery =
         !normalized ||
@@ -124,7 +161,8 @@ export function ProductManager() {
         product.category.toLowerCase().includes(normalized);
       return matchesCounter && matchesQuery;
     });
-  }, [activeCounterId, products, query]);
+  }, [activeCounterId, products, query, retiredProducts, showRetired]);
+  const productPage = paginateProducts(rows, tablePage);
 
   const lowStock = rows.filter((product) => product.stock <= product.lowStockThreshold).length;
   const stockUnits = rows.reduce((sum, product) => sum + product.stock, 0);
@@ -290,6 +328,33 @@ export function ProductManager() {
     setForm(emptyProductForm(product.counterId));
     window.requestAnimationFrame(() => barcodeInputRef.current?.focus());
     setFormNote(syncNote);
+  };
+
+  const toggleProductActive = async (product: Product) => {
+    const nextActive = product.isActive === false;
+    if (!window.confirm(t(nextActive ? "products.restoreConfirm" : "products.retireConfirm", { name: product.name }))) {
+      return;
+    }
+    setRetireBusyId(product.id);
+    try {
+      if (isSupabaseConfigured && isSupabaseUuid(storeId) && isSupabaseUuid(product.id)) {
+        const result = await setProductActiveInSupabase(storeId, product.id, nextActive);
+        if (result.error || result.skippedReason) {
+          setFormNote(t("products.retireFailed", { name: product.name, message: result.error ?? result.skippedReason ?? "" }));
+          return;
+        }
+      }
+      setProductActive(product.id, nextActive);
+      setRetiredProducts((current) =>
+        nextActive
+          ? current.filter((item) => item.id !== product.id)
+          : [{ ...product, isActive: false }, ...current.filter((item) => item.id !== product.id)]
+      );
+      if (editingProductId === product.id && !nextActive) cancelProductEdit();
+      setFormNote(t(nextActive ? "products.restoredDone" : "products.retiredDone", { name: product.name }));
+    } finally {
+      setRetireBusyId("");
+    }
   };
 
   const handleProductBarcodeScan = useCallback((code: string) => {
@@ -516,6 +581,14 @@ export function ProductManager() {
           <Search size={18} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("products.findProduct")} />
         </label>
+        <button
+          className="form-secondary-action"
+          type="button"
+          aria-pressed={showRetired}
+          onClick={() => setShowRetired((current) => !current)}
+        >
+          {showRetired ? t("products.hideRetired") : t("products.showRetired")}
+        </button>
       </div>
 
       <div className="counter-tabs">
@@ -555,7 +628,7 @@ export function ProductManager() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((product) => (
+            {productPage.pageItems.map((product) => (
               <tr key={product.id}>
                 <td>
                   <strong>{product.name}</strong>
@@ -582,20 +655,52 @@ export function ProductManager() {
                 </td>
                 <td>{formatMoney(product.stock * product.cost)}</td>
                 <td className="product-table-actions">
+                  {product.isActive !== false && (
+                    <button
+                      className="table-action"
+                      type="button"
+                      onClick={() => startProductEdit(product)}
+                      aria-label={t("products.editProduct", { name: product.name })}
+                    >
+                      <Pencil size={16} />
+                      {t("owner.edit")}
+                    </button>
+                  )}
                   <button
                     className="table-action"
                     type="button"
-                    onClick={() => startProductEdit(product)}
-                    aria-label={t("products.editProduct", { name: product.name })}
+                    disabled={retireBusyId === product.id}
+                    onClick={() => void toggleProductActive(product)}
                   >
-                    <Pencil size={16} />
-                    {t("owner.edit")}
+                    {product.isActive === false ? t("products.restore") : t("products.retire")}
                   </button>
+                  {product.isActive === false && <span className="stock-model-badge">{t("products.retired")}</span>}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="product-table-pagination">
+        <span>{t("products.pageInfo", { from: productPage.from, to: productPage.to, total: productPage.total })}</span>
+        <button
+          className="form-secondary-action"
+          type="button"
+          disabled={productPage.page <= 1}
+          onClick={() => setTablePage(productPage.page - 1)}
+        >
+          {t("products.prevPage")}
+        </button>
+        <span>{productPage.page} / {productPage.pageCount}</span>
+        <button
+          className="form-secondary-action"
+          type="button"
+          disabled={productPage.page >= productPage.pageCount}
+          onClick={() => setTablePage(productPage.page + 1)}
+        >
+          {t("products.nextPage")}
+        </button>
       </div>
 
       <ScannerModal

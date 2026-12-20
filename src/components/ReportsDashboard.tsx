@@ -17,7 +17,9 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import { useT } from "../i18n/language";
 import { createTranslator, type StringKey, type Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
+import { getFinancialProfitLoss, getUnifiedExpenseTotals } from "../services/financialService";
 import { listStoreOperatingExpenses } from "../services/myanmarRetailService";
+import { unifiedFromProfitLoss, type UnifiedExpenseTotals } from "../utils/expenseTotals";
 import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
@@ -130,6 +132,7 @@ export function ReportsDashboard() {
   const [selectedTransactionKey, setSelectedTransactionKey] = useState("");
   const [offlineAttention, setOfflineAttention] = useState({ sales: 0, catalog: 0, failed: 0 });
   const [operatingExpenses, setOperatingExpenses] = useState<OperatingExpense[]>([]);
+  const [unifiedExpenses, setUnifiedExpenses] = useState<UnifiedExpenseTotals | undefined>();
   const [expenseLedgerState, setExpenseLedgerState] = useState<"idle" | "loading" | "ready" | "error" | "local">("idle");
   const [expenseLedgerMessage, setExpenseLedgerMessage] = useState("");
   const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
@@ -167,26 +170,47 @@ export function ReportsDashboard() {
     };
   }, [refreshOfflineAttention]);
 
+  // One expense source for Reports net profit and Finances P&L: accrual
+  // Finances expenses + legacy/drawer entries - other income. Unified RPC
+  // first (works even when expense_management is off); pre-migration, fall
+  // back to the Finances P&L RPC, which already sums both ledgers.
+  const loadUnifiedExpenses = useCallback(
+    async (startDate: string, endDate: string): Promise<UnifiedExpenseTotals | undefined> => {
+      const unified = await getUnifiedExpenseTotals(activeStoreId, startDate, endDate, activeBranchId);
+      if (unified.data) return unified.data;
+      const profitLoss = await getFinancialProfitLoss(activeStoreId, startDate, endDate, activeBranchId);
+      if (profitLoss.data) return unifiedFromProfitLoss(profitLoss.data);
+      return undefined;
+    },
+    [activeBranchId, activeStoreId]
+  );
+
   const refreshOperatingExpenses = useCallback(async () => {
     if (!hasRemoteExpenseLedger) {
       setOperatingExpenses([]);
+      setUnifiedExpenses(undefined);
       setExpenseLedgerState("local");
       setExpenseLedgerMessage("");
       return;
     }
-    const result = await listStoreOperatingExpenses(activeStoreId, {
-      branchId: activeBranchId,
-      startDate: activeReportDateRange.startDate,
-      endDate: activeReportDateRange.endDate
-    });
-    if (result.expenses) {
-      setOperatingExpenses(result.expenses);
+    const [result, unified] = await Promise.all([
+      listStoreOperatingExpenses(activeStoreId, {
+        branchId: activeBranchId,
+        startDate: activeReportDateRange.startDate,
+        endDate: activeReportDateRange.endDate
+      }),
+      loadUnifiedExpenses(activeReportDateRange.startDate, activeReportDateRange.endDate)
+    ]);
+    if (result.expenses) setOperatingExpenses(result.expenses);
+    if (unified) {
+      setUnifiedExpenses(unified);
       setExpenseLedgerState("ready");
       return;
     }
+    setUnifiedExpenses(undefined);
     setExpenseLedgerState("error");
     setExpenseLedgerMessage(result.error ?? result.skippedReason ?? t("reports.expenseLoadFailed"));
-  }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger, t]);
+  }, [activeBranchId, activeReportDateRange.endDate, activeReportDateRange.startDate, activeStoreId, hasRemoteExpenseLedger, loadUnifiedExpenses, t]);
 
   // Sales come via App activity polling (45s); expenses poll here too so
   // reports stay current across devices without manual refresh.
@@ -237,9 +261,7 @@ export function ReportsDashboard() {
     const margin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
     const isFullProfitScope = counterFilter === "all" && categoryFilter === "all";
     const canCalculateNetProfit = isFullProfitScope && expenseLedgerState === "ready";
-    const operatingExpenseTotal = canCalculateNetProfit
-      ? operatingExpenses.reduce((sum, expense) => sum + (expense.status === "active" ? expense.amount : 0), 0)
-      : 0;
+    const operatingExpenseTotal = canCalculateNetProfit ? unifiedExpenses?.deduction ?? 0 : 0;
     const netProfit = grossProfit - operatingExpenseTotal;
     const netMargin = revenue > 0 ? (netProfit / revenue) * 100 : 0;
 
@@ -304,7 +326,7 @@ export function ReportsDashboard() {
       topProducts: Array.from(byProduct.values()).sort((a, b) => b.profit - a.profit).slice(0, 6),
       counterBreakdown: Array.from(byCounter.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 5)
     };
-  }, [categoryFilter, counterFilter, counters, expenseLedgerState, filteredLedger, operatingExpenses, productMeta, products]);
+  }, [categoryFilter, counterFilter, counters, expenseLedgerState, filteredLedger, productMeta, products, unifiedExpenses]);
 
   const transactions = useMemo(() => {
     const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
@@ -402,16 +424,20 @@ export function ReportsDashboard() {
     const dateRange = reportDateRange(downloadRange, customFrom, customTo);
     let exportExpenses: OperatingExpense[] = [];
     let expenseExportMessage = "";
+    let exportUnified: UnifiedExpenseTotals | undefined;
 
     if (hasRemoteExpenseLedger) {
-      const expenseResult = await listStoreOperatingExpenses(activeStoreId, {
-        branchId: activeBranchId,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate
-      });
-      if (expenseResult.expenses) {
-        exportExpenses = expenseResult.expenses;
-      } else {
+      const [expenseResult, unified] = await Promise.all([
+        listStoreOperatingExpenses(activeStoreId, {
+          branchId: activeBranchId,
+          startDate: dateRange.startDate,
+          endDate: dateRange.endDate
+        }),
+        loadUnifiedExpenses(dateRange.startDate, dateRange.endDate)
+      ]);
+      if (expenseResult.expenses) exportExpenses = expenseResult.expenses;
+      exportUnified = unified;
+      if (!unified) {
         expenseExportMessage = expenseResult.error ?? expenseResult.skippedReason ?? "Operating expense data could not be loaded.";
       }
     } else {
@@ -419,9 +445,7 @@ export function ReportsDashboard() {
     }
 
     const canCalculateExportNet = counterFilter === "all" && categoryFilter === "all" && !expenseExportMessage;
-    const operatingExpenseTotal = canCalculateExportNet
-      ? exportExpenses.reduce((sum, expense) => sum + (expense.status === "active" ? expense.amount : 0), 0)
-      : 0;
+    const operatingExpenseTotal = canCalculateExportNet ? exportUnified?.deduction ?? 0 : 0;
     const netProfit = revenue - cost - operatingExpenseTotal;
     const summaryRows = [
       ["NexaMint POS Report", enT(`reports.${downloadRange}` as StringKey)],
@@ -432,7 +456,15 @@ export function ReportsDashboard() {
       ["Revenue", revenue],
       ["Cost", cost],
       ["Gross Profit", revenue - cost],
-      ["Operating Expenses", canCalculateExportNet ? operatingExpenseTotal : "Not allocated for this report scope"],
+      ["Operating Expenses (Finances + legacy - other income, same as Finances P&L)", canCalculateExportNet ? operatingExpenseTotal : "Not allocated for this report scope"],
+      ...(canCalculateExportNet && exportUnified
+        ? [
+            ["Finances (accrual) operating expenses", exportUnified.accrualOperating],
+            ["Finances other expenses", exportUnified.accrualOther],
+            ["Legacy/drawer operating expenses", exportUnified.legacyOperating],
+            ["Other income", exportUnified.otherIncome]
+          ]
+        : []),
       ["Net Profit", canCalculateExportNet ? netProfit : "Not calculated for this report scope"],
       ...(expenseExportMessage ? [["Expense ledger note", expenseExportMessage]] : []),
       []
@@ -564,7 +596,7 @@ export function ReportsDashboard() {
           <CircleDollarSign size={20} />
           <span>{t("owner.operatingExpenses")}</span>
           <strong>{report.canCalculateNetProfit ? formatMoney(report.operatingExpenseTotal) : "--"}</strong>
-          <small>{report.canCalculateNetProfit ? t("reports.ofRevenue", { percent: percent(operatingExpenseRatio) }) : t("reports.allCountersCategoriesRequired")}</small>
+          <small>{report.canCalculateNetProfit && unifiedExpenses ? t("reports.unifiedExpenseNote", { accrual: formatMoney(unifiedExpenses.accrualOperating + unifiedExpenses.accrualOther - unifiedExpenses.otherIncome), legacy: formatMoney(unifiedExpenses.legacyOperating) }) : t("reports.allCountersCategoriesRequired")}</small>
         </article>
         <article className={`report-card ${report.canCalculateNetProfit && report.netProfit >= 0 ? "success" : "warning"}`}>
           <TrendingUp size={20} />
@@ -660,7 +692,7 @@ export function ReportsDashboard() {
               <>
                 <div className="expense">
                   <span>{t("owner.operatingExpenses")}</span>
-                  <strong>-{formatMoney(report.operatingExpenseTotal)}</strong>
+                  <strong>{report.operatingExpenseTotal >= 0 ? "-" : "+"}{formatMoney(Math.abs(report.operatingExpenseTotal))}</strong>
                   <i style={{ "--bar-width": `${Math.min(100, operatingExpenseRatio)}%` } as CSSProperties} />
                 </div>
                 <div className="net">

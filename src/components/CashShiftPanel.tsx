@@ -5,12 +5,16 @@ import { POS_REALTIME_EVENT, pollingIntervalMs, useRealtimeMode } from "../servi
 import {
   closeCashShift,
   getActiveCashShift,
+  listCashDrawerCashIns,
   listCashDrawerExpenses,
   openCashShift,
+  recordCashDrawerCashIn,
   recordCashDrawerExpense,
   reverseCashDrawerExpense,
+  type CashDrawerCashIn,
   type CashDrawerExpense
 } from "../services/cashShiftService";
+import { shouldRevealExpected } from "../utils/cashCount";
 import { isSupabaseUuid } from "../services/catalogService";
 import { getQueuedTransactions } from "../services/offlineQueue";
 import { printBrowserCashShiftSummary } from "../services/receiptPrinter";
@@ -68,6 +72,9 @@ export function CashShiftPanel() {
     confirmed: false
   });
   const [drawerPayouts, setDrawerPayouts] = useState<CashDrawerExpense[]>([]);
+  const [cashInForm, setCashInForm] = useState({ amount: "", description: "", reference: "", confirmed: false });
+  const [cashIns, setCashIns] = useState<CashDrawerCashIn[]>([]);
+  const [cashInStatus, setCashInStatus] = useState("");
   const [payoutStatus, setPayoutStatus] = useState("");
   const [reversingPayoutId, setReversingPayoutId] = useState("");
   const [payoutReturnReason, setPayoutReturnReason] = useState("");
@@ -90,6 +97,8 @@ export function CashShiftPanel() {
   const closingCash = countedCash.trim() ? amountFrom(countedCash) : denominationTotal;
   const hasCountedCash = Boolean(countedCash.trim()) || denominations.some((denomination) => Boolean(cashCounts[denomination]?.trim()));
   const closingVariance = hasCountedCash && Number.isFinite(closingCash) ? closingCash - expectedCash : undefined;
+  // Blind count: expected/variance stay hidden until a count is entered.
+  const revealExpected = shouldRevealExpected(countedCash, cashCounts);
   const varianceNeedsNote = closingVariance !== undefined && Math.abs(closingVariance) >= 1;
   const isManagerTerminal = terminalSession?.cashierRole === "manager";
   const managerCanRecordPayout = Boolean(shift && isManagerTerminal);
@@ -100,7 +109,11 @@ export function CashShiftPanel() {
       return;
     }
 
-    const result = await listCashDrawerExpenses(storeId, terminalToken);
+    const [result, cashInResult] = await Promise.all([
+      listCashDrawerExpenses(storeId, terminalToken),
+      listCashDrawerCashIns(storeId, terminalToken)
+    ]);
+    if (cashInResult.cashIns) setCashIns(cashInResult.cashIns);
     if (result.payouts) {
       setDrawerPayouts(result.payouts);
       return;
@@ -299,7 +312,8 @@ export function CashShiftPanel() {
       return;
     }
     if (amount - expectedCash > 0.009) {
-      setPayoutStatus(t("payout.moreThanExpected", { amount: formatMoney(expectedCash) }));
+      // Blind count: never print the expected figure here.
+      setPayoutStatus(t("payout.moreThanExpected", { amount: t("shift.expectedHidden") }));
       return;
     }
 
@@ -320,7 +334,41 @@ export function CashShiftPanel() {
 
       setPayoutForm({ category: "other", description: "", amount: "", reference: "", note: "", confirmed: false });
       await Promise.all([loadShift(true), loadPayouts()]);
-      setPayoutStatus(t("payout.recorded", { amount: formatMoney(result.expectedCash ?? expectedCash - amount) }));
+      setPayoutStatus(t("payout.recorded", { amount: t("shift.expectedHidden") }));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const recordCashIn = async () => {
+    if (!shift || terminalSession.cashierRole !== "manager") {
+      setCashInStatus(t("cashIn.managerRequired"));
+      return;
+    }
+    const amount = amountFrom(cashInForm.amount);
+    if (!cashInForm.description.trim() || !Number.isFinite(amount) || amount <= 0) {
+      setCashInStatus(t("cashIn.invalid"));
+      return;
+    }
+    if (!cashInForm.confirmed) {
+      setCashInStatus(t("cashIn.confirmRequired"));
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await recordCashDrawerCashIn(storeId, terminalSession.token, {
+        amount,
+        description: cashInForm.description,
+        reference: cashInForm.reference
+      });
+      if (result.error || result.skippedReason) {
+        setCashInStatus(t("cashIn.failed", { message: result.error ?? result.skippedReason ?? "" }));
+        return;
+      }
+      setCashInForm({ amount: "", description: "", reference: "", confirmed: false });
+      setCashInStatus(t("cashIn.recorded"));
+      await loadPayouts();
+      await loadShift(true);
     } finally {
       setLoading(false);
     }
@@ -348,7 +396,7 @@ export function CashShiftPanel() {
       await Promise.all([loadShift(true), loadPayouts()]);
       setReversingPayoutId("");
       setPayoutReturnReason("");
-      setPayoutStatus(t("payout.returnRecorded", { amount: formatMoney(result.expectedCash ?? expectedCash + payout.amount) }));
+      setPayoutStatus(t("payout.returnRecorded", { amount: t("shift.expectedHidden") }));
     } finally {
       setLoading(false);
     }
@@ -391,7 +439,7 @@ export function CashShiftPanel() {
             </div>
             <div className="cash-shift-metric">
               <span>{t("shift.expectedCash")}</span>
-              <strong>{formatMoney(expectedCash)}</strong>
+              <strong>{revealExpected ? formatMoney(expectedCash) : t("shift.expectedHidden")}</strong>
             </div>
             </div>
             <button className="cash-shift-close-toggle" type="button" onClick={() => setCloseFormOpen((open) => !open)} disabled={loading}>
@@ -404,7 +452,7 @@ export function CashShiftPanel() {
             <div className="cash-shift-close-form">
               <div>
                 <strong>{t("shift.countDrawerTitle")}</strong>
-                <span>{t("shift.countDrawerHint")}</span>
+                <span>{t("shift.countDrawerHint")} {t("shift.blindCountHint")}</span>
               </div>
               <div className="cash-shift-close-inputs">
                 <label>
@@ -421,7 +469,7 @@ export function CashShiftPanel() {
                   {varianceNeedsNote ? t("shift.closeNoteRequired") : t("shift.closeNote")}
                   <input value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("shift.closeNotePlaceholder")} disabled={loading} />
                 </label>
-                {closingVariance !== undefined && (
+                {revealExpected && closingVariance !== undefined && (
                   <div className={`cash-shift-variance ${closingVariance === 0 ? "balanced" : closingVariance < 0 ? "short" : "over"}`}>
                     <span>{closingVariance === 0 ? t("shift.drawerBalanced") : closingVariance < 0 ? t("shift.short") : t("shift.over")}</span>
                     <strong>{formatMoney(Math.abs(closingVariance))}</strong>
@@ -596,6 +644,67 @@ export function CashShiftPanel() {
                   </div>
                 </div>
               )}
+              </section>
+            </details>
+          )}
+
+          {managerCanRecordPayout && (
+            <details className="cash-payout-disclosure">
+              <summary>
+                <CircleDollarSign size={18} />
+                <span><strong>{t("cashIn.title")}</strong><small>{t("cashIn.hint")}</small></span>
+              </summary>
+              <section className="cash-payout-panel" aria-label={t("cashIn.title")}>
+                <div className="cash-payout-fields">
+                  <label>
+                    {t("cashIn.amount")}
+                    <input type="number" min="0" step="0.01" inputMode="decimal" value={cashInForm.amount}
+                      onChange={(event) => setCashInForm((current) => ({ ...current, amount: event.target.value }))}
+                      placeholder="0" disabled={loading} />
+                  </label>
+                  <label className="cash-payout-wide">
+                    {t("cashIn.description")}
+                    <input maxLength={240} value={cashInForm.description}
+                      onChange={(event) => setCashInForm((current) => ({ ...current, description: event.target.value }))}
+                      placeholder={t("cashIn.descriptionPlaceholder")} disabled={loading} />
+                  </label>
+                  <label>
+                    {t("cashIn.reference")}
+                    <input maxLength={180} value={cashInForm.reference}
+                      onChange={(event) => setCashInForm((current) => ({ ...current, reference: event.target.value }))}
+                      disabled={loading} />
+                  </label>
+                </div>
+                <div className="cash-payout-actions">
+                  <label className="cash-payout-confirm">
+                    <input type="checkbox" checked={cashInForm.confirmed}
+                      onChange={(event) => setCashInForm((current) => ({ ...current, confirmed: event.target.checked }))}
+                      disabled={loading} />
+                    <span>{t("cashIn.confirmAdded")}</span>
+                  </label>
+                  <button type="button" onClick={() => void recordCashIn()} disabled={loading || !cashInForm.confirmed}>
+                    <CircleDollarSign size={17} /> {t("cashIn.record")}
+                  </button>
+                </div>
+                {cashInStatus && <p className="cash-payout-status">{cashInStatus}</p>}
+                {cashIns.length > 0 && (
+                  <div className="cash-payout-history">
+                    <div className="cash-payout-history-heading">
+                      <strong>{t("cashIn.listTitle")}</strong>
+                    </div>
+                    <div className="cash-payout-list">
+                      {cashIns.map((cashIn) => (
+                        <article key={cashIn.id} className="cash-payout-item">
+                          <div>
+                            <strong>{cashIn.description}</strong>
+                            <span>{formatDateTime(cashIn.createdAt)}{cashIn.reference ? ` · ${cashIn.reference}` : ""}</span>
+                          </div>
+                          <strong>+{formatMoney(cashIn.amount)}</strong>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             </details>
           )}
