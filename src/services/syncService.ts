@@ -358,3 +358,25 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
 
   return result;
 }
+
+/**
+ * Auto-retry pacing for failed queue syncs (audit section 8): a router
+ * that is up while the ISP is down keeps navigator.onLine true, so the
+ * "online" event never fires again and failed sales used to sit until a
+ * human tapped Sync now. First retry after 60s, doubling per consecutive
+ * failed round, capped at 5 minutes so a poison entry (validation error
+ * that will never pass) costs at most one attempt per 5 minutes while
+ * the terminal is visible. A round with no failures resets the count.
+ */
+export const SYNC_RETRY_BASE_MS = 60_000;
+export const SYNC_RETRY_MAX_MS = 5 * 60_000;
+
+export function nextSyncRetryDelayMs(consecutiveFailedRounds: number): number {
+  const rounds = Math.max(1, Math.floor(consecutiveFailedRounds));
+  return Math.min(SYNC_RETRY_BASE_MS * 2 ** (rounds - 1), SYNC_RETRY_MAX_MS);
+}
+
+/** True when a sync round left work that a timed retry could clear. */
+export function syncResultNeedsRetry(result: SyncResult): boolean {
+  return result.failed > 0 || result.catalogFailed > 0 || (result.openOrdersFailed ?? 0) > 0;
+}

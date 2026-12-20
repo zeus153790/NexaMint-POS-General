@@ -327,6 +327,45 @@ function persistedBranchForClient(
   return persisted ? { ...persisted, isActive: true } : localMainBranch(client);
 }
 
+/**
+ * Walk-in cart lines safe to persist across a power cut / browser restart
+ * (audit section 8). Only plain lines: the discount is never persisted (a
+ * manager-approved discount must not resurrect for the next cashier), a
+ * held-order cart is never persisted (the held order itself is the durable
+ * record; restoring its lines as a walk-in sale could double-sell), and
+ * unitCost is stripped like the cashier-safe catalog cache (the server
+ * re-derives cost at checkout). Locking the terminal still clears the
+ * cart, as before; this only covers the browser dying mid-sale.
+ */
+export function persistableCart(cart: CartItem[], activeOrderId: string): CartItem[] {
+  if (activeOrderId) {
+    return [];
+  }
+  return cart.slice(0, 200).map((item) => ({ ...item, unitCost: undefined }));
+}
+
+/** Validate a persisted cart before restoring it; corrupt lines drop out. */
+export function restoredCart(value: unknown): CartItem[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter(
+      (item): item is CartItem =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as CartItem).lineId === "string" &&
+        typeof (item as CartItem).productId === "string" &&
+        typeof (item as CartItem).productName === "string" &&
+        Number.isFinite((item as CartItem).unitPrice) &&
+        (item as CartItem).unitPrice >= 0 &&
+        Number.isFinite((item as CartItem).quantity) &&
+        (item as CartItem).quantity > 0
+    )
+    .slice(0, 200)
+    .map((item) => ({ ...item, unitCost: undefined, roundNumber: 1 }));
+}
+
 function applyClient(
   client: ClientAccount,
   cashierName?: string,
@@ -1678,7 +1717,7 @@ export const usePOSStore = create<POSState>()(
           salesLedger: [],
           tenantInventory: cashierTenantInventory(tenantKeyForClient(activeClient), safeInventory),
           activeCounterId: "all",
-          cart: [],
+          cart: restoredCart(previous.cart),
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -1727,7 +1766,7 @@ export const usePOSStore = create<POSState>()(
           // session (or owner intent) without a PIN, else shows the PIN.
           isUnlocked: false,
           sessionRole: "client",
-          cart: [],
+          cart: restoredCart(merged.cart),
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -1762,7 +1801,7 @@ export const usePOSStore = create<POSState>()(
           salesLedger: clientScopedState ? activeTenantInventory.salesLedger : [],
           tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
           activeCounterId: "all",
-          cart: [],
+          cart: clientScopedState ? persistableCart(state.cart, state.activeOrderId) : [],
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,

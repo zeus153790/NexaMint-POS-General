@@ -7,6 +7,7 @@ import {
   Building2,
   Camera,
   CheckCircle2,
+  CircleAlert,
   CircleDollarSign,
   Calculator,
   CloudOff,
@@ -38,7 +39,8 @@ import { isSupabaseConfigured, supabase } from "./services/supabase";
 import { clearRememberedOwnerWorkspace } from "./services/ownerWorkspaceSession";
 import { getQueuedOpenOrders } from "./services/offlineQueue";
 import { listOpenOrders, saveOpenOrder } from "./services/openOrderService";
-import { syncQueuedTransactions } from "./services/syncService";
+import { nextSyncRetryDelayMs, syncQueuedTransactions, syncResultNeedsRetry } from "./services/syncService";
+import { checkClockSkew, type ClockSkew } from "./services/clockSkew";
 import { getStoreCheckoutSettings } from "./services/storeSettingsService";
 import { setErrorBeaconStoreId } from "./services/errorBeacon";
 import { listStoreBranches } from "./services/branchService";
@@ -382,6 +384,7 @@ function App() {
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [heldOrderCount, setHeldOrderCount] = useState(0);
   const [toast, setToast] = useState("");
+  const [clockSkew, setClockSkew] = useState<ClockSkew | null>(null);
   const isUnlocked = usePOSStore((state) => state.isUnlocked);
   const selectedPresetId = usePOSStore((state) => state.selectedPresetId);
   const enabledModules = usePOSStore((state) => state.enabledModules);
@@ -843,6 +846,27 @@ function App() {
   useEffect(() => {
     let disposed = false;
     let syncing = false;
+    // Auto-retry with backoff: router-up/ISP-down keeps navigator.onLine
+    // true, so no "online" event ever re-fires after a failed round.
+    // Retry after 60s, doubling to a 5-minute cap, only while visible;
+    // a hidden tab defers to the next visibilitychange instead of
+    // burning battery/data in the background.
+    let retryTimer: number | undefined;
+    let consecutiveFailedRounds = 0;
+    let retryPending = false;
+
+    const scheduleRetry = () => {
+      window.clearTimeout(retryTimer);
+      retryPending = true;
+      retryTimer = window.setTimeout(() => {
+        retryPending = false;
+        if (document.visibilityState !== "visible") {
+          retryPending = true;
+          return;
+        }
+        void syncWhenPossible();
+      }, nextSyncRetryDelayMs(consecutiveFailedRounds));
+    };
 
     const syncWhenPossible = async () => {
       if (disposed || syncing || !navigator.onLine || !isUnlocked || forceOffline || !isSupabaseUuid(activeStoreId)) {
@@ -878,6 +902,14 @@ function App() {
             }
           }
         }
+        if (!disposed && syncResultNeedsRetry(result)) {
+          consecutiveFailedRounds += 1;
+          scheduleRetry();
+        } else if (!disposed) {
+          consecutiveFailedRounds = 0;
+          retryPending = false;
+          window.clearTimeout(retryTimer);
+        }
         if (!disposed && (result.synced > 0 || result.catalogSynced > 0)) {
           // Read the language at toast time so toggling it does not re-run sync.
           const translate = createTranslator(useLanguageStore.getState().language);
@@ -891,7 +923,12 @@ function App() {
           window.setTimeout(() => setToast(""), 2200);
         }
       } catch {
-        // The queue preserves the operation; the Offline Queue view exposes any retry error.
+        // The queue preserves the operation; the Offline Queue view exposes
+        // any retry error, and the backoff timer tries again on its own.
+        if (!disposed) {
+          consecutiveFailedRounds += 1;
+          scheduleRetry();
+        }
       } finally {
         syncing = false;
       }
@@ -900,15 +937,24 @@ function App() {
     const handleOnline = () => {
       void syncWhenPossible();
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && retryPending) {
+        retryPending = false;
+        void syncWhenPossible();
+      }
+    };
 
     if (isSupabaseConfigured) {
       void syncWhenPossible();
       window.addEventListener("online", handleOnline);
+      document.addEventListener("visibilitychange", handleVisibility);
     }
 
     return () => {
       disposed = true;
+      window.clearTimeout(retryTimer);
       window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [
     activeBranch?.id,
@@ -920,6 +966,33 @@ function App() {
     setActivityForActiveTenant,
     setProductsForActiveTenant
   ]);
+
+  // Clock-skew warning at unlock (audit section 3): compare the device
+  // clock with the server's once per unlock; silent when in sync,
+  // offline, or before the get_server_time migration is live.
+  useEffect(() => {
+    if (!isUnlocked || forceOffline || sessionRole === "super_admin") {
+      return;
+    }
+    let disposed = false;
+    void checkClockSkew().then((skew) => {
+      if (!disposed) {
+        setClockSkew(skew);
+      }
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [forceOffline, isUnlocked, sessionRole]);
+
+  // Ask the browser to keep IndexedDB/localStorage under storage pressure
+  // (cheap Android tablets evict best-effort storage; the offline queue
+  // must survive). Best-effort: denial changes nothing.
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => undefined);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isUnlocked && activeView !== "pos") {
@@ -1102,6 +1175,23 @@ function App() {
           </button>
         </div>
       </header>
+
+      {clockSkew && (
+        <div className="clock-skew-banner" role="alert">
+          <CircleAlert size={20} />
+          <div>
+            <strong>
+              {t(clockSkew.deviceAhead ? "clock.skewAhead" : "clock.skewBehind", {
+                minutes: clockSkew.skewMinutes
+              })}
+            </strong>
+            <span>{t("clock.skewHint")}</span>
+          </div>
+          <button type="button" onClick={() => setClockSkew(null)}>
+            {t("clock.dismiss")}
+          </button>
+        </div>
+      )}
 
       <div className="app-frame">
         <aside className="side-nav" aria-label={t("common.workspaceNavigation")}>

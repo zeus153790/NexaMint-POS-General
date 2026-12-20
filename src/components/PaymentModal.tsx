@@ -16,6 +16,7 @@ import { listTerminalPaymentAccounts } from "../services/myanmarRetailService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions } from "../services/syncService";
 import { getCashierTerminalSession } from "../services/terminalSession";
+import { saveLastReceipt } from "../services/lastReceipt";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { OpenOrder, PaymentMethod, PaymentRecord, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
@@ -87,6 +88,11 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [reference, setReference] = useState("");
   const [splitTenders, setSplitTenders] = useState<SplitTenderRow[]>(defaultSplitTenders);
   const [status, setStatus] = useState("");
+  // Set when the sale saved but printing failed/blocked: the modal stays
+  // open with a retry button instead of closing on a dead end. The same
+  // payload is persisted as the last receipt, so reprint also works from
+  // the Sell screen / offline queue after closing this modal.
+  const [printRetryTransaction, setPrintRetryTransaction] = useState<POSTransaction | null>(null);
   const [isCompleting, setIsCompleting] = useState(false);
   const [receiptOptionsOpen, setReceiptOptionsOpen] = useState(false);
   const [paymentAccounts, setPaymentAccounts] = useState<StorePaymentAccount[]>([]);
@@ -180,6 +186,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setReference("");
     setSplitTenders(defaultSplitTenders());
     setStatus("");
+    setPrintRetryTransaction(null);
     setIsCompleting(false);
     setReceiptOptionsOpen(false);
     setSelectedPaymentAccountId("");
@@ -524,6 +531,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       }
 
       saleSaved = true;
+      saveLastReceipt(transaction, printerSettings);
       let orderArchiveWarning = "";
       if (checkoutOpenOrder) {
         try {
@@ -548,6 +556,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       }
 
       let printMessage = `${t("pay.saleSaved")}${orderArchiveWarning ? ` ${orderArchiveWarning}` : ""}`;
+      let printFailed = false;
       if (shouldUseSerialPrinter) {
         const port = await serialPortRequest;
         if (!port) {
@@ -560,12 +569,22 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         printMessage = t("pay.saleSavedReceiptOpened");
       } else if (shouldBrowserPrint) {
         printMessage = t("pay.saleSavedReceiptBlocked");
+        printFailed = true;
       }
       setStatus(printMessage);
+      if (printFailed) {
+        setPrintRetryTransaction(transaction);
+        return;
+      }
     } catch (error) {
       browserReceiptWindow?.close();
       const message = error instanceof Error ? error.message : t("pay.printFailed");
       setStatus(saleSaved ? t("pay.saleSavedPrintFailed", { message }) : t("pay.saleNotCompleted", { message }));
+      if (saleSaved) {
+        // Cash is taken and the sale is queued; keep the modal open so the
+        // cashier can retry the receipt instead of losing it.
+        setPrintRetryTransaction(transaction);
+      }
       return;
     } finally {
       completionInFlightRef.current = false;
@@ -576,6 +595,31 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       setStatus("");
       onClose();
     }, 1800);
+  };
+
+  const retryPrint = async () => {
+    if (!printRetryTransaction) {
+      return;
+    }
+    try {
+      if (printerSettings.printerType === "escpos_serial" && enabledModules.includes("escpos_print")) {
+        const port = await requestEscPosSerialPort();
+        await printEscPosSerialReceipt(printRetryTransaction, printerSettings, port);
+        setStatus(t("pay.saleSavedThermal"));
+      } else {
+        // Fresh window from this click gesture; a blocked window throws.
+        printBrowserReceipt(printRetryTransaction, printerSettings);
+        setStatus(t("pay.saleSavedReceiptOpened"));
+      }
+      setPrintRetryTransaction(null);
+      window.setTimeout(() => {
+        setStatus("");
+        onClose();
+      }, 1800);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : t("pay.printFailed");
+      setStatus(t("pay.saleSavedPrintFailed", { message }));
+    }
   };
 
   completePaymentRef.current = () => void completePayment();
@@ -987,13 +1031,19 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           className="complete-payment"
           type="button"
           onClick={() => void completePayment()}
-          disabled={isCompleting}
+          disabled={isCompleting || Boolean(printRetryTransaction)}
           title={`${t("pay.confirmPaymentAndPrint")} (F9)`}
         >
           {isCompleting ? t("pay.savingSale") : method === "cash" ? t("pay.confirmCashAndPrint") : t("pay.confirmPaymentAndPrint")}
           {!isCompleting && <kbd aria-hidden="true">F9</kbd>}
         </button>
         {status && <p className="payment-status">{status}</p>}
+        {printRetryTransaction && (
+          <button className="complete-payment" type="button" onClick={() => void retryPrint()}>
+            <Printer size={18} />
+            {t("pay.retryPrint")}
+          </button>
+        )}
       </section>
     </div>
   );

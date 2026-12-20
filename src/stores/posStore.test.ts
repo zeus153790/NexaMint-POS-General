@@ -3,7 +3,7 @@ import { demoProducts } from "../data/demoProducts";
 import { defaultPreset, shopPresets } from "../data/presets";
 import type { Branch } from "../types/pos";
 import { POS_MODULES } from "../types/pos";
-import { calculateCartTotals, canClientOpen, usePOSStore } from "./posStore";
+import { calculateCartTotals, canClientOpen, persistableCart, restoredCart, usePOSStore } from "./posStore";
 
 describe("calculateCartTotals", () => {
   it("calculates subtotal, bounded discount, tax, and total", () => {
@@ -1107,5 +1107,42 @@ describe("POS store behavior", () => {
     expect(usePOSStore.getState().completeSale(undefined, checkoutSnapshot, "retry-safe-id")).toEqual([]);
     expect(usePOSStore.getState().products.find((item) => item.id === product.id)?.stock).toBe(0);
     expect(usePOSStore.getState().salesLedger).toHaveLength(0);
+  });
+});
+
+describe("cart persistence across power cut (Batch S3)", () => {
+  const line = {
+    lineId: "l1",
+    productId: "p1",
+    productName: "Rice",
+    sku: "RICE",
+    counterId: "food",
+    unitPrice: 1000,
+    unitCost: 700,
+    quantity: 2,
+    roundNumber: 3
+  };
+
+  it("persists walk-in lines without unitCost", () => {
+    const persisted = persistableCart([line], "");
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0].unitCost).toBeUndefined();
+    expect(persisted[0].quantity).toBe(2);
+  });
+
+  it("never persists a held-order cart (the held order is the record)", () => {
+    expect(persistableCart([line], "order-1")).toEqual([]);
+  });
+
+  it("restores valid lines, drops corrupt ones, resets round", () => {
+    const restored = restoredCart([line, { lineId: 9 }, null, { ...line, quantity: 0 }, { ...line, unitPrice: -5 }]);
+    expect(restored).toHaveLength(1);
+    expect(restored[0].roundNumber).toBe(1);
+    expect(restored[0].unitCost).toBeUndefined();
+  });
+
+  it("restores nothing from non-array storage", () => {
+    expect(restoredCart(undefined)).toEqual([]);
+    expect(restoredCart("cart")).toEqual([]);
   });
 });

@@ -74,4 +74,12 @@ describe("split-payment receipt", () => {
     expect(html).toContain("20 Dec 2026");
     expect(html).toContain("00:30");
   });
+  it("marks reprints as REPRINT COPY in both renderers, originals unmarked", () => {
+    expect(buildReceiptHtml(splitTransaction(), settings)).not.toContain("REPRINT");
+    expect(buildReceiptHtml(splitTransaction(), settings, { reprint: true })).toContain("REPRINT COPY");
+    const text = new TextDecoder().decode(encodeEscPos(splitTransaction(), settings, { reprint: true }));
+    expect(text).toContain("*** REPRINT COPY ***");
+    const original = new TextDecoder().decode(encodeEscPos(splitTransaction(), settings));
+    expect(original).not.toContain("REPRINT");
+  });
 });
