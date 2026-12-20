@@ -1,5 +1,5 @@
 import { CircleAlert, RotateCcw, Search, ShieldCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CashShiftPanel } from "./CashShiftPanel";
 import { isSupabaseUuid } from "../services/catalogService";
 import { getReceiptSettings } from "../services/receiptSettings";
@@ -9,7 +9,14 @@ import {
   printEscPosSerialReturnReceipt,
   requestEscPosSerialPort
 } from "../services/receiptPrinter";
-import { findReturnableSale, processPosReturn, type ReturnableSale } from "../services/returnService";
+import {
+  findReturnableSale,
+  processPosReturn,
+  resolveReturnAttempt,
+  returnAttemptFingerprint,
+  type ReturnAttempt,
+  type ReturnableSale
+} from "../services/returnService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { usePOSStore } from "../stores/posStore";
@@ -58,6 +65,10 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
+  // Stable idempotency key for the return attempt being submitted: a retry
+  // of the unchanged return reuses it (server returns the original refund),
+  // an edited or new return mints a fresh one. Cleared on success.
+  const returnAttemptRef = useRef<ReturnAttempt | null>(null);
 
   const selectedLines = useMemo(
     () =>
@@ -115,6 +126,7 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
     setLoading(true);
     setStatus("");
     try {
+      returnAttemptRef.current = null;
       const result = await findReturnableSale(storeId, receiptNumber, terminalSession.token);
       if (result.sale) {
         setSale(result.sale);
@@ -161,6 +173,11 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
     // Start permission-gated printer work while this remains a direct manager click.
     const browserReceiptWindow = shouldBrowserPrint ? openBrowserReceiptWindow() : null;
     const serialPortRequest = shouldUseSerialPrinter ? requestEscPosSerialPort() : null;
+    const attempt = resolveReturnAttempt(
+      returnAttemptRef.current,
+      returnAttemptFingerprint(sale.id, selectedLines, refundMethod, reason)
+    );
+    returnAttemptRef.current = attempt;
     setLoading(true);
     try {
       const result = await processPosReturn(
@@ -169,7 +186,8 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
         selectedLines,
         refundMethod,
         reason,
-        terminalSession.token
+        terminalSession.token,
+        attempt.clientReturnId
       );
       if (result.transactionNumber) {
         const receipt = {
@@ -210,6 +228,7 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
           const message = error instanceof Error ? error.message : t("returns.printFailed");
           receiptMessage = t("returns.savedPrintFailed", { message });
         }
+        returnAttemptRef.current = null;
         window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
         setStatus(t("returns.savedWithRefund", { message: receiptMessage, amount: formatMoney(result.refundAmount ?? 0) }));
         setSale(undefined);

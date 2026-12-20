@@ -604,7 +604,7 @@ export interface POSTransaction {
   items: CartItem[];
   totals: CartTotals;
   payments: PaymentRecord[];
-  syncStatus: "queued" | "syncing" | "synced" | "failed";
+  syncStatus: "queued" | "syncing" | "synced" | "failed" | "dead_letter";
   syncError?: string;
   serverId?: string;
 }

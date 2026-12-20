@@ -1472,6 +1472,49 @@ button:disabled {
   color: #991b1b;
 }
 
+.sync-status.dead_letter {
+  background: rgba(124, 58, 237, 0.12);
+  color: #5b21b6;
+}
+
+.sync-row .sync-error {
+  margin-top: 4px;
+  color: #991b1b;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.sync-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.sync-row-actions button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.sync-row-actions button.danger {
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #991b1b;
+}
+
+.sync-row-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .toast {
   position: fixed;
   left: 50%;

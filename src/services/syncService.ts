@@ -20,6 +20,7 @@ import {
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { getCashierTerminalSession } from "./terminalSession";
 import { syncQueuedOpenOrders } from "./openOrderService";
+import { isSyncableSaleStatus, statusAfterSyncFailure } from "./syncFailure";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,7 +76,7 @@ async function safelyUpdateCatalogOperationStatus(
 
 async function safelyUpdateTransactionStatus(
   localId: string,
-  syncStatus: "queued" | "syncing" | "synced" | "failed",
+  syncStatus: "queued" | "syncing" | "synced" | "failed" | "dead_letter",
   syncError?: string
 ) {
   try {
@@ -250,7 +251,10 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     orderByAnyId.set(order.id, order);
     orderByAnyId.set(order.localId, order);
   }
-  queued = queued.filter((transaction) => transaction.syncStatus !== "synced");
+  // Dead-lettered sales failed server validation permanently; automatic
+  // sync skips them until a manager retries or discards them in the
+  // Offline panel (see syncFailure.ts).
+  queued = queued.filter((transaction) => isSyncableSaleStatus(transaction.syncStatus));
   const terminalSession = getCashierTerminalSession(storeId);
   const deferredTransactions = queued.filter((transaction) =>
     transaction.items.some((item) => pendingProductIds.has(item.productId)) ||
@@ -296,7 +300,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       if (!uuidPattern.test(transaction.storeId)) {
         failed += 1;
         lastError = "This sale belongs to a local-only client. Provision the client in Supabase before syncing.";
-        await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
+        await safelyUpdateTransactionStatus(transaction.localId, statusAfterSyncFailure(lastError), lastError);
         continue;
       }
 
@@ -313,7 +317,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       if (error || !data) {
         failed += 1;
         lastError = error?.message ?? "Supabase did not return a transaction id.";
-        await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
+        await safelyUpdateTransactionStatus(transaction.localId, statusAfterSyncFailure(lastError), lastError);
         continue;
       }
 
@@ -329,7 +333,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     } catch (error) {
       failed += 1;
       lastError = messageFromUnknown(error);
-      await safelyUpdateTransactionStatus(transaction.localId, "failed", lastError);
+      await safelyUpdateTransactionStatus(transaction.localId, statusAfterSyncFailure(lastError), lastError);
     }
   }
 

@@ -130,14 +130,14 @@ export function matchesOrderView(order: OpenOrder, includeHistory: boolean) {
 
 export function pendingCheckoutOrder(
   order: OpenOrder,
-  transactionStatus: "queued" | "syncing" | "synced" | "failed" | undefined
+  transactionStatus: "queued" | "syncing" | "synced" | "failed" | "dead_letter" | undefined
 ): OpenOrder | undefined {
   if (!order.checkoutLocalId || transactionStatus === "synced") return undefined;
   return {
     ...order,
     status: "open",
-    syncStatus: transactionStatus === "failed" ? "failed" : "local",
-    syncError: transactionStatus === "failed"
+    syncStatus: transactionStatus === "failed" || transactionStatus === "dead_letter" ? "failed" : "local",
+    syncError: transactionStatus === "failed" || transactionStatus === "dead_letter"
       ? "Payment sync needs attention. Check Offline and retry synchronization."
       : "Payment is saved on this device and awaiting server confirmation."
   };
@@ -201,7 +201,7 @@ export function mergeOpenOrders(
   localOrders: OpenOrder[],
   branchId: string,
   includeHistory: boolean,
-  transactionStatusById: Map<string, "queued" | "syncing" | "synced" | "failed">
+  transactionStatusById: Map<string, "queued" | "syncing" | "synced" | "failed" | "dead_letter">
 ): { orders: OpenOrder[]; tombstonedLocalIds: string[] } {
   const merged = new Map(remoteOrders.map((order) => [order.localId, order]));
   const tombstonedLocalIds: string[] = [];
