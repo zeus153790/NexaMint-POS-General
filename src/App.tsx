@@ -38,7 +38,7 @@ import { getCurrentPlatformClientOwner, signOutPlatformSession } from "./service
 import { isSupabaseConfigured, supabase } from "./services/supabase";
 import { clearRememberedOwnerWorkspace } from "./services/ownerWorkspaceSession";
 import { getQueuedOpenOrders } from "./services/offlineQueue";
-import { listOpenOrders, saveOpenOrder } from "./services/openOrderService";
+import { countHeldOrders, listOpenOrders, saveOpenOrder } from "./services/openOrderService";
 import { nextSyncRetryDelayMs, syncQueuedTransactions, syncResultNeedsRetry } from "./services/syncService";
 import { checkClockSkew, type ClockSkew } from "./services/clockSkew";
 import { getStoreCheckoutSettings } from "./services/storeSettingsService";
@@ -642,12 +642,12 @@ function App() {
     if (sessionRole === "shop_owner") {
       if (!activeBranch?.id || !isSupabaseUuid(activeBranch.id)) return;
       const branchId = activeBranch.id;
-      const result = await listStoreProducts(activeStoreId, branchId);
+      const result = await listStoreProducts(activeStoreId, branchId, { skipUnchanged: true });
       if (result.products && usePOSStore.getState().activeBranchId === branchId) {
         setProductsForActiveTenant(result.products, "owner");
       }
     } else if (sessionRole === "client" && terminalSession?.token) {
-      const result = await listTerminalStoreProducts(activeStoreId, terminalSession.token);
+      const result = await listTerminalStoreProducts(activeStoreId, terminalSession.token, { skipUnchanged: true });
       if (result.products) {
         setProductsForActiveTenant(result.products, "cashier");
       } else if (classifyTerminalSessionError(result.error) === "revoked") {
@@ -701,7 +701,7 @@ function App() {
     intervalMs: pollingIntervalMs(20000, 60000, realtimeMode),
     enabled: isUnlocked
   });
-  useLiveRefresh(refreshActivity, { intervalMs: 45000, enabled: isUnlocked && sessionRole === "shop_owner" });
+  useLiveRefresh(refreshActivity, { intervalMs: 90000, enabled: isUnlocked && sessionRole === "shop_owner" });
   useLiveRefresh(refreshBranchesAndSettings, { intervalMs: 60000, enabled: isUnlocked, runImmediately: false });
 
   // Held-order badge: a cashier on the Sell screen learns another device
@@ -713,8 +713,8 @@ function App() {
     ) return;
     const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
     if (sessionRole !== "shop_owner" && !terminalSession?.token) return;
-    const result = await listOpenOrders(activeStoreId, activeBranch.id, false, access);
-    if (!result.error) setHeldOrderCount(result.orders.length);
+    const result = await countHeldOrders(activeStoreId, activeBranch.id, access);
+    if (!result.error && typeof result.count === "number") setHeldOrderCount(result.count);
   }, [activeBranch?.id, activeStoreId, enabledModules, forceOffline, isUnlocked, sessionRole, terminalSession?.token]);
   useLiveRefresh(refreshHeldCount, {
     intervalMs: pollingIntervalMs(10000, 30000, realtimeMode),

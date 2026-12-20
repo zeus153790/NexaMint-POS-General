@@ -6,10 +6,12 @@ import {
   listCashierProfiles,
   listCashierTerminalDevices,
   revokeCashierTerminalDevice,
-  saveCashierProfile
+  saveCashierProfile,
+  unlockCashierTerminalPinLock
 } from "../services/staffService";
-import { isSupabaseConfigured } from "../services/supabase";
 import { useT } from "../i18n/language";
+import { pinPolicyErrorKey } from "../lib/pinPolicy";
+import { isSupabaseConfigured } from "../services/supabase";
 import { usePOSStore } from "../stores/posStore";
 import type { CashierProfile, CashierRole, CashierTerminalDevice } from "../types/pos";
 import { formatDateTime } from "../utils/currency";
@@ -93,6 +95,13 @@ export function StaffManager() {
       setNote("A new staff profile needs a PIN with at least four characters.");
       return;
     }
+    if (form.pin.trim()) {
+      const pinError = pinPolicyErrorKey(form.pin);
+      if (pinError) {
+        setNote(t(pinError));
+        return;
+      }
+    }
     if (!form.branchIds.length) {
       setNote("Choose at least one branch for this staff PIN.");
       return;
@@ -134,6 +143,21 @@ export function StaffManager() {
         await refresh();
       } else {
         setNote(result.error ?? result.skippedReason ?? "Could not revoke this terminal.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const unlockDevice = async (device: CashierTerminalDevice) => {
+    setLoading(true);
+    try {
+      const result = await unlockCashierTerminalPinLock(storeId, device.id);
+      if (result.device) {
+        setNote(t("staff.terminalUnlocked", { label: result.device.label }));
+        await refresh();
+      } else {
+        setNote(result.error ?? result.skippedReason ?? "Could not unlock this terminal.");
       }
     } finally {
       setLoading(false);
@@ -276,6 +300,11 @@ export function StaffManager() {
                   <div>
                     <strong>{device.label}</strong>
                     <em>{device.branchName ?? "Main branch"}</em>
+                    {device.pinLockedUntil && new Date(device.pinLockedUntil).getTime() > Date.now() && (
+                      <small className="terminal-locked-note">
+                        {t("staff.terminalLockedUntil", { time: formatDateTime(device.pinLockedUntil) })}
+                      </small>
+                    )}
                     <small>
                       {device.isActive
                         ? device.lastUsedAt
@@ -288,6 +317,18 @@ export function StaffManager() {
                     <span className={device.isActive ? "status-chip" : "status-chip muted"}>
                       {device.isActive ? "Active" : "Revoked"}
                     </span>
+                    {device.isActive &&
+                      device.pinLockedUntil &&
+                      new Date(device.pinLockedUntil).getTime() > Date.now() && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => void unlockDevice(device)}
+                          disabled={loading}
+                        >
+                          {t("staff.unlockTerminal")}
+                        </button>
+                      )}
                     {device.isActive && (
                       <button
                         type="button"

@@ -24,6 +24,8 @@ interface CashierTerminalDeviceRow {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  failed_pin_attempts?: number | null;
+  pin_locked_until?: string | null;
 }
 
 export interface SaveCashierProfileInput {
@@ -59,7 +61,9 @@ function mapCashierTerminalDevice(row: CashierTerminalDeviceRow): CashierTermina
     isActive: row.is_active,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at ?? undefined,
-    revokedAt: row.revoked_at ?? undefined
+    revokedAt: row.revoked_at ?? undefined,
+    failedPinAttempts: row.failed_pin_attempts ?? undefined,
+    pinLockedUntil: row.pin_locked_until ?? undefined
   };
 }
 
@@ -136,4 +140,55 @@ export async function revokeCashierTerminalDevice(storeId: string, deviceId: str
 
   const row = Array.isArray(data) ? data[0] : data;
   return { device: row ? mapCashierTerminalDevice(row as CashierTerminalDeviceRow) : undefined };
+}
+
+/** Owner unlock for a PIN-locked terminal (S4). Pre-migration the RPC is
+ * missing and this returns an error the UI can show; waiting out the
+ * 5-minute lock still works. */
+export async function unlockCashierTerminalPinLock(storeId: string, deviceId: string) {
+  if (!isSupabaseConfigured || !supabase) {
+    return { skippedReason: "Connect this shop to Supabase to manage cashier terminals." };
+  }
+  if (!isSupabaseUuid(storeId) || !isSupabaseUuid(deviceId)) {
+    return { error: "This terminal does not have a valid Supabase device id." };
+  }
+  const { data, error } = await supabase.rpc("unlock_cashier_terminal_pin_lock", {
+    target_store_id: storeId,
+    target_device_id: deviceId
+  });
+  if (error) {
+    return { error: error.message };
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return { device: row ? mapCashierTerminalDevice(row as CashierTerminalDeviceRow) : undefined };
+}
+
+export interface TerminalPinLockStatus {
+  lockedUntil?: string;
+  failedAttempts: number;
+}
+
+/** Lock visibility for the lock screen (S4). Returns undefined when the
+ * RPC is not applied yet or the device is unknown — the generic
+ * "temporarily locked" server error still covers that case. */
+export async function getTerminalPinLockStatus(
+  storeId: string,
+  terminalDeviceToken: string
+): Promise<TerminalPinLockStatus | undefined> {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId) || !terminalDeviceToken) {
+    return undefined;
+  }
+  const { data, error } = await supabase.rpc("get_terminal_pin_lock_status", {
+    target_store_id: storeId,
+    terminal_device_token: terminalDeviceToken
+  });
+  if (error) return undefined;
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { pin_locked_until: string | null; failed_pin_attempts: number | null }
+    | undefined;
+  if (!row) return undefined;
+  return {
+    lockedUntil: row.pin_locked_until ?? undefined,
+    failedAttempts: row.failed_pin_attempts ?? 0
+  };
 }

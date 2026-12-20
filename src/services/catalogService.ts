@@ -77,7 +77,16 @@ export interface StoreActivity {
 // to the owner (StoreActivity.truncated) instead of failing silently.
 // Long term this should become a server-side aggregate RPC.
 export const ACTIVITY_PAGE_SIZE = 1000;
-export const ACTIVITY_ROW_CAP = 20000;
+// S4: was 20,000 rows per history per 45s poll (up to 40k rows). 5,000
+// recent rows inside a 180-day window covers owner reports for a pilot
+// shop; hitting the cap still surfaces StoreActivity.truncated. Long-term
+// fix remains a server-side aggregate RPC.
+export const ACTIVITY_ROW_CAP = 5000;
+export const ACTIVITY_WINDOW_DAYS = 180;
+export const CATALOG_PAGE_SIZE = 1000;
+// Catalog must never silently truncate: page until a short page. The cap
+// is only a runaway guard far above any pilot shop's SKU count.
+export const CATALOG_ROW_CAP = 100000;
 
 export interface PageResult<Row> {
   data: Row[] | null;
@@ -116,6 +125,45 @@ export async function fetchAllPages<Row>(
   return { rows, truncated: (probe.data ?? []).length > 0 };
 }
 
+/**
+ * Cheap content fingerprint (FNV-1a over the mapped catalog) so polling
+ * can skip replacing state — and re-rendering the grid — when nothing
+ * changed. This does not save the fetch itself (no server ETag), it
+ * saves the render churn and downstream recomputation.
+ */
+export function catalogFingerprint(products: Product[]): string {
+  let hash = 0x811c9dc5;
+  const mix = (text: string) => {
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+  };
+  mix(String(products.length));
+  for (const product of products) {
+    mix(
+      `${product.id}|${product.name}|${product.price}|${product.cost}|${product.stock}|${product.sku}|${product.barcode ?? ""}|${product.counterId}|${product.category};`
+    );
+  }
+  return `${products.length}:${(hash >>> 0).toString(16)}`;
+}
+
+const catalogFingerprints = new Map<string, string>();
+
+export interface CatalogResult {
+  products?: Product[];
+  /** True when skipUnchanged was requested and content is identical. */
+  unchanged?: boolean;
+  error?: string;
+}
+
+function catalogResult(key: string, products: Product[], skipUnchanged: boolean): CatalogResult {
+  const fingerprint = catalogFingerprint(products);
+  const unchanged = skipUnchanged && catalogFingerprints.get(key) === fingerprint;
+  catalogFingerprints.set(key, fingerprint);
+  return unchanged ? { unchanged: true } : { products };
+}
+
 export function isSupabaseUuid(value: string | undefined): value is string {
   return Boolean(value?.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));
 }
@@ -146,43 +194,54 @@ function mapProduct(row: ProductRow): Product {
 
 export async function listStoreProducts(
   storeId: string,
-  branchId?: string
-): Promise<{ products?: Product[]; error?: string }> {
+  branchId?: string,
+  options: { skipUnchanged?: boolean } = {}
+): Promise<CatalogResult> {
   if (!isSupabaseConfigured || !supabase) {
     return { products: [] };
   }
+  const client = supabase;
+  const key = `owner:${storeId}:${branchId ?? ""}`;
 
   if (branchId && isSupabaseUuid(branchId)) {
-    const { data, error } = await supabase.rpc("get_owner_catalog", {
-      target_store_id: storeId,
-      target_branch_id: branchId
-    });
-    if (error) {
-      return { error: error.message };
-    }
-    return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
+    // RPC results are also capped at 1,000 rows by PostgREST: page with
+    // .range() or a >1,000-SKU shop silently loses products (S4 fix).
+    const result = await fetchAllPages<ProductRow>(
+      (from, to) =>
+        client
+          .rpc("get_owner_catalog", { target_store_id: storeId, target_branch_id: branchId })
+          .range(from, to),
+      CATALOG_PAGE_SIZE,
+      CATALOG_ROW_CAP
+    );
+    if (result.error) return { error: result.error };
+    return catalogResult(key, result.rows.map(mapProduct), Boolean(options.skipUnchanged));
   }
 
-  const { data, error } = await supabase
-    .from("products")
-    .select(
-      "id, store_id, counter_id, name, name_mm, sku, barcode, qr_code, price, cost, stock, low_stock_threshold, tracking_modes, custom_fields"
-    )
-    .eq("store_id", storeId)
-    .eq("is_active", true)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
+  const result = await fetchAllPages<ProductRow>(
+    (from, to) =>
+      client
+        .from("products")
+        .select(
+          "id, store_id, counter_id, name, name_mm, sku, barcode, qr_code, price, cost, stock, low_stock_threshold, tracking_modes, custom_fields"
+        )
+        .eq("store_id", storeId)
+        .eq("is_active", true)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+    CATALOG_PAGE_SIZE,
+    CATALOG_ROW_CAP
+  );
+  if (result.error) return { error: result.error };
+  return catalogResult(key, result.rows.map(mapProduct), Boolean(options.skipUnchanged));
 }
 
 export async function listTerminalStoreProducts(
   storeId: string,
-  terminalToken: string
-): Promise<{ products?: Product[]; error?: string }> {
+  terminalToken: string,
+  options: { skipUnchanged?: boolean } = {}
+): Promise<CatalogResult> {
   if (!isSupabaseConfigured || !supabase) {
     return { products: [] };
   }
@@ -191,16 +250,17 @@ export async function listTerminalStoreProducts(
     return { error: "A valid cashier terminal session is required." };
   }
 
-  const { data, error } = await supabase.rpc("get_terminal_catalog", {
-    target_store_id: storeId,
-    terminal_token: terminalToken
-  });
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return { products: ((data ?? []) as ProductRow[]).map(mapProduct) };
+  const client = supabase;
+  const result = await fetchAllPages<ProductRow>(
+    (from, to) =>
+      client
+        .rpc("get_terminal_catalog", { target_store_id: storeId, terminal_token: terminalToken })
+        .range(from, to),
+    CATALOG_PAGE_SIZE,
+    CATALOG_ROW_CAP
+  );
+  if (result.error) return { error: result.error };
+  return catalogResult(`terminal:${storeId}`, result.rows.map(mapProduct), Boolean(options.skipUnchanged));
 }
 
 export async function saveProductToSupabase(product: Product): Promise<{ error?: string; skippedReason?: string }> {
@@ -445,7 +505,8 @@ function inventoryMovementTypeForRow(value: string): InventoryMovement["movement
 
 export async function listStoreActivity(
   storeId: string,
-  branchId?: string
+  branchId?: string,
+  options: { windowDays?: number; rowCap?: number } = {}
 ): Promise<{ activity?: StoreActivity; error?: string }> {
   if (!isSupabaseConfigured || !supabase) {
     return { activity: { inventoryMovements: [], salesLedger: [] } };
@@ -453,6 +514,9 @@ export async function listStoreActivity(
 
   const client = supabase;
   const branchFilter = branchId && isSupabaseUuid(branchId) ? branchId : undefined;
+  const windowDays = options.windowDays ?? ACTIVITY_WINDOW_DAYS;
+  const sinceIso = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+  const rowCap = options.rowCap ?? ACTIVITY_ROW_CAP;
   // A fresh query builder per page: builders mutate, and .range() must be
   // applied per request. Secondary id ordering keeps pages stable when
   // many rows share a created_at timestamp.
@@ -465,19 +529,21 @@ export async function listStoreActivity(
         )
         .eq("store_id", storeId)
         .eq("transactions.status", "completed")
+        .gte("transactions.created_at", sinceIso)
         .order("created_at", { foreignTable: "transactions", ascending: false })
         .order("id", { ascending: false });
       return (branchFilter ? query.eq("transactions.branch_id", branchFilter) : query).range(from, to);
-    }),
+    }, ACTIVITY_PAGE_SIZE, rowCap),
     fetchAllPages<InventoryMovementRow>((from, to) => {
       const query = client
         .from("inventory_movements")
         .select("id, store_id, branch_id, product_id, variant_id, movement_type, quantity_change, quantity_after, unit_cost, supplier_id, reference, reason, created_at, products(name, sku, counter_id, cost)")
         .eq("store_id", storeId)
+        .gte("created_at", sinceIso)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false });
       return (branchFilter ? query.eq("branch_id", branchFilter) : query).range(from, to);
-    })
+    }, ACTIVITY_PAGE_SIZE, rowCap)
   ]);
 
   if (salesResult.error || movementsResult.error) {

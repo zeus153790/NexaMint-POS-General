@@ -37,6 +37,8 @@ import { canClientOpen, usePOSStore } from "../stores/posStore";
 import type { Branch, SessionRole } from "../types/pos";
 import { useT } from "../i18n/language";
 import { LanguageToggle } from "./LanguageToggle";
+import { getTerminalPinLockStatus } from "../services/staffService";
+import { formatDateTime } from "../utils/currency";
 
 type LockMode = Extract<SessionRole, "client" | "super_admin">;
 
@@ -500,6 +502,24 @@ export function LockScreen() {
     void signOutPlatformSession();
   };
 
+  // S4 lockout visibility: after a failed PIN, ask the server whether
+  // this terminal is locked (and until when) or how many attempts remain.
+  // Pre-migration the RPC is absent and this returns false, leaving the
+  // existing generic error in place.
+  const showPinLockStatus = async (storeId: string, deviceToken: string): Promise<boolean> => {
+    const status = await getTerminalPinLockStatus(storeId, deviceToken).catch(() => undefined);
+    if (!status) return false;
+    if (status.lockedUntil && new Date(status.lockedUntil).getTime() > Date.now()) {
+      setError(t("lock.pinLockedUntil", { time: formatDateTime(status.lockedUntil) }));
+      return true;
+    }
+    if (status.failedAttempts > 0 && status.failedAttempts < 5) {
+      setError(t("lock.pinAttemptsLeft", { count: 5 - status.failedAttempts }));
+      return true;
+    }
+    return false;
+  };
+
   const submit = async () => {
     setAccountNote("");
 
@@ -642,6 +662,8 @@ export function LockScreen() {
 
           if (result.error?.includes("verify_cashier_pin") || result.error?.includes("get_terminal_catalog")) {
             setError(t("lock.applyMigration"));
+          } else if (await showPinLockStatus(activeClient.storeId, terminalDevice.token)) {
+            // Locked / attempts-left message set by showPinLockStatus.
           } else {
             if (result.error?.toLowerCase().includes("terminal device")) {
               clearCashierTerminalDevice(activeClient.storeId);

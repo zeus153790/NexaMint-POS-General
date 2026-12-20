@@ -516,6 +516,9 @@ export interface CashierTerminalDevice {
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;
+  /** S4: present after the scale/safety migration; absent before it. */
+  failedPinAttempts?: number;
+  pinLockedUntil?: string;
 }
 
 export interface CashShift {

@@ -1,0 +1,74 @@
+-- CI smoke checks after replaying all migrations (Batch S4).
+-- Runs against the ephemeral replay database only. Any failure raises.
+-- Deliberately unauthenticated: money RPCs must reject, not succeed.
+-- (Full sale/return flows need a provisioned shop + terminal; the
+-- staging acceptance tests in supabase/tests/ cover those.)
+
+do $$
+declare
+  fn text;
+begin
+  foreach fn in array array[
+    'public.record_offline_transaction(jsonb,text)',
+    'public.process_pos_return(uuid,uuid,jsonb,text,text,text)',
+    'public.save_open_order(uuid,uuid,integer,jsonb,text)',
+    'public.list_open_orders(uuid,uuid,text,boolean)',
+    'public.count_open_orders(uuid,uuid,text)',
+    'public.get_owner_catalog(uuid,uuid)',
+    'public.get_terminal_catalog(uuid,text)',
+    'public.verify_cashier_pin(uuid,text,text)',
+    'public.save_cashier_profile(uuid,uuid,text,text,text,boolean,uuid[])',
+    'public.get_terminal_pin_lock_status(uuid,text)',
+    'public.unlock_cashier_terminal_pin_lock(uuid,uuid)',
+    'app.is_weak_pin(text)'
+  ]
+  loop
+    if to_regprocedure(fn) is null then
+      raise exception 'SMOKE FAIL: function % missing after replay', fn;
+    end if;
+  end loop;
+  raise notice 'SMOKE PASS: core RPC surface exists';
+
+  -- S4 indexes + constraints landed.
+  if to_regclass('public.idx_transaction_items_transaction') is null then
+    raise exception 'SMOKE FAIL: transaction_items(transaction_id) index missing';
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'products_stock_nonnegative') then
+    raise exception 'SMOKE FAIL: products stock constraint missing';
+  end if;
+  raise notice 'SMOKE PASS: S4 index + constraints';
+
+  -- Weak PINs blocked, ordinary PINs allowed.
+  if not app.is_weak_pin('1234') or app.is_weak_pin('7391') then
+    raise exception 'SMOKE FAIL: weak-PIN detector wrong';
+  end if;
+  raise notice 'SMOKE PASS: weak-PIN detector';
+
+  -- Unauthenticated calls must fail closed.
+  begin
+    perform public.count_open_orders(gen_random_uuid(), null, null);
+    raise exception 'SMOKE FAIL: count_open_orders accepted unauthenticated call';
+  exception when others then
+    if sqlerrm like 'SMOKE FAIL%' then raise; end if;
+  end;
+  begin
+    perform public.get_owner_catalog(gen_random_uuid(), gen_random_uuid());
+    raise exception 'SMOKE FAIL: get_owner_catalog accepted unauthenticated call';
+  exception when others then
+    if sqlerrm like 'SMOKE FAIL%' then raise; end if;
+  end;
+  begin
+    perform public.save_cashier_profile(
+      gen_random_uuid(), null, 'Smoke', 'cashier', '1234', true,
+      array[gen_random_uuid()]
+    );
+    raise exception 'SMOKE FAIL: weak PIN accepted by save_cashier_profile';
+  exception when others then
+    if sqlerrm like 'SMOKE FAIL%' then raise; end if;
+    if sqlerrm not like '%too easy to guess%' then
+      raise exception 'SMOKE FAIL: weak PIN rejected for wrong reason: %', sqlerrm;
+    end if;
+  end;
+  raise notice 'SMOKE PASS: unauthenticated/weak-PIN calls fail closed';
+end;
+$$;
