@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Building2, LockKeyhole, LogOut, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
+import { Building2, Eye, EyeOff, LockKeyhole, LogOut, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
 import {
   listPlatformClients,
   registerCashierTerminalDevice,
@@ -79,6 +79,8 @@ export function LockScreen() {
   const [terminalBranchId, setTerminalBranchId] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [showOwnerPassword, setShowOwnerPassword] = useState(false);
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [accountNote, setAccountNote] = useState("");
   const [loadingAccount, setLoadingAccount] = useState(false);
   const [restoringCashier, setRestoringCashier] = useState(false);
@@ -718,6 +720,7 @@ export function LockScreen() {
   return (
     <main className="lock-shell">
       <section className="lock-panel">
+        <div className="lock-head">
         <div className="brand-lockup">
           <div className="brand-mark">
             <ReceiptText size={24} />
@@ -729,6 +732,7 @@ export function LockScreen() {
         </div>
 
         <LanguageToggle className="lock-language-toggle" />
+        </div>
 
         <div className="lock-mode-switch">
           <button className={mode === "client" ? "active" : ""} type="button" onClick={() => setMode("client")}>
@@ -854,7 +858,8 @@ export function LockScreen() {
             )}
 
             {isSupabaseConfigured && (!clientAccountLoaded || showOwnerLogin) && (
-              <>
+              <section className="lock-owner-section" aria-label={t("lock.continueAsOwner")}>
+                <strong className="lock-section-title">{t("lock.continueAsOwner")}</strong>
                 <label className="lock-field">
                   <UserRound size={18} />
                   <input
@@ -872,9 +877,19 @@ export function LockScreen() {
                   <input
                     value={ownerPassword}
                     onChange={(event) => setOwnerPassword(event.target.value)}
-                    placeholder={t("lock.ownerPassword")}
-                    type="password"
+                    placeholder={t("lock.passwordPlaceholder")}
+                    type={showOwnerPassword ? "text" : "password"}
+                    autoComplete="current-password"
                   />
+                  <button
+                    className="lock-password-toggle"
+                    type="button"
+                    onClick={() => setShowOwnerPassword((current) => !current)}
+                    aria-label={showOwnerPassword ? t("lock.hidePassword") : t("lock.showPassword")}
+                    title={showOwnerPassword ? t("lock.hidePassword") : t("lock.showPassword")}
+                  >
+                    {showOwnerPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
                 </label>
 
                 <button
@@ -886,7 +901,7 @@ export function LockScreen() {
                   <Building2 size={17} />
                   {loadingAccount ? t("lock.loadingAccount") : t("lock.loadShopAccount")}
                 </button>
-              </>
+              </section>
             )}
 
             {isSupabaseConfigured && ownerAuthenticatedClientId === activeClient?.id && !terminalReady && (
@@ -934,7 +949,7 @@ export function LockScreen() {
         )}
 
         {mode === "super_admin" && (
-          <>
+          <section className="lock-owner-section" aria-label={t("lock.platformAdmin")}>
             <label className="lock-field">
               <UserRound size={18} />
               <input
@@ -949,16 +964,26 @@ export function LockScreen() {
               <input
                 value={adminPassword}
                 onChange={(event) => setAdminPassword(event.target.value)}
-                placeholder={t("lock.adminPassword")}
-                type="password"
+                placeholder={t("lock.passwordPlaceholder")}
+                type={showAdminPassword ? "text" : "password"}
+                autoComplete="current-password"
               />
+              <button
+                className="lock-password-toggle"
+                type="button"
+                onClick={() => setShowAdminPassword((current) => !current)}
+                aria-label={showAdminPassword ? t("lock.hidePassword") : t("lock.showPassword")}
+                title={showAdminPassword ? t("lock.hidePassword") : t("lock.showPassword")}
+              >
+                {showAdminPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
             </label>
 
             <button className="account-load-button" type="button" onClick={loadAdminAccount} disabled={loadingAccount}>
               <ShieldCheck size={17} />
               {loadingAccount ? t("lock.signingIn") : t("lock.signInAdmin")}
             </button>
-          </>
+          </section>
         )}
 
         {mode === "super_admin" && IS_DEMO_MODE && (

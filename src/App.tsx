@@ -398,6 +398,7 @@ function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [utilityMenuOpen, setUtilityMenuOpen] = useState(false);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [heldOrderCount, setHeldOrderCount] = useState(0);
   const [toast, setToast] = useState("");
@@ -1124,7 +1125,7 @@ function App() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
+      <header className={`topbar${utilityMenuOpen ? " utility-open" : ""}`}>
         <div className="brand-lockup">
           <div className="brand-mark">
             <ReceiptText size={24} />
@@ -1185,6 +1186,15 @@ function App() {
           </button>
           </div>
           <div className="topbar-session-actions">
+          <button
+            className={`icon-toggle topbar-menu-button ${utilityMenuOpen ? "active" : ""}`}
+            type="button"
+            onClick={() => setUtilityMenuOpen((current) => !current)}
+            aria-expanded={utilityMenuOpen}
+            title={t("app.displaySettings")} aria-label={t("app.displaySettings")}
+          >
+            <SlidersHorizontal size={18} />
+          </button>
           <button className="icon-toggle" type="button" onClick={() => void lockOnly()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
             <LockKeyhole size={18} />
           </button>
