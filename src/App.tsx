@@ -5,7 +5,6 @@ import {
   Banknote,
   Boxes,
   Building2,
-  Camera,
   CheckCircle2,
   CircleAlert,
   CircleDollarSign,
@@ -347,56 +346,6 @@ function DashboardView({
         </aside>
       </div>
     </>
-  );
-}
-
-/**
- * Compact Sell header actions: held-queue icon with badge and Scan.
- * Pay lives beside the cart total (desktop rail) and in the sticky cart
- * bar (phone) — never floating away from the number it completes.
- */
-function SellHeaderActions({
-  canScan,
-  canQueue,
-  heldOrderCount,
-  onOpenQueue,
-  onOpenScanner
-}: {
-  canScan: boolean;
-  canQueue: boolean;
-  heldOrderCount: number;
-  onOpenQueue: () => void;
-  onOpenScanner: () => void;
-}) {
-  const t = useT();
-  if (!canQueue && !canScan) return null;
-  return (
-    <div className="sell-header-actions">
-      {canQueue && (
-        <button
-          className="queue-action"
-          type="button"
-          onClick={onOpenQueue}
-          title={t("checkout.openHeldOrders")}
-          aria-label={t("checkout.openHeldOrders")}
-        >
-          <ReceiptText size={19} />
-          <span>{t("checkout.orderQueue")}</span>
-          {heldOrderCount > 0 && <span className="nav-badge">{heldOrderCount}</span>}
-        </button>
-      )}
-      {canScan && (
-        <button
-          className="scan-action"
-          type="button"
-          onClick={onOpenScanner}
-          title={t("checkout.openScanner")}
-        >
-          <Camera size={20} />
-          {t("checkout.scan")}
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -1187,6 +1136,7 @@ function App() {
         </div>
 
         <div className="topbar-actions">
+          <div className="topbar-context">
           {sessionRole === "super_admin" ? (
             <span className="preset-select" aria-label={t("app.platformAdmin")}>
               <ShieldCheck size={16} />
@@ -1209,11 +1159,17 @@ function App() {
               <span>{terminalSession?.branchName ?? selectedPreset?.name ?? t("app.assignedBranch")}</span>
             </span>
           )}
+          </div>
 
-          <LanguageToggle />
-          <ThemeToggle />
+          <div className="topbar-preferences">
+            <LanguageToggle />
+            <ThemeToggle />
+          </div>
+          <div className="topbar-session">
           <OnlineStatus forceOffline={forceOffline} lastSyncedAt={catalogSync.lastSyncedAt} realtimeMode={sessionRole === "super_admin" ? undefined : realtimeMode} />
 
+          </div>
+          <div className="topbar-utility">
           <button className="quick-calculator-trigger" type="button" onClick={() => setCalculatorOpen(true)} aria-label={t("app.openCalculator")} title={t("app.calculator")}>
             <Calculator size={18} />
             <span>{t("app.calculator")}</span>
@@ -1227,12 +1183,15 @@ function App() {
           >
             <CloudOff size={18} />
           </button>
+          </div>
+          <div className="topbar-session-actions">
           <button className="icon-toggle" type="button" onClick={() => void lockOnly()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
             <LockKeyhole size={18} />
           </button>
           <button className="icon-toggle" type="button" onClick={() => void logoutTerminal()} title={t("app.logoutTerminal")} aria-label={t("app.logoutTerminal")}>
             <LogOut size={18} />
           </button>
+          </div>
         </div>
       </header>
 
@@ -1310,25 +1269,15 @@ function App() {
         </aside>
 
         <section className="workspace-panel">
-          <section className="workspace-header">
-            <div className="workspace-header-copy">
-              <p>{currentMeta.eyebrow}</p>
-              <h1>{currentMeta.title}</h1>
-              <span className="workspace-header-description">{currentMeta.description}</span>
-            </div>
-            {visibleView === "pos" && (
-              <SellHeaderActions
-                canScan={enabledModules.includes("camera_scan")}
-                canQueue={enabledModules.includes("open_orders")}
-                heldOrderCount={heldOrderCount}
-                onOpenQueue={() => setActiveView("orders")}
-                onOpenScanner={() => {
-                  primeScanSound();
-                  setScannerOpen(true);
-                }}
-              />
-            )}
-          </section>
+          {visibleView !== "pos" && (
+            <section className="workspace-header">
+              <div className="workspace-header-copy">
+                <p>{currentMeta.eyebrow}</p>
+                <h1>{currentMeta.title}</h1>
+                <span className="workspace-header-description">{currentMeta.description}</span>
+              </div>
+            </section>
+          )}
 
           <div className="workspace-content">
             <PanelErrorBoundary resetKey={visibleView}>

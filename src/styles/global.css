@@ -14002,3 +14002,318 @@ html[data-theme] body .financial-section h2,
 html[data-theme] body .branch-form-panel h2,
 html[data-theme] body .staff-manager-card h2 { font-size: 1.05rem; margin: 0 0 8px; }
 html[data-theme] body .open-orders-controls { margin-top: 4px; }
+
+/* ============================================================
+   v9.1 — Zeus live screenshot fixes (2026-12-21)
+   Centered payment confirm, one Scan, Manual item no-overlap,
+   readable mobile brand header. Final cascade for Glass+Classic.
+   ============================================================ */
+
+/* Payment footer: old .complete-payment margins must not offset the
+   sticky footer button. Footer and body share the same 14px inset. */
+html[data-theme] body .payment-footer {
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline: 14px;
+  justify-items: stretch;
+}
+html[data-theme] body .payment-footer .complete-payment {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  justify-self: stretch;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* Manual item is a <details>, not the old one-row manual-sale grid.
+   Reset every legacy/glass grid rule so summary and fields stack. */
+html[data-theme] body details.manual-sale.manual-sale-collapsed {
+  display: block;
+  grid-template-columns: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+}
+html[data-theme] body .manual-sale-collapsed > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  position: static;
+}
+html[data-theme] body .manual-sale-collapsed > .manual-sale-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(88px, 0.55fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 0 10px;
+  position: static;
+}
+html[data-theme] body .manual-sale-fields > input,
+html[data-theme] body .manual-sale-fields > button {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  position: static;
+}
+html[data-theme] body .manual-sale-fields > button {
+  width: auto;
+  min-width: 82px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Header groups keep desktop as one row; phone gets a clean two-row
+   header where the full brand is never overlapped or truncated. */
+html[data-theme] body .topbar-context,
+html[data-theme] body .topbar-preferences,
+html[data-theme] body .topbar-session {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-theme] body .brand-lockup { flex: 0 0 auto; min-width: 0; }
+html[data-theme] body .brand-copy { min-width: 0; }
+html[data-theme] body .brand-copy strong { white-space: nowrap; }
+
+@media (max-width: 900px) {
+  html[data-theme] {
+    --ux-header-h: 96px;
+  }
+  html[data-theme] body .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand session"
+      "context preferences";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    min-height: var(--ux-header-h);
+    box-sizing: border-box;
+    padding: 7px 10px;
+  }
+  html[data-theme] body .brand-lockup {
+    grid-area: brand;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    overflow: visible;
+  }
+  html[data-theme] body .brand-mark {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+  }
+  html[data-theme] body .brand-copy {
+    display: block;
+    min-width: 0;
+    overflow: visible;
+  }
+  html[data-theme] body .brand-copy strong {
+    display: block;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: nowrap;
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+  html[data-theme] body .brand-copy span {
+    display: block;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.68rem;
+    line-height: 1.15;
+  }
+  html[data-theme] body .topbar-actions { display: contents; }
+  html[data-theme] body .topbar-session {
+    grid-area: session;
+    justify-self: end;
+    gap: 3px;
+  }
+  html[data-theme] body .topbar-context {
+    grid-area: context;
+    min-width: 0;
+  }
+  html[data-theme] body .topbar-preferences {
+    grid-area: preferences;
+    justify-self: end;
+    gap: 4px;
+  }
+  html[data-theme] body .topbar-context .preset-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 0 10px;
+  }
+  html[data-theme] body .topbar-context .preset-select > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html[data-theme] body .topbar-context .branch-select select {
+    min-width: 0;
+    max-width: 128px;
+  }
+  html[data-theme] body .topbar-session .status-pill,
+  html[data-theme] body .topbar-session .quick-calculator-trigger,
+  html[data-theme] body .topbar-session .icon-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 0;
+  }
+  html[data-theme] body .topbar-session .status-pill-label,
+  html[data-theme] body .topbar-session .status-pill-synced,
+  html[data-theme] body .topbar-session .quick-calculator-trigger span {
+    display: none;
+  }
+  html[data-theme] body .topbar-preferences .language-toggle,
+  html[data-theme] body .topbar-preferences .theme-toggle {
+    display: inline-flex;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 2px;
+  }
+  html[data-theme] body .topbar-preferences .language-toggle button,
+  html[data-theme] body .topbar-preferences .theme-toggle button {
+    min-height: 32px;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+  html[data-theme] body .topbar-preferences .theme-toggle button span { display: none; }
+  /* Sticky toolbars/sidebar offsets follow the taller phone header. */
+  html[data-theme] body .side-nav { top: auto; }
+}
+
+@media (max-width: 400px) {
+  html[data-theme] body .brand-copy span { max-width: 118px; }
+  html[data-theme] body .topbar-context .branch-select select { max-width: 104px; }
+  html[data-theme] body .manual-sale-collapsed > .manual-sale-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(78px, 0.52fr) auto;
+    gap: 6px;
+  }
+  html[data-theme] body .manual-sale-fields > button {
+    min-width: 72px;
+    padding-inline: 10px;
+  }
+}
+
+/* v9.2 header/manual tuning from screenshot QA */
+html[data-theme] body .topbar-utility,
+html[data-theme] body .topbar-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-theme] body .manual-sale-fields > input:first-of-type { grid-column: auto; }
+@media (max-width: 900px) {
+  html[data-theme] body .topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "brand brand session"
+      "context preferences utility";
+  }
+  html[data-theme] body .topbar-session {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  html[data-theme] body .topbar-session-actions { display: contents; }
+  html[data-theme] body .topbar-utility {
+    grid-area: utility;
+    justify-self: end;
+    gap: 3px;
+  }
+  html[data-theme] body .topbar-utility .quick-calculator-trigger,
+  html[data-theme] body .topbar-utility .icon-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 0;
+  }
+  html[data-theme] body .topbar-utility .quick-calculator-trigger span { display: none; }
+  html[data-theme] body .topbar-context .preset-select > span {
+    display: block;
+  }
+}
+@media (max-width: 900px) {
+  html[data-theme] body .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 6px;
+  }
+  html[data-theme] body .brand-lockup { order: 1; flex: 1 1 auto; }
+  html[data-theme] body .topbar-session { order: 2; flex: 0 0 auto; }
+  html[data-theme] body .topbar-session-actions {
+    order: 3;
+    display: flex;
+    flex: 0 0 auto;
+    gap: 3px;
+  }
+  html[data-theme] body .topbar-context {
+    order: 4;
+    flex: 1 1 72px;
+    min-width: 0;
+  }
+  html[data-theme] body .topbar-preferences { order: 5; flex: 0 0 auto; }
+  html[data-theme] body .topbar-utility { order: 6; flex: 0 0 auto; }
+}
+@media (max-width: 900px) {
+  html[data-theme] body .topbar {
+    flex-direction: row;
+    justify-content: flex-start;
+  }
+  html[data-theme] body .topbar-context {
+    flex: 1 1 0;
+    max-width: 100%;
+  }
+  html[data-theme] body .topbar-context .preset-select {
+    width: 100%;
+  }
+}
+@media (max-width: 900px) {
+  html[data-theme] body .topbar-context {
+    flex: 1 1 72px;
+    min-width: 72px;
+  }
+  html[data-theme] body .topbar-preferences .language-toggle button,
+  html[data-theme] body .topbar-preferences .theme-toggle button {
+    padding-inline: 6px;
+  }
+}
