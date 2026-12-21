@@ -14852,3 +14852,48 @@ html[data-theme] body .open-orders-go-sell {
   font-weight: 850;
   cursor: pointer;
 }
+
+/* v9.5 — Hold beside Pay on the Sell sticky cart bar (Zeus 2026-12-21:
+   holding must not require opening the cart sheet first). Secondary
+   outline button, centered icon+label, same in Glass and Classic. */
+@media (max-width: 760px) {
+  html[data-theme] body .sticky-cart-bar { gap: 6px; align-items: stretch; }
+  html[data-theme] body .sticky-cart-summary { gap: 7px; padding: 0 4px; }
+  html[data-theme] body .sticky-cart-texts {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    min-width: 0;
+    line-height: 1.15;
+  }
+  html[data-theme] body .sticky-cart-count { font-size: 0.78rem; }
+  html[data-theme] body .sticky-cart-summary strong { font-size: 1.04rem; }
+  html[data-theme] body .sticky-cart-hold {
+    flex: 0 0 auto;
+    min-width: 88px;
+    min-height: 48px;
+    border-radius: 13px;
+    border: 1.5px solid #0b6e63;
+    background: rgba(11, 110, 99, 0.08);
+    color: #0b6e63;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 0.95rem;
+    font-weight: 850;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  html[data-theme] body .sticky-cart-hold:active { background: rgba(11, 110, 99, 0.18); }
+  html[data-theme] body .sticky-cart-hold svg { flex: 0 0 auto; display: block; }
+  html[data-theme] body .sticky-cart-pay { min-width: 104px; }
+}
+@media (max-width: 400px) {
+  html[data-theme] body .sticky-cart-hold { min-width: 80px; padding: 0 8px; font-size: 0.9rem; }
+  html[data-theme] body .sticky-cart-pay { min-width: 96px; }
+  html[data-theme] body .sticky-cart-summary strong { font-size: 0.98rem; }
+}
