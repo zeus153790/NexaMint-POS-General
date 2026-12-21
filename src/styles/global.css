@@ -12896,3 +12896,1109 @@ html[data-theme="glass"] .reprint-confirm-details {
     width: 100%;
   }
 }
+
+/* ============================================================
+   v9 — Compact UX redesign (2026-12-21, docs/ux-system-plan.md)
+   One layout for Glass + Classic; theme changes material only.
+   Density tokens, grouped nav, shift chip/tab, sticky cart bar
+   + cart sheet, sticky payment header/footer, compact owner
+   surfaces. Touch targets >= 44px, no horizontal overflow.
+   ============================================================ */
+html[data-theme] {
+  --ux-space-1: 4px;
+  --ux-space-2: 8px;
+  --ux-space-3: 12px;
+  --ux-space-4: 16px;
+  --ux-control: 44px;
+  --ux-control-lg: 52px;
+  --ux-header-h: 52px;
+  --ux-radius: 14px;
+  --ux-radius-lg: 18px;
+  --ux-bottom-nav-h: 68px;
+  --ux-cart-bar-h: 60px;
+}
+
+/* ---------- Topbar: one compact row ---------- */
+html[data-theme] body .topbar {
+  min-height: var(--ux-header-h);
+  padding: 4px 10px;
+  gap: var(--ux-space-2);
+}
+html[data-theme] body .brand-mark {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+}
+html[data-theme] body .brand-copy strong { font-size: 0.95rem; line-height: 1.15; }
+html[data-theme] body .brand-copy span { font-size: 0.72rem; line-height: 1.15; }
+html[data-theme] body .topbar-actions { gap: 4px; }
+html[data-theme] body .preset-select,
+html[data-theme] body .status-pill { min-height: 40px; padding: 0 10px; }
+html[data-theme] body .language-toggle,
+html[data-theme] body .theme-toggle { min-height: 40px; padding: 2px; }
+html[data-theme] body .language-toggle button,
+html[data-theme] body .theme-toggle button { min-height: 36px; padding: 0 9px; }
+html[data-theme] body .icon-toggle,
+html[data-theme] body .quick-calculator-trigger { min-height: 40px; min-width: 40px; }
+
+/* ---------- Frame + grouped sidebar ---------- */
+html[data-theme] body .app-frame { grid-template-columns: 218px minmax(0, 1fr); }
+html[data-theme] body .side-nav {
+  top: var(--ux-header-h);
+  height: calc(100dvh - var(--ux-header-h));
+  gap: 10px;
+  padding: 10px 8px;
+}
+html[data-theme] body .side-card { padding: 9px 11px; gap: 2px; }
+html[data-theme] body .side-card strong { font-size: 0.92rem; }
+html[data-theme] body .side-nav .nav-tabs { display: grid; gap: 10px; }
+html[data-theme] body .nav-group { display: grid; gap: 2px; min-width: 0; }
+html[data-theme] body .nav-group-label {
+  padding: 2px 11px;
+  font-size: 0.66rem;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.62;
+}
+html[data-theme] body .side-nav .nav-tabs button {
+  min-height: var(--ux-control);
+  padding: 0 11px;
+  gap: 9px;
+  border-radius: 11px;
+  font-size: 0.9rem;
+}
+html[data-theme] body .nav-badge {
+  margin-left: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.72rem;
+  font-weight: 850;
+  background: #dc2626;
+  color: #fff;
+}
+
+/* ---------- Workspace + compact header ---------- */
+html[data-theme] body .workspace-panel { padding: 12px 14px 20px; }
+html[data-theme] body .workspace-header {
+  display: flex;
+  align-items: center;
+  gap: var(--ux-space-3);
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: var(--ux-radius);
+}
+html[data-theme] body .workspace-header-copy { min-width: 0; flex: 1 1 auto; }
+html[data-theme] body .workspace-header p {
+  margin: 0;
+  font-size: 0.66rem;
+  font-weight: 850;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+html[data-theme] body .workspace-header h1 {
+  margin: 0;
+  font-size: 1.28rem;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme] body .workspace-header-description {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme] body .sell-header-actions {
+  display: flex;
+  gap: var(--ux-space-2);
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+html[data-theme] body .sell-header-actions .queue-action,
+html[data-theme] body .sell-header-actions .scan-action {
+  min-height: var(--ux-control);
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  font-weight: 800;
+  cursor: pointer;
+}
+html[data-theme] body .sell-header-actions .nav-badge { margin-left: 2px; }
+html[data-theme] body .workspace-content { min-width: 0; }
+
+/* ---------- Shift chip (Sell) + Shift view ---------- */
+html[data-theme] body .shift-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 8px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #dfe7f0);
+  background: var(--surface, #fff);
+  color: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-align: left;
+}
+html[data-theme] body .shift-chip .shift-chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+html[data-theme] body .shift-chip strong {
+  flex: 0 0 auto;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: rgba(15, 118, 110, 0.12);
+  color: #0b5f58;
+}
+html[data-theme] body .shift-chip.is-open { border-color: rgba(15, 118, 110, 0.45); }
+html[data-theme] body .shift-chip.is-open > svg { color: #0f766e; }
+html[data-theme] body .shift-chip.is-closed {
+  border-color: rgba(217, 119, 6, 0.55);
+  background: rgba(254, 243, 199, 0.65);
+}
+html[data-theme] body .shift-chip.is-closed > svg { color: #b45309; }
+html[data-theme] body .shift-chip.is-closed strong {
+  background: #b45309;
+  color: #fff;
+}
+html[data-theme] body .shift-view { display: grid; gap: 10px; min-width: 0; }
+html[data-theme] body .cash-shift-panel { padding: 12px; border-radius: var(--ux-radius); }
+html[data-theme] body .cash-shifts-dashboard { padding: 12px; border-radius: var(--ux-radius); }
+html[data-theme] body .cash-shifts-toolbar { gap: 8px; margin-bottom: 8px; }
+html[data-theme] body .cash-shifts-toolbar h2 { font-size: 1.05rem; margin: 0; }
+html[data-theme] body .cash-shifts-toolbar p { margin: 2px 0 0; font-size: 0.82rem; }
+html[data-theme] body .cash-shift-record { padding: 9px 11px; gap: 6px; }
+
+/* ---------- Sell: catalog + sticky cart rail ---------- */
+html[data-theme] body .pos-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 368px);
+  gap: 10px;
+  align-items: start;
+}
+html[data-theme] body .workbench { min-width: 0; }
+html[data-theme] body .cart-rail {
+  position: sticky;
+  top: calc(var(--ux-header-h) + 10px);
+  min-width: 0;
+}
+html[data-theme] body .cart-sheet-close,
+html[data-theme] body .cart-sheet-backdrop { display: none; }
+html[data-theme] body .product-grid-shell { display: grid; gap: 8px; min-width: 0; }
+html[data-theme] body .terminal-toolbar {
+  display: flex;
+  gap: var(--ux-space-2);
+  padding: 8px;
+  border-radius: var(--ux-radius);
+}
+html[data-theme] body .terminal-toolbar .search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--ux-control-lg);
+}
+html[data-theme] body .terminal-toolbar .code-field {
+  flex: 0 1 260px;
+  min-width: 0;
+  min-height: var(--ux-control-lg);
+}
+html[data-theme] body .toolbar-scan-button {
+  flex: 0 0 auto;
+  min-height: var(--ux-control-lg);
+  min-width: 92px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0d1830, #172a4a);
+  color: #fff;
+  font-weight: 850;
+  cursor: pointer;
+}
+html[data-theme] body .enter-adds-hint { margin: 0; padding: 6px 10px; font-size: 0.82rem; }
+html[data-theme] body .frequent-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+html[data-theme] body .frequent-strip > strong { flex: 0 0 auto; font-size: 0.8rem; }
+html[data-theme] body .frequent-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+html[data-theme] body .frequent-chips::-webkit-scrollbar { display: none; }
+html[data-theme] body .frequent-chips button {
+  flex: 0 0 auto;
+  min-height: var(--ux-control);
+  padding: 4px 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+html[data-theme] body .counter-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+html[data-theme] body .counter-tabs::-webkit-scrollbar { display: none; }
+html[data-theme] body .counter-tabs button {
+  flex: 0 0 auto;
+  min-height: var(--ux-control);
+  padding: 0 14px;
+  border-radius: 999px;
+  font-weight: 750;
+  cursor: pointer;
+}
+html[data-theme] body .manual-sale-collapsed {
+  border-radius: var(--ux-radius);
+  padding: 0 12px;
+}
+html[data-theme] body .manual-sale-collapsed summary {
+  min-height: var(--ux-control);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.88rem;
+  list-style: none;
+}
+html[data-theme] body .manual-sale-collapsed summary::-webkit-details-marker { display: none; }
+html[data-theme] body .manual-sale-fields {
+  display: flex;
+  gap: var(--ux-space-2);
+  padding: 0 0 10px;
+}
+html[data-theme] body .manual-sale-fields input { flex: 1 1 0; min-width: 0; min-height: var(--ux-control); }
+html[data-theme] body .manual-sale-fields button {
+  flex: 0 0 auto;
+  min-height: var(--ux-control);
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+html[data-theme] body .product-count { font-size: 0.8rem; display: flex; align-items: center; gap: 6px; }
+html[data-theme] body .shortcut-hints { margin: 0; font-size: 0.74rem; opacity: 0.75; }
+html[data-theme] body .product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+html[data-theme] body .product-tile { min-height: 0; border-radius: var(--ux-radius); overflow: hidden; }
+html[data-theme] body .product-main {
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+html[data-theme] body .product-visual { display: none; }
+html[data-theme] body .product-name { font-size: 0.92rem; font-weight: 800; line-height: 1.25; }
+html[data-theme] body .product-native-name { font-size: 0.8rem; line-height: 1.25; }
+html[data-theme] body .product-meta { font-size: 0.72rem; opacity: 0.7; }
+html[data-theme] body .product-add-cta {
+  min-height: 36px;
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 850;
+}
+html[data-theme] body .variant-picker { padding: 0 10px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+html[data-theme] body .variant-picker button { min-height: var(--ux-control); padding: 0 12px; border-radius: 999px; cursor: pointer; }
+html[data-theme] body .pack-add-button { min-height: var(--ux-control); margin: 0 10px 10px; border-radius: 11px; cursor: pointer; }
+html[data-theme] body .product-grid-more { min-height: var(--ux-control); border-radius: 11px; cursor: pointer; }
+
+/* Cart panel */
+html[data-theme] body .cart-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--ux-header-h) - 22px);
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-lg);
+}
+html[data-theme] body .cart-panel > header { padding: 2px 0 8px; }
+html[data-theme] body .cart-lines { overflow-y: auto; min-height: 0; }
+html[data-theme] body .cart-line { padding: 7px 0; gap: 8px; }
+html[data-theme] body .qty-stepper button { min-width: var(--ux-control); min-height: var(--ux-control); }
+html[data-theme] body .qty-input { min-height: var(--ux-control); width: 52px; text-align: center; }
+html[data-theme] body .line-remove { min-width: var(--ux-control); min-height: var(--ux-control); }
+html[data-theme] body .price-tier-toggle button { min-height: 40px; }
+html[data-theme] body .discount-entry input { min-height: var(--ux-control); }
+html[data-theme] body .discount-mode-toggle button { min-height: var(--ux-control); padding: 0 12px; }
+html[data-theme] body .cart-totals { padding-top: 8px; gap: 3px; }
+html[data-theme] body .cart-totals .grand-total strong { font-size: 1.3rem; }
+html[data-theme] body .cart-pay-button {
+  width: 100%;
+  min-height: 56px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: linear-gradient(135deg, #0b6e63, #1e40af);
+  color: #fff;
+  font-size: 1.02rem;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 12px 28px rgba(11, 110, 99, 0.3);
+}
+html[data-theme] body .cart-pay-button:disabled { opacity: 0.5; box-shadow: none; cursor: not-allowed; }
+html[data-theme] body .hold-order-button { min-height: var(--ux-control); }
+
+/* Sticky cart bar: phone only (desktop has the rail) */
+html[data-theme] body .sticky-cart-bar { display: none; }
+
+/* ---------- Payment modal: sticky header/footer ---------- */
+html[data-theme] body .modal-backdrop {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+html[data-theme] body .payment-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100%);
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  border-radius: var(--ux-radius-lg);
+  padding: 0;
+}
+html[data-theme] body .payment-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line, #dfe7f0);
+}
+html[data-theme] body .payment-header strong { display: block; font-size: 0.82rem; opacity: 0.75; }
+html[data-theme] body .payment-header span { font-size: 1.5rem; font-weight: 900; line-height: 1.1; }
+html[data-theme] body .payment-header small { display: block; font-size: 0.75rem; opacity: 0.75; }
+html[data-theme] body .payment-header > button {
+  flex: 0 0 auto;
+  width: var(--ux-control);
+  height: var(--ux-control);
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  cursor: pointer;
+}
+html[data-theme] body .payment-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 10px 14px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+html[data-theme] body .payment-footer {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line, #dfe7f0);
+  display: grid;
+  gap: 8px;
+}
+html[data-theme] body .payment-footer .complete-payment {
+  width: 100%;
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 1.02rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+html[data-theme] body .payment-footer .payment-status { margin: 0; text-align: center; font-size: 0.86rem; }
+html[data-theme] body .payment-methods {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  padding: 0;
+}
+html[data-theme] body .payment-methods button {
+  min-height: 58px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  font-weight: 800;
+  font-size: 0.86rem;
+  cursor: pointer;
+  min-width: 0;
+}
+html[data-theme] body .payment-methods button.method-secondary {
+  min-height: var(--ux-control);
+  display: flex;
+  justify-content: center;
+  font-size: 0.8rem;
+  opacity: 0.92;
+}
+html[data-theme] body .payment-methods button.active { outline: 2px solid currentColor; outline-offset: -2px; }
+html[data-theme] body .cash-tender-panel,
+html[data-theme] body .split-tender-panel,
+html[data-theme] body .wallet-payment-panel { display: grid; gap: 9px; }
+html[data-theme] body .cash-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+html[data-theme] body .cash-summary > div {
+  padding: 8px 12px;
+  border-radius: 12px;
+  display: grid;
+  gap: 1px;
+}
+html[data-theme] body .cash-summary span { font-size: 0.74rem; font-weight: 750; opacity: 0.75; }
+html[data-theme] body .cash-summary strong { font-size: 1.18rem; }
+html[data-theme] body .cash-quick-grid {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+html[data-theme] body .cash-quick-grid::-webkit-scrollbar { display: none; }
+html[data-theme] body .cash-quick-grid button {
+  flex: 1 0 auto;
+  min-height: var(--ux-control);
+  padding: 4px 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+html[data-theme] body .cash-quick-grid button span { font-size: 0.74rem; opacity: 0.8; }
+html[data-theme] body .cash-tender-panel .field-block.compact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+  font-weight: 750;
+}
+html[data-theme] body .cash-tender-panel .field-block.compact input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--ux-control);
+}
+html[data-theme] body .split-tender-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: end;
+  padding: 9px;
+  border-radius: 12px;
+}
+html[data-theme] body .split-tender-row label { display: grid; gap: 3px; font-size: 0.76rem; font-weight: 750; }
+html[data-theme] body .split-tender-method { flex: 1 1 130px; min-width: 0; }
+html[data-theme] body .split-tender-amount { flex: 1 1 110px; min-width: 0; }
+html[data-theme] body .split-tender-reference { flex: 1 1 100%; min-width: 0; }
+html[data-theme] body .split-tender-row select,
+html[data-theme] body .split-tender-row input { min-height: var(--ux-control); min-width: 0; width: 100%; }
+html[data-theme] body .split-fill-remaining,
+html[data-theme] body .split-add-tender { min-height: var(--ux-control); padding: 0 13px; border-radius: 11px; cursor: pointer; }
+html[data-theme] body .split-remove-tender { min-width: var(--ux-control); min-height: var(--ux-control); border-radius: 11px; cursor: pointer; }
+html[data-theme] body .wallet-qr { display: grid; justify-items: center; gap: 6px; }
+html[data-theme] body .wallet-qr-image { max-width: min(240px, 70vw); height: auto; }
+html[data-theme] body .customer-assignment,
+html[data-theme] body .printer-box { border-radius: 12px; padding: 0; }
+html[data-theme] body .customer-collapsed-row {
+  width: 100%;
+  min-height: var(--ux-control);
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+  font-weight: 750;
+  cursor: pointer;
+  text-align: left;
+}
+html[data-theme] body .customer-collapsed-row span { flex: 1 1 auto; }
+html[data-theme] body .customer-collapsed-row strong { font-size: 0.82rem; color: #0b5f58; }
+html[data-theme] body .customer-assignment-heading { padding: 8px 12px 0; }
+html[data-theme] body .customer-lookup-field { display: grid; gap: 4px; padding: 8px 12px 12px; }
+html[data-theme] body .customer-lookup-field input { min-height: var(--ux-control); }
+html[data-theme] body .selected-customer { padding: 8px 12px 12px; }
+html[data-theme] body .printer-box-summary {
+  min-height: var(--ux-control);
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+html[data-theme] body .receipt-settings-toggle {
+  min-width: var(--ux-control);
+  min-height: var(--ux-control);
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  cursor: pointer;
+}
+html[data-theme] body .receipt-options { padding: 4px 12px 12px; }
+
+/* ---------- Owner/manager/platform compact surfaces ---------- */
+html[data-theme] body .manager-shell,
+html[data-theme] body .inventory-shell,
+html[data-theme] body .reports-shell,
+html[data-theme] body .financial-workspace,
+html[data-theme] body .business-tools-workspace,
+html[data-theme] body .owner-admin-shell,
+html[data-theme] body .staff-manager-shell,
+html[data-theme] body .branch-manager-shell,
+html[data-theme] body .open-orders-shell,
+html[data-theme] body .offline-shell { display: grid; gap: 10px; min-width: 0; }
+
+/* Compact stat strips everywhere (money never squeezes/wraps mid-number) */
+html[data-theme] body .manager-summary,
+html[data-theme] body .owner-kpis,
+html[data-theme] body .financial-kpis,
+html[data-theme] body .inventory-health,
+html[data-theme] body .inventory-valuation-grid,
+html[data-theme] body .offline-summary,
+html[data-theme] body .cash-shifts-summary,
+html[data-theme] body .reports-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+}
+html[data-theme] body .manager-summary > div,
+html[data-theme] body .owner-kpis > div,
+html[data-theme] body .financial-kpis > div,
+html[data-theme] body .inventory-health > div,
+html[data-theme] body .inventory-valuation-grid > div,
+html[data-theme] body .offline-summary > div,
+html[data-theme] body .cash-shifts-summary > div,
+html[data-theme] body .report-card {
+  padding: 9px 12px;
+  min-height: 0;
+  border-radius: 12px;
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-width: 0;
+}
+html[data-theme] body .owner-admin-hero { padding: 12px; border-radius: var(--ux-radius); }
+html[data-theme] body .owner-admin-hero h2 { font-size: 1.15rem; margin: 0; }
+
+/* Sticky search/filter toolbars on long lists */
+html[data-theme] body .report-toolbar,
+html[data-theme] body .financial-toolbar,
+html[data-theme] body .open-orders-controls,
+html[data-theme] body .activity-filter-row,
+html[data-theme] body .cash-shifts-toolbar {
+  position: sticky;
+  top: calc(var(--ux-header-h) + 6px);
+  z-index: 6;
+  padding: 8px;
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+html[data-theme] body .financial-tabs,
+html[data-theme] body .inventory-operation-tabs,
+html[data-theme] body .segmented-control,
+html[data-theme] body .order-view-toggle,
+html[data-theme] body .report-segment {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+html[data-theme] body .financial-tabs::-webkit-scrollbar,
+html[data-theme] body .inventory-operation-tabs::-webkit-scrollbar { display: none; }
+html[data-theme] body .financial-tabs button,
+html[data-theme] body .inventory-operation-tabs button,
+html[data-theme] body .segmented-control button,
+html[data-theme] body .order-view-toggle button,
+html[data-theme] body .report-segment button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Compact cards/forms; sticky action footers; destructive separated */
+html[data-theme] body .product-create-panel,
+html[data-theme] body .shop-settings-card,
+html[data-theme] body .owner-panel,
+html[data-theme] body .branch-form-panel,
+html[data-theme] body .staff-manager-card,
+html[data-theme] body .inventory-section,
+html[data-theme] body .financial-section,
+html[data-theme] body .billing-panel {
+  padding: 12px;
+  border-radius: var(--ux-radius);
+  min-width: 0;
+}
+html[data-theme] body .product-form-grid,
+html[data-theme] body .customer-form-grid,
+html[data-theme] body .expense-form-grid,
+html[data-theme] body .branch-form-grid,
+html[data-theme] body .client-form-grid,
+html[data-theme] body .payment-account-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 9px;
+  align-items: start;
+}
+html[data-theme] body .product-form-grid label,
+html[data-theme] body .customer-form-grid label,
+html[data-theme] body .expense-form-grid label,
+html[data-theme] body .branch-form-grid label,
+html[data-theme] body .client-form-grid label,
+html[data-theme] body .payment-account-form-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.82rem;
+  font-weight: 750;
+  min-width: 0;
+}
+html[data-theme] body .product-form-grid input,
+html[data-theme] body .product-form-grid select,
+html[data-theme] body .customer-form-grid input,
+html[data-theme] body .customer-form-grid select,
+html[data-theme] body .expense-form-grid input,
+html[data-theme] body .expense-form-grid select,
+html[data-theme] body .branch-form-grid input,
+html[data-theme] body .branch-form-grid select,
+html[data-theme] body .client-form-grid input,
+html[data-theme] body .client-form-grid select,
+html[data-theme] body .payment-account-form-grid input,
+html[data-theme] body .payment-account-form-grid select {
+  min-height: var(--ux-control);
+  min-width: 0;
+  width: 100%;
+}
+html[data-theme] body .product-form-actions,
+html[data-theme] body .customer-form-actions,
+html[data-theme] body .expense-form-actions {
+  position: sticky;
+  bottom: 8px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 12px;
+  margin-top: 10px;
+}
+html[data-theme] body .product-form-actions button,
+html[data-theme] body .customer-form-actions button,
+html[data-theme] body .expense-form-actions button,
+html[data-theme] body .admin-primary,
+html[data-theme] body .secondary-button,
+html[data-theme] body .secondary-action,
+html[data-theme] body .form-secondary-action {
+  min-height: var(--ux-control);
+  padding: 0 16px;
+  border-radius: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+html[data-theme] body button.danger,
+html[data-theme] body .danger-button {
+  margin-left: auto;
+  min-height: var(--ux-control);
+  padding: 0 16px;
+  border-radius: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* Compact list rows + tables */
+html[data-theme] body .sync-row,
+html[data-theme] body .activity-list > *,
+html[data-theme] body .customer-list > * { padding: 9px 11px; border-radius: 12px; }
+html[data-theme] body table { font-size: 0.88rem; }
+html[data-theme] body th,
+html[data-theme] body td { padding: 7px 9px; }
+html[data-theme] body .toast { bottom: calc(var(--ux-bottom-nav-h) + var(--ux-cart-bar-h) + 22px); }
+
+/* ---------- Tablet: cart rail narrows, still sticky ---------- */
+@media (max-width: 1100px) {
+  html[data-theme] body .pos-layout { grid-template-columns: minmax(0, 1fr) minmax(290px, 330px); }
+  html[data-theme] body .workspace-header-description { display: none; }
+}
+
+/* ---------- Phone: thumb zone ---------- */
+@media (max-width: 900px) {
+  html[data-theme] body .app-frame { display: block; }
+  html[data-theme] body .topbar { padding: 4px 8px; }
+  html[data-theme] body .brand-copy span,
+  html[data-theme] body .status-pill-label,
+  html[data-theme] body .status-pill-synced,
+  html[data-theme] body .quick-calculator-trigger span,
+  html[data-theme] body .preset-select { display: none; }
+  html[data-theme] body .workspace-panel {
+    padding: 8px 8px calc(var(--ux-bottom-nav-h) + 22px + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-theme]:has(.sticky-cart-bar) body .workspace-panel {
+    padding-bottom: calc(var(--ux-bottom-nav-h) + var(--ux-cart-bar-h) + 30px + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-theme] body .workspace-header { padding: 6px 10px; margin-bottom: 8px; }
+  html[data-theme] body .workspace-header p,
+  html[data-theme] body .workspace-header-description { display: none; }
+  html[data-theme] body .workspace-header h1 { font-size: 1.12rem; }
+  html[data-theme] body .sell-header-actions .queue-action span:not(.nav-badge),
+  html[data-theme] body .sell-header-actions .scan-action { font-size: 0.85rem; }
+  html[data-theme] body .sell-header-actions .queue-action { padding: 0 11px; }
+
+  /* Bottom nav: cashier equal thumb targets; owner grouped scroll */
+  html[data-theme] body .side-nav {
+    position: fixed;
+    z-index: 35;
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 6px;
+    border-radius: 18px;
+  }
+  html[data-theme] body .side-card,
+  html[data-theme] body .side-modules { display: none; }
+  html[data-theme] body .side-nav .nav-tabs {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html[data-theme] body .side-nav .nav-tabs::-webkit-scrollbar { display: none; }
+  html[data-theme] body .nav-group { display: flex; gap: 4px; flex: 0 0 auto; }
+  html[data-theme] body .nav-group-label { display: none; }
+  html[data-theme] body .nav-group + .nav-group {
+    border-left: 1px solid rgba(148, 163, 184, 0.4);
+    padding-left: 10px;
+  }
+  html[data-theme] body .side-nav .nav-tabs button {
+    flex: 0 0 auto;
+    min-width: 64px;
+    min-height: 54px;
+    padding: 4px 8px;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    text-align: center;
+    position: relative;
+  }
+  html[data-theme] body .side-nav .nav-tabs-till { overflow: visible; }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-group { flex: 1 1 auto; }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-group button { flex: 1 1 0; min-width: 0; }
+  html[data-theme] body .nav-label-long { display: none; }
+  html[data-theme] body .nav-label-short {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.7rem;
+  }
+  html[data-theme] body .side-nav .nav-badge {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    margin: 0;
+    min-width: 19px;
+    height: 19px;
+    font-size: 0.66rem;
+  }
+
+  /* Sell phone: products first, cart becomes a sheet */
+  html[data-theme] body .pos-layout { display: block; }
+  html[data-theme] body .cart-rail { display: none; }
+  html[data-theme] body .pos-layout.cart-sheet-open .cart-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    border: 0;
+    background: rgba(2, 8, 23, 0.45);
+    cursor: pointer;
+  }
+  html[data-theme] body .pos-layout.cart-sheet-open .cart-rail {
+    display: block;
+    position: fixed;
+    z-index: 45;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    top: auto;
+    max-height: calc(100dvh - 70px);
+  }
+  html[data-theme] body .pos-layout.cart-sheet-open .cart-panel {
+    max-height: calc(100dvh - 70px);
+    border-radius: 20px;
+  }
+  html[data-theme] body .cart-sheet-close {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 2;
+    top: 10px;
+    right: 10px;
+    width: var(--ux-control);
+    height: var(--ux-control);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  html[data-theme] body .terminal-toolbar .code-field { display: none; }
+  html[data-theme] body .toolbar-scan-button { min-width: 84px; }
+  html[data-theme] body .shortcut-hints { display: none; }
+  html[data-theme] body .product-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 7px; }
+  html[data-theme] body .product-main { padding: 8px; }
+  html[data-theme] body .product-name { font-size: 0.86rem; }
+
+  /* Sticky cart bar above bottom nav */
+  html[data-theme] body .sticky-cart-bar {
+    position: fixed;
+    z-index: 36;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--ux-bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+    min-height: var(--ux-cart-bar-h);
+    display: flex;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 18px;
+    border: 1px solid var(--line, #dfe7f0);
+    background: var(--surface, #fff);
+    box-shadow: 0 16px 40px rgba(2, 8, 23, 0.22);
+  }
+  html[data-theme] body .sticky-cart-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 48px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+  html[data-theme] body .sticky-cart-count { font-size: 0.82rem; font-weight: 750; white-space: nowrap; }
+  html[data-theme] body .sticky-cart-summary strong { font-size: 1.12rem; white-space: nowrap; }
+  html[data-theme] body .sticky-cart-pay {
+    flex: 0 0 auto;
+    min-width: 118px;
+    min-height: 48px;
+    border: 0;
+    border-radius: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    background: linear-gradient(135deg, #0b6e63, #1e40af);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 900;
+    cursor: pointer;
+  }
+  html[data-theme] body .sticky-cart-pay:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Payment phone: full-bleed sheet, confirm always visible */
+  html[data-theme] body .modal-backdrop { padding: 0; place-items: end center; }
+  html[data-theme] body .payment-modal {
+    width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    border-radius: 0;
+  }
+  html[data-theme] body .payment-methods button.method-primary { min-height: 54px; }
+  html[data-theme] body .report-toolbar,
+  html[data-theme] body .financial-toolbar,
+  html[data-theme] body .open-orders-controls,
+  html[data-theme] body .activity-filter-row,
+  html[data-theme] body .cash-shifts-toolbar { top: calc(var(--ux-header-h) + 4px); }
+  html[data-theme] body .product-form-actions,
+  html[data-theme] body .customer-form-actions,
+  html[data-theme] body .expense-form-actions {
+    bottom: calc(var(--ux-bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 400px) {
+  html[data-theme] body .toolbar-scan-button span { display: none; }
+  html[data-theme] body .toolbar-scan-button { min-width: 52px; padding: 0; }
+  html[data-theme] body .sell-header-actions .scan-action { display: none; }
+  html[data-theme] body .payment-methods { gap: 6px; }
+  html[data-theme] body .payment-methods button { font-size: 0.8rem; }
+  html[data-theme] body .sticky-cart-pay { min-width: 104px; }
+}
+
+/* v9 tuning: sidebar labels wrap, chip rows never push under the cart rail */
+html[data-theme] body .side-nav .nav-tabs button .nav-label-long {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.25;
+  text-align: left;
+  overflow: visible;
+}
+html[data-theme] body .product-grid-shell > * { min-width: 0; max-width: 100%; }
+html[data-theme] body .counter-tabs,
+html[data-theme] body .frequent-strip { width: 100%; }
+html[data-theme] body .discount-field { padding: 8px 10px; gap: 6px; }
+html[data-theme] body .cart-panel .empty-state { padding: 10px 0; margin: 0; }
+
+/* v9 tuning 2: tile badge, payment solidity/labels, cart sheet spacing */
+html[data-theme] body .product-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+html[data-theme] body .product-card-top .stock-badge { flex: 0 0 auto; }
+html[data-theme] body .payment-modal {
+  background: rgba(248, 250, 252, 0.97);
+}
+html[data-theme="glass"] body .payment-modal {
+  background: linear-gradient(160deg, rgba(255,255,255,0.96), rgba(241,245,249,0.94));
+  backdrop-filter: blur(28px) saturate(1.5);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+}
+html[data-theme] body .modal-backdrop { background: rgba(2, 8, 23, 0.42); }
+html[data-theme] body .payment-footer .complete-payment {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  padding: 8px 14px;
+}
+html[data-theme] body .customer-collapsed-row span { min-width: 0; line-height: 1.3; }
+html[data-theme] body .customer-collapsed-row strong { flex: 0 0 auto; white-space: nowrap; }
+html[data-theme] body .payment-body .cash-tender-panel .field-block.compact {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+html[data-theme] body .cash-quick-grid button { flex: 0 0 auto; }
+html[data-theme] body .cart-line { min-width: 0; }
+html[data-theme] body .cart-line > strong { white-space: nowrap; }
+@media (max-width: 900px) {
+  html[data-theme] body .brand-copy { display: block; min-width: 0; }
+  html[data-theme] body .brand-copy strong {
+    display: block;
+    max-width: 92px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html[data-theme] body .quick-calculator-trigger,
+  html[data-theme] body .offline-toggle { display: none; }
+  html[data-theme] body .pos-layout.cart-sheet-open .cart-panel > header { padding-right: 54px; }
+  html[data-theme] body .pos-layout.cart-sheet-open .cart-panel { padding-right: 16px; }
+}
+html[data-theme] body .product-tile { padding: 0; }
+html[data-theme] body .product-main { box-sizing: border-box; }
+html[data-theme] body .payment-body .cash-tender-panel .field-block.compact > input { flex: 1 1 55%; }
+@media (min-width: 901px) {
+  html[data-theme] body .cart-panel { max-height: calc(100dvh - 216px); }
+}
+html[data-theme] body .nav-group-label { color: #cbd5e1; }
+@media (max-width: 900px) {
+  html[data-theme] body .side-nav .nav-tabs button { width: auto; }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-group button { width: auto; }
+}
+html[data-theme] body .financial-tabs button,
+html[data-theme] body .inventory-operation-tabs button,
+html[data-theme] body .segmented-control button,
+html[data-theme] body .order-view-toggle button,
+html[data-theme] body .report-segment button { width: auto; }
+@media (max-width: 900px) {
+  html[data-theme] body .side-nav .nav-tabs {
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  html[data-theme] body .nav-group { flex-wrap: nowrap; align-items: stretch; }
+}
+html[data-theme] body .manager-summary > div,
+html[data-theme] body .owner-kpis > div,
+html[data-theme] body .financial-kpis > div,
+html[data-theme] body .inventory-health > div,
+html[data-theme] body .inventory-valuation-grid > div,
+html[data-theme] body .offline-summary > div,
+html[data-theme] body .cash-shifts-summary > div,
+html[data-theme] body .report-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-theme] body .inventory-health > div > strong { text-align: left; }
+html[data-theme] body .open-orders-header { padding: 10px 12px; gap: 6px; }
+html[data-theme] body .open-orders-header h2,
+html[data-theme] body .shop-settings-card h2,
+html[data-theme] body .product-create-panel h2,
+html[data-theme] body .inventory-section-heading h2,
+html[data-theme] body .financial-section h2,
+html[data-theme] body .branch-form-panel h2,
+html[data-theme] body .staff-manager-card h2 { font-size: 1.05rem; margin: 0 0 8px; }
+html[data-theme] body .open-orders-controls { margin-top: 4px; }

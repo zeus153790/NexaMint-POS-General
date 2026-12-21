@@ -11,9 +11,15 @@ interface CashShiftsDashboardProps {
   storeId: string;
   branchId?: string;
   terminalToken?: string;
+  /**
+   * Plain-cashier privacy: their own history shows status/times/counted,
+   * never expected cash or variance (blind count would be pointless if the
+   * answer sat one tab away). Owner/manager keep the full figures.
+   */
+  hideExpected?: boolean;
 }
 
-export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashShiftsDashboardProps) {
+export function CashShiftsDashboard({ storeId, branchId, terminalToken, hideExpected = false }: CashShiftsDashboardProps) {
   const t = useT();
   const [shifts, setShifts] = useState<CashShift[]>([]);
   const [includeClosed, setIncludeClosed] = useState(false);
@@ -89,7 +95,9 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
 
       <div className="cash-shifts-summary">
         <div><span>{t("shiftsDash.openShifts")}</span><strong>{activeCount}</strong></div>
-        <div><span>{t("shiftsDash.expectedInDrawers")}</span><strong>{formatMoney(expectedCash)}</strong></div>
+        {!hideExpected && (
+          <div><span>{t("shiftsDash.expectedInDrawers")}</span><strong>{formatMoney(expectedCash)}</strong></div>
+        )}
       </div>
 
       {error && <p className="cash-shifts-error" role="alert">{error}</p>}
@@ -120,9 +128,11 @@ export function CashShiftsDashboard({ storeId, branchId, terminalToken }: CashSh
                 {shift.closedAt && <span>{t("shiftsDash.closedAt", { time: formatDateTime(shift.closedAt) })}</span>}
               </div>
               <div className="cash-shift-record-amounts">
-                <span>{t("shiftsDash.expected")} <strong>{formatMoney(shift.expectedCash ?? shift.openingFloat)}</strong></span>
+                {!hideExpected && (
+                  <span>{t("shiftsDash.expected")} <strong>{formatMoney(shift.expectedCash ?? shift.openingFloat)}</strong></span>
+                )}
                 {shift.countedCash !== undefined && <span>{t("shiftsDash.counted")} <strong>{formatMoney(shift.countedCash)}</strong></span>}
-                {shift.variance !== undefined && <span className={shift.variance === 0 ? "" : shift.variance < 0 ? "negative" : "positive"}>{t("shiftsDash.variance")} <strong>{formatMoney(shift.variance)}</strong></span>}
+                {!hideExpected && shift.variance !== undefined && <span className={shift.variance === 0 ? "" : shift.variance < 0 ? "negative" : "positive"}>{t("shiftsDash.variance")} <strong>{formatMoney(shift.variance)}</strong></span>}
               </div>
               {shift.note && <p className="cash-shift-record-note">{shift.note}</p>}
             </article>

@@ -35,6 +35,7 @@ import { walletQrPayload } from "../utils/emvQr";
 import { qrSvg } from "../utils/qrCode";
 import { discountApprovalCovers } from "../services/discountApprovalService";
 import { useT } from "../i18n/language";
+import { isPrimaryPaymentMethod } from "../utils/navGroups";
 
 interface WalletQrViewProps {
   label: string;
@@ -148,6 +149,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [printRetryTransaction, setPrintRetryTransaction] = useState<POSTransaction | null>(null);
   const [isCompleting, setIsCompleting] = useState(false);
   const [receiptOptionsOpen, setReceiptOptionsOpen] = useState(false);
+  // Customer assignment is progressive disclosure: a collapsed row until
+  // tapped (or a customer is already selected for khaata/wholesale).
+  const [customerOpen, setCustomerOpen] = useState(false);
   const [paymentAccounts, setPaymentAccounts] = useState<StorePaymentAccount[]>([]);
   const [selectedPaymentAccountId, setSelectedPaymentAccountId] = useState("");
   const [paymentAccountNote, setPaymentAccountNote] = useState("");
@@ -262,6 +266,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setPrintRetryTransaction(null);
     setIsCompleting(false);
     setReceiptOptionsOpen(false);
+    setCustomerOpen(false);
     setSelectedPaymentAccountId("");
     setQrOverlay(null);
     setTerminalCustomers([]);
@@ -766,7 +771,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   return (
     <div className="modal-backdrop">
       <section className="payment-modal" role="dialog" aria-modal="true" aria-label={t("pay.title")}>
-        <header>
+        <header className="payment-header">
           <div>
             <strong>{t("pay.title")}</strong>
             <span>{formatMoney(totals.total)}</span>
@@ -783,6 +788,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           </button>
         </header>
 
+        <div className="payment-body">
         <div className="payment-methods">
           {visiblePaymentMethods.map((item) => {
             const Icon = item.icon;
@@ -790,7 +796,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
               <button
                 key={item.id}
                 type="button"
-                className={method === item.id ? "active" : ""}
+                className={`${isPrimaryPaymentMethod(item.id) ? "method-primary" : "method-secondary"}${method === item.id ? " active" : ""}`}
                 onClick={() => {
                   setMethod(item.id);
                   setReference("");
@@ -1063,6 +1069,20 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
         {customerDirectoryEnabled && (
           <section className="customer-assignment" aria-label={t("pay.customer")}>
+            {!customerOpen && !selectedCustomer ? (
+              <button
+                type="button"
+                className="customer-collapsed-row"
+                onClick={() => setCustomerOpen(true)}
+                disabled={isCompleting}
+                aria-expanded={false}
+              >
+                <UserRound size={18} />
+                <span>{t("pay.customerOptional")}</span>
+                <strong>{t("pay.findCustomer")}</strong>
+              </button>
+            ) : (
+            <>
             <div className="customer-assignment-heading">
               <div>
                 <UserRound size={18} />
@@ -1211,6 +1231,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 {customerLookupNote && <p className="customer-lookup-note">{customerLookupNote}</p>}
               </>
             )}
+            </>
+            )}
           </section>
         )}
 
@@ -1303,6 +1325,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           )}
         </section>
 
+        </div>
+
+        <footer className="payment-footer">
         <button
           className="complete-payment"
           type="button"
@@ -1310,7 +1335,12 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           disabled={isCompleting || Boolean(printRetryTransaction)}
           title={`${t("pay.confirmPaymentAndPrint")} (F9)`}
         >
-          {isCompleting ? t("pay.savingSale") : method === "cash" ? t("pay.confirmCashAndPrint") : t("pay.confirmPaymentAndPrint")}
+          {isCompleting
+            ? t("pay.savingSale")
+            : t("pay.confirmWithMethod", {
+                method: paymentMethodLabel(method),
+                amount: formatMoney(totals.total)
+              })}
           {!isCompleting && <kbd aria-hidden="true">F9</kbd>}
         </button>
         {status && <p className="payment-status">{status}</p>}
@@ -1320,6 +1350,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
             {t("pay.retryPrint")}
           </button>
         )}
+        </footer>
       </section>
       {qrOverlay && (
         <div className="wallet-qr-overlay" role="dialog" aria-modal="true" aria-label={t("pay.showQrFullScreen")} onClick={() => setQrOverlay(null)}>

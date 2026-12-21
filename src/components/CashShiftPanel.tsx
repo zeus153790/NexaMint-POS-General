@@ -752,3 +752,90 @@ export function CashShiftPanel() {
     </section>
   );
 }
+
+/**
+ * Tiny shift status chip for the Sell screen (compact redesign). The full
+ * panel lives in the Shift tab; Sell only answers "is my drawer open?" and
+ * links there. Expected cash is never shown here (blind-count privacy).
+ */
+export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
+  const t = useT();
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
+  const storeId = clients.find((client) => client.id === activeClientId)?.storeId ?? "";
+  const terminalSession = getCashierTerminalSession(storeId);
+  const terminalToken = terminalSession?.token ?? "";
+  const supported =
+    sessionRole === "client" && isSupabaseConfigured && isSupabaseUuid(storeId) && Boolean(terminalToken);
+  const [status, setStatus] = useState<"checking" | "open" | "closed">(
+    terminalSession?.activeShiftId ? "open" : "checking"
+  );
+  const [cashierName, setCashierName] = useState("");
+
+  const refresh = useCallback(async () => {
+    if (!supported) return;
+    try {
+      const result = await getActiveCashShift(storeId, terminalToken);
+      if (result.error) {
+        // Keep the retained-shift answer rather than flashing a warning.
+        setStatus(getCashierTerminalSession(storeId)?.activeShiftId ? "open" : "checking");
+        return;
+      }
+      setStatus(result.shift ? "open" : "closed");
+      setCashierName(result.shift?.cashierName ?? "");
+    } catch {
+      setStatus(getCashierTerminalSession(storeId)?.activeShiftId ? "open" : "checking");
+    }
+  }, [storeId, supported, terminalToken]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  const realtimeMode = useRealtimeMode();
+  useLiveRefresh(refresh, {
+    intervalMs: pollingIntervalMs(30000, 60000, realtimeMode),
+    runImmediately: false
+  });
+  useEffect(() => {
+    const onRefresh = () => void refresh();
+    const onRealtime = (event: Event) => {
+      if ((event as CustomEvent<{ scope?: string }>).detail?.scope === "cash_shifts") {
+        void refresh();
+      }
+    };
+    window.addEventListener("nexamint:cash-shift-refresh", onRefresh);
+    window.addEventListener(POS_REALTIME_EVENT, onRealtime);
+    return () => {
+      window.removeEventListener("nexamint:cash-shift-refresh", onRefresh);
+      window.removeEventListener(POS_REALTIME_EVENT, onRealtime);
+    };
+  }, [refresh]);
+
+  if (sessionRole !== "client") {
+    return null;
+  }
+
+  const isOpen = status === "open";
+  const isClosed = status === "closed";
+  return (
+    <button
+      type="button"
+      className={`shift-chip ${isOpen ? "is-open" : isClosed ? "is-closed" : "is-checking"}`}
+      onClick={onOpenShift}
+      aria-label={isClosed ? t("shift.chipOpenCta") : t("shift.chipView")}
+    >
+      {isOpen ? <CircleCheck size={16} /> : <LockKeyhole size={16} />}
+      <span className="shift-chip-label">
+        {isOpen
+          ? cashierName
+            ? `${t("shift.chipOpen")} · ${cashierName}`
+            : t("shift.chipOpen")
+          : isClosed
+            ? t("shift.chipClosed")
+            : t("shift.chipChecking")}
+      </span>
+      <strong>{isClosed ? t("shift.chipOpenCta") : t("shift.chipView")}</strong>
+    </button>
+  );
+}

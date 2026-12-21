@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, Printer, ReceiptText, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { BadgeDollarSign, Minus, Plus, Printer, ReceiptText, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { isSupabaseUuid } from "../services/catalogService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { getCashierTerminalSession } from "../services/terminalSession";
@@ -23,9 +23,11 @@ import { ReprintConfirmModal } from "./ReprintConfirmModal";
 interface CartPanelProps {
   totals: CartTotals;
   onHoldOrder?: () => void;
+  /** Pay sits beside the grand total (proximity): desktop rail + cart sheet. */
+  onPay?: () => void;
 }
 
-export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
+export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
   const t = useT();
   const cart = usePOSStore((state) => state.cart);
   const updateQuantity = usePOSStore((state) => state.updateQuantity);
@@ -143,7 +145,15 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <ReceiptText size={20} />
           <strong>{activeOrderId ? t("cart.openOrder") : t("cart.currentSale")}</strong>
         </div>
-        <button type="button" onClick={clearCart} disabled={cart.length === 0} title={`${t("cart.clearCart")} (F8)`} aria-label={t("cart.clearCart")}>
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm(t("cart.clearConfirm"))) clearCart();
+          }}
+          disabled={cart.length === 0}
+          title={`${t("cart.clearCart")} (F8)`}
+          aria-label={t("cart.clearCart")}
+        >
           <Trash2 size={17} />
         </button>
         {onHoldOrder && enabledModules.includes("open_orders") && (
@@ -354,6 +364,19 @@ export function CartPanel({ totals, onHoldOrder }: CartPanelProps) {
           <span>{t("cart.total")}</span>
           <strong>{formatMoney(totals.total)}</strong>
         </div>
+        {onPay && (
+          <button
+            className="cart-pay-button"
+            type="button"
+            onClick={onPay}
+            disabled={cart.length === 0}
+            aria-label={t("checkout.payAmount", { amount: formatMoney(totals.total) })}
+          >
+            <BadgeDollarSign size={20} />
+            <span>{t("checkout.pay")}</span>
+            <strong>{formatMoney(totals.total)}</strong>
+          </button>
+        )}
         {lastReceipt && (
           <button
             className="reprint-last-button"
