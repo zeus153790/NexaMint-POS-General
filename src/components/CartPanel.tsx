@@ -163,9 +163,10 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
         {cart.map((item) => (
           <article key={item.lineId} className="cart-line">
             <div className="line-copy">
-              <strong>{item.productName}</strong>
+              <strong title={item.productName}>{item.productName}</strong>
               <span>
-                {item.variantLabel ?? item.sku}
+                {formatMoney(item.unitPrice)}
+                {item.variantLabel ? ` · ${item.variantLabel}` : ""}
                 {item.batchNumber ? ` · ${item.batchNumber}` : ""}
                 {item.serialNumber ? ` · ${item.serialNumber}` : ""}
                 {activeOrderId && item.roundNumber ? ` · ${t("cart.round", { round: item.roundNumber })}` : ""}

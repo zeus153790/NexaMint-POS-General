@@ -197,7 +197,7 @@ export const en = {
 
   // Product grid / sell screen
   "sell.searchPlaceholder": "Search name, SKU, barcode, or QR",
-  "sell.scanOrTypeCode": "Scan or type code",
+  "sell.scanOrTypeCode": "Type code",
   "sell.add": "Add",
   "sell.all": "All",
   "sell.manualItem": "Manual item",
@@ -1768,7 +1768,7 @@ export const my: Record<StringKey, string> = {
   "lock.logoutSwitchCashier": "ထွက်ရန် / ကက်ရှာ ပြောင်းရန်",
 
   "sell.searchPlaceholder": "ပစ္စည်းအမည်၊ SKU၊ barcode ဒါမှမဟုတ် QR ဖြင့် ရှာပါ",
-  "sell.scanOrTypeCode": "ကုဒ် စကင်ဖတ်ပါ ဒါမှမဟုတ် ရိုက်ထည့်ပါ",
+  "sell.scanOrTypeCode": "ကုဒ် ရိုက်ထည့်ပါ",
   "sell.add": "ထည့်ရန်",
   "sell.all": "အားလုံး",
   "sell.manualItem": "ကိုယ်တိုင် ထည့်သော ပစ္စည်း",

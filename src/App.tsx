@@ -1306,6 +1306,21 @@ function App() {
               <ModuleStrip />
             </div>
           )}
+
+          <div className="side-footer">
+            <span className={`side-footer-dot${forceOffline ? " is-offline" : ""}`} aria-hidden="true" />
+            <span className="side-footer-copy">
+              <strong>{cashierName}</strong>
+              <small>
+                {sessionRole === "super_admin"
+                  ? t("app.platformAdmin")
+                  : `${activeBranch?.name ?? t("app.mainBranch")} · ${sessionRole === "shop_owner" ? t("app.shopOwner") : terminalSession?.cashierRole === "manager" ? t("app.managerTerminal") : t("app.cashierTerminal")}`}
+              </small>
+            </span>
+            <span className="side-footer-status">
+              {forceOffline ? t("common.offline") : realtimeMode === "live" ? t("common.live") : t("common.online")}
+            </span>
+          </div>
         </aside>
 
         <section className="workspace-panel">
