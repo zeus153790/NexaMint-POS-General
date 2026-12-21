@@ -44,11 +44,17 @@ export function rankProductMatches(products: Product[], search: string): Product
 }
 
 /** First product Enter should add: best match that is actually in stock. */
-export function firstAddableMatch(products: Product[], search: string): Product | undefined {
+export function firstAddableMatch(
+  rankedProducts: Product[],
+  search: string,
+  businessDate: string = yangonBusinessDate()
+): Product | undefined {
   if (!search.trim()) {
     return undefined;
   }
-  return rankProductMatches(products, search).find(
-    (product) => expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS).sellableQty > 0
+  // Callers pass the already-ranked list; re-ranking here doubled the
+  // per-keystroke search cost on large catalogs.
+  return rankedProducts.find(
+    (product) => expirySummary(product, businessDate, product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS).sellableQty > 0
   );
 }

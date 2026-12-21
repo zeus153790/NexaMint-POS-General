@@ -76,7 +76,7 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
   const realtimeMode = useRealtimeMode();
   const { lastSyncedAt, syncing } = useLiveRefresh(
     useCallback(() => refresh(true), [refresh]),
-    { intervalMs: pollingIntervalMs(5000, 30000, realtimeMode) }
+    { intervalMs: pollingIntervalMs(5000, 30000, realtimeMode), trackStatus: true }
   );
   useEffect(() => {
     const handleRefresh = () => void refresh(true);

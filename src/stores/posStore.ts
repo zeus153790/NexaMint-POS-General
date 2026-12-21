@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { defaultPreset, shopPresets } from "../data/presets";
 import { supportedModules } from "../data/capabilities";
 import { IS_DEMO_MODE } from "../config/appMode";
@@ -697,6 +697,55 @@ function emptyPersistedSession(previous: Partial<POSState>) {
     sessionRole: "client" as SessionRole
   };
 }
+
+
+/**
+ * Coalesced persist storage. Zustand persist stringifies + synchronously
+ * writes localStorage on EVERY store set — including search keystrokes and
+ * cart qty taps — and the persisted snapshot carries the whole catalog.
+ * On a 1,000-SKU shop that is ~1MB of JSON per tap on till hardware.
+ * Writes are coalesced for 400ms and flushed immediately when the page is
+ * hidden/unloaded, so power-cut cart recovery keeps its semantics while
+ * typing/tapping stops paying the full write each time.
+ */
+const PERSIST_COALESCE_MS = 400;
+let pendingPersist: { name: string; value: string } | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPendingPersist() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!pendingPersist) return;
+  const { name, value } = pendingPersist;
+  pendingPersist = null;
+  try {
+    window.localStorage.setItem(name, value);
+  } catch {
+    // Storage full/blocked: the in-memory store remains the source of truth.
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", flushPendingPersist);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushPendingPersist();
+  });
+}
+
+const coalescedStorage: StateStorage = {
+  getItem: (name) => window.localStorage.getItem(name),
+  setItem: (name, value) => {
+    pendingPersist = { name, value };
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(flushPendingPersist, PERSIST_COALESCE_MS);
+  },
+  removeItem: (name) => {
+    if (pendingPersist?.name === name) pendingPersist = null;
+    window.localStorage.removeItem(name);
+  }
+};
 
 export const usePOSStore = create<POSState>()(
   persist(
@@ -2016,6 +2065,7 @@ export const usePOSStore = create<POSState>()(
     {
       name: "general-pos-store",
       version: 11,
+      storage: createJSONStorage(() => coalescedStorage),
       migrate: (persistedState) => {
         const previous = persistedState as Partial<POSState>;
         const previousActiveClient = restorablePersistedClient(previous.clients ?? [], previous.activeClientId);
@@ -2120,7 +2170,6 @@ export const usePOSStore = create<POSState>()(
       partialize: (state) => {
         const activeClient = state.clients.find((client) => client.id === state.activeClientId);
         const clientScopedState = (state.sessionRole === "client" || state.sessionRole === "shop_owner") && activeClient;
-        const tenantId = tenantKeyForClient(activeClient);
         const branch = branchForState(state, activeClient);
         const activeTenantInventory = cashierSafeInventory({
           products: state.products,
@@ -2143,7 +2192,10 @@ export const usePOSStore = create<POSState>()(
           products: clientScopedState ? activeTenantInventory.products : [],
           inventoryMovements: clientScopedState ? activeTenantInventory.inventoryMovements : [],
           salesLedger: clientScopedState ? activeTenantInventory.salesLedger : [],
-          tenantInventory: clientScopedState ? { [tenantId]: activeTenantInventory } : {},
+          // tenantInventory duplicates products/inventoryMovements/salesLedger
+          // in the same snapshot; merge/migrate rebuild it from those fields,
+          // so persisting it again only doubles the JSON written per set.
+          tenantInventory: {},
           activeCounterId: "all",
           // The visible cart persists as a hidden lockedCart snapshot
           // (power-cut recovery + lock survival in one slot). Held-order

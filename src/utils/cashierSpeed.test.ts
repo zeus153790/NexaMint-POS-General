@@ -47,10 +47,10 @@ describe("search ranking for Enter-adds-first", () => {
   });
 
   it("Enter adds the best in-stock match and nothing for a blank search", () => {
-    expect(firstAddableMatch(products, "rice empty")?.id).toBeUndefined();
-    expect(firstAddableMatch(products, "rice")?.id).toBe("c");
+    expect(firstAddableMatch(rankProductMatches(products, "rice empty"), "rice empty")?.id).toBeUndefined();
+    expect(firstAddableMatch(rankProductMatches(products, "rice"), "rice")?.id).toBe("c");
     expect(firstAddableMatch(products, "  ")).toBeUndefined();
-    expect(firstAddableMatch(products, "nope")).toBeUndefined();
+    expect(firstAddableMatch(rankProductMatches(products, "nope"), "nope")).toBeUndefined();
   });
 });
 
