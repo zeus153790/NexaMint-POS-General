@@ -41,10 +41,13 @@ export const SHOP_OWNER_VIEWS: readonly PosView[] = [
   "sync"
 ];
 
-export const CASHIER_VIEWS: readonly PosView[] = ["pos", "sync", "orders"];
+// Shift is a first-class cashier tab (2026-12-21 compact redesign): the
+// full shift panel left the Sell screen, so every cashier — not only
+// managers — must be able to open it to open/close their drawer.
+export const CASHIER_VIEWS: readonly PosView[] = ["pos", "orders", "shifts", "sync"];
 
 /** Extra views a manager-role cashier terminal may open. */
-export const MANAGER_TERMINAL_VIEWS: readonly PosView[] = ["returns", "shifts"];
+export const MANAGER_TERMINAL_VIEWS: readonly PosView[] = ["returns"];
 
 export function isViewAllowed(
   role: SessionRole,

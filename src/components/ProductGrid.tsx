@@ -23,6 +23,8 @@ import { hasPack, resolveUnitPrice } from "../utils/pricing";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
+  /** Camera scan sits beside search (proximity): one row, one decision. */
+  onOpenScanner?: () => void;
 }
 
 
@@ -140,7 +142,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
   );
 }
 
-export function ProductGrid({ onScan }: ProductGridProps) {
+export function ProductGrid({ onScan, onOpenScanner }: ProductGridProps) {
   const t = useT();
   const [manualName, setManualName] = useState("");
   const [manualPrice, setManualPrice] = useState("");
@@ -237,6 +239,19 @@ export function ProductGrid({ onScan }: ProductGridProps) {
           </kbd>
         </label>
 
+        {onOpenScanner && enabledModules.includes("camera_scan") && (
+          <button
+            className="toolbar-scan-button"
+            type="button"
+            onClick={onOpenScanner}
+            title={t("checkout.openScanner")}
+            aria-label={t("checkout.openScanner")}
+          >
+            <Camera size={20} />
+            <span>{t("checkout.scan")}</span>
+          </button>
+        )}
+
         {enabledModules.includes("hardware_scan") && (
           <label className="code-field">
             <Camera size={18} />
@@ -299,11 +314,12 @@ export function ProductGrid({ onScan }: ProductGridProps) {
       )}
 
       {enabledModules.includes("manual_sales") && (
-        <section className="manual-sale">
-          <div>
-            <SlidersHorizontal size={18} />
+        <details className="manual-sale manual-sale-collapsed">
+          <summary>
+            <SlidersHorizontal size={16} />
             <strong>{t("sell.manualItem")}</strong>
-          </div>
+          </summary>
+          <div className="manual-sale-fields">
           <input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder={t("sell.itemName")} />
           <input
             value={manualPrice}
@@ -316,11 +332,12 @@ export function ProductGrid({ onScan }: ProductGridProps) {
             inputMode="numeric"
             placeholder={t("sell.price")}
           />
-          <button type="button" onClick={submitManualItem}>
-            <Plus size={18} />
-            {t("sell.add")}
-          </button>
-        </section>
+            <button type="button" onClick={submitManualItem}>
+              <Plus size={18} />
+              {t("sell.add")}
+            </button>
+          </div>
+        </details>
       )}
 
       <div className="product-count">

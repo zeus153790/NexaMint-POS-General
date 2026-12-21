@@ -22,9 +22,10 @@ import {
   Wifi,
   WifiOff,
   UsersRound,
-  ScrollText
+  ScrollText,
+  X
 } from "lucide-react";
-import { CashShiftPanel } from "./components/CashShiftPanel";
+import { CashShiftPanel, ShiftChip } from "./components/CashShiftPanel";
 import { CartPanel } from "./components/CartPanel";
 import { LockScreen } from "./components/LockScreen";
 import { ProductGrid } from "./components/ProductGrid";
@@ -66,6 +67,13 @@ import { calculateCartTotals, usePOSStore } from "./stores/posStore";
 import type { CartItem, OpenOrder, PosModule } from "./types/pos";
 import { formatMoney, yangonBusinessDate } from "./utils/currency";
 import { defaultViewForRole, isViewAllowed, resolveVisibleView, type PosView } from "./utils/viewAccess";
+import {
+  CASHIER_NAV_VIEWS,
+  MANAGER_NAV_VIEWS,
+  OWNER_NAV_GROUPS,
+  PLATFORM_NAV_VIEWS,
+  type NavGroupId
+} from "./utils/navGroups";
 import { DEFAULT_EXPIRY_ALERT_DAYS, expirySummary } from "./utils/expiry";
 import { playScanSound, primeScanSound } from "./utils/scanSound";
 import { useLanguageStore, useT } from "./i18n/language";
@@ -95,39 +103,30 @@ const QuickCalculator = lazy(async () => ({ default: (await import("./components
 type View = PosView;
 type NavItem = { id: View; labelKey: StringKey; icon: typeof ShoppingCart; module?: PosModule };
 
-const shopOwnerNavItems: NavItem[] = [
-  { id: "orders", labelKey: "nav.heldOrders", icon: ReceiptText, module: "open_orders" },
-  { id: "products", labelKey: "nav.products", icon: PackageSearch },
-  { id: "inventory", labelKey: "nav.stock", icon: Boxes },
-  { id: "reports", labelKey: "nav.reports", icon: BarChart3, module: "reports" },
-  { id: "shifts", labelKey: "nav.cashShifts", icon: Banknote },
-  { id: "financial", labelKey: "nav.finances", icon: CircleDollarSign, module: "profit_loss_reports" },
-  { id: "tools", labelKey: "nav.businessTools", icon: Calculator, module: "business_calculator" },
-  { id: "team", labelKey: "nav.team", icon: UsersRound },
-  { id: "activity", labelKey: "nav.activity", icon: ScrollText },
-  { id: "branches", labelKey: "nav.branches", icon: Building2, module: "multi_branch" },
-  { id: "settings", labelKey: "nav.settings", icon: SlidersHorizontal },
-  { id: "sync", labelKey: "nav.offline", icon: CloudOff }
-];
-
-const cashierNavItems: NavItem[] = [
-  { id: "pos", labelKey: "nav.sell", icon: ShoppingCart },
-  { id: "orders", labelKey: "nav.heldOrders", icon: ReceiptText, module: "open_orders" },
-  { id: "sync", labelKey: "nav.offline", icon: CloudOff }
-];
-
-const managerReturnNavItem: NavItem = { id: "returns", labelKey: "nav.returns", icon: RotateCcw };
-const managerShiftsNavItem: NavItem = { id: "shifts", labelKey: "nav.cashShifts", icon: Banknote };
-
-const adminNavItem: NavItem = {
-  id: "admin",
-  labelKey: "nav.platformAdmin",
-  icon: ShieldCheck
+const NAV_ITEM_DEFS: Record<PosView, NavItem> = {
+  pos: { id: "pos", labelKey: "nav.sell", icon: ShoppingCart },
+  orders: { id: "orders", labelKey: "nav.heldOrders", icon: ReceiptText, module: "open_orders" },
+  returns: { id: "returns", labelKey: "nav.returns", icon: RotateCcw },
+  shifts: { id: "shifts", labelKey: "nav.shift", icon: Banknote },
+  sync: { id: "sync", labelKey: "nav.offline", icon: CloudOff },
+  products: { id: "products", labelKey: "nav.products", icon: PackageSearch },
+  inventory: { id: "inventory", labelKey: "nav.stock", icon: Boxes },
+  reports: { id: "reports", labelKey: "nav.reports", icon: BarChart3, module: "reports" },
+  financial: { id: "financial", labelKey: "nav.finances", icon: CircleDollarSign, module: "profit_loss_reports" },
+  tools: { id: "tools", labelKey: "nav.businessTools", icon: Calculator, module: "business_calculator" },
+  team: { id: "team", labelKey: "nav.team", icon: UsersRound },
+  activity: { id: "activity", labelKey: "nav.activity", icon: ScrollText },
+  branches: { id: "branches", labelKey: "nav.branches", icon: Building2, module: "multi_branch" },
+  settings: { id: "settings", labelKey: "nav.settings", icon: SlidersHorizontal },
+  admin: { id: "admin", labelKey: "nav.platformAdmin", icon: ShieldCheck }
 };
 
-const superAdminNavItems: NavItem[] = [
-  adminNavItem
-];
+const NAV_GROUP_LABEL_KEYS: Partial<Record<NavGroupId, StringKey>> = {
+  daily: "navGroup.daily",
+  inventory: "navGroup.inventory",
+  money: "navGroup.money",
+  manage: "navGroup.manage"
+};
 
 // Shared shop terminals lock after TERMINAL_IDLE_TIMEOUT_MS (20 min) of
 // inactivity; the session is retained and the same cashier PIN reopens it.
@@ -297,7 +296,24 @@ function ModuleStrip() {
   );
 }
 
-function DashboardView({ onScan, onHoldOrder }: { onScan: (code: string) => void; onHoldOrder: () => void }) {
+function DashboardView({
+  onScan,
+  onHoldOrder,
+  onOpenShift,
+  onOpenScanner,
+  onPay,
+  cartSheetOpen,
+  onCloseCartSheet
+}: {
+  onScan: (code: string) => void;
+  onHoldOrder: () => void;
+  onOpenShift: () => void;
+  onOpenScanner: () => void;
+  onPay: () => void;
+  cartSheetOpen: boolean;
+  onCloseCartSheet: () => void;
+}) {
+  const t = useT();
   const cart = usePOSStore((state) => state.cart);
   const discount = usePOSStore((state) => state.discount);
   const taxRate = usePOSStore((state) => state.taxRate);
@@ -305,47 +321,68 @@ function DashboardView({ onScan, onHoldOrder }: { onScan: (code: string) => void
 
   return (
     <>
-      <CashShiftPanel />
-      <div className="pos-layout">
+      <ShiftChip onOpenShift={onOpenShift} />
+      <div className={`pos-layout${cartSheetOpen ? " cart-sheet-open" : ""}`}>
         <section className="workbench">
-          <ProductGrid onScan={onScan} />
+          <ProductGrid onScan={onScan} onOpenScanner={onOpenScanner} />
         </section>
+        {cartSheetOpen && (
+          <button
+            type="button"
+            className="cart-sheet-backdrop"
+            aria-label={t("common.close")}
+            onClick={onCloseCartSheet}
+          />
+        )}
         <aside className="cart-rail">
-          <CartPanel totals={totals} onHoldOrder={onHoldOrder} />
+          <button
+            type="button"
+            className="cart-sheet-close"
+            aria-label={t("common.close")}
+            onClick={onCloseCartSheet}
+          >
+            <X size={18} />
+          </button>
+          <CartPanel totals={totals} onHoldOrder={onHoldOrder} onPay={onPay} />
         </aside>
       </div>
     </>
   );
 }
 
-type CheckoutActionsProps = {
-  className: string;
+/**
+ * Compact Sell header actions: held-queue icon with badge and Scan.
+ * Pay lives beside the cart total (desktop rail) and in the sticky cart
+ * bar (phone) — never floating away from the number it completes.
+ */
+function SellHeaderActions({
+  canScan,
+  canQueue,
+  heldOrderCount,
+  onOpenQueue,
+  onOpenScanner
+}: {
   canScan: boolean;
-  cartCount: number;
-  total: number;
   canQueue: boolean;
+  heldOrderCount: number;
   onOpenQueue: () => void;
   onOpenScanner: () => void;
-  onOpenPayment: () => void;
-};
-
-function CheckoutActions({
-  className,
-  canScan,
-  cartCount,
-  total,
-  canQueue,
-  onOpenQueue,
-  onOpenScanner,
-  onOpenPayment
-}: CheckoutActionsProps) {
+}) {
   const t = useT();
+  if (!canQueue && !canScan) return null;
   return (
-    <div className={`checkout-actions ${className}`} aria-label={t("checkout.pay")}>
+    <div className="sell-header-actions">
       {canQueue && (
-        <button className="queue-action" type="button" onClick={onOpenQueue} title={t("checkout.openHeldOrders")}>
+        <button
+          className="queue-action"
+          type="button"
+          onClick={onOpenQueue}
+          title={t("checkout.openHeldOrders")}
+          aria-label={t("checkout.openHeldOrders")}
+        >
           <ReceiptText size={19} />
           <span>{t("checkout.orderQueue")}</span>
+          {heldOrderCount > 0 && <span className="nav-badge">{heldOrderCount}</span>}
         </button>
       )}
       {canScan && (
@@ -359,21 +396,48 @@ function CheckoutActions({
           {t("checkout.scan")}
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * Phone sticky cart bar above the bottom nav: count + total + Pay always
+ * visible (thumb zone, Fitts). Tapping the summary opens the cart sheet;
+ * Pay is its own target so reviewing never risks paying.
+ */
+function StickyCartBar({
+  itemCount,
+  total,
+  onOpenCart,
+  onPay
+}: {
+  itemCount: number;
+  total: number;
+  onOpenCart: () => void;
+  onPay: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="sticky-cart-bar">
       <button
-        className="pay-action"
         type="button"
-        onClick={onOpenPayment}
-        disabled={cartCount === 0}
-        title={`${t("checkout.payTitle")} (F9)`}
+        className="sticky-cart-summary"
+        onClick={onOpenCart}
+        aria-label={t("checkout.viewCart")}
+      >
+        <ShoppingCart size={19} />
+        <span className="sticky-cart-count">{t("checkout.cartItems", { count: itemCount })}</span>
+        <strong>{formatMoney(total)}</strong>
+      </button>
+      <button
+        type="button"
+        className="sticky-cart-pay"
+        onClick={onPay}
+        disabled={itemCount === 0}
         aria-label={t("checkout.payAmount", { amount: formatMoney(total) })}
       >
         <BadgeDollarSign size={20} />
-        <span className="primary-action-copy">
-          <span>
-            {t("checkout.pay")} <kbd aria-hidden="true">F9</kbd>
-          </span>
-          <strong>{formatMoney(total)}</strong>
-        </span>
+        {t("checkout.pay")}
       </button>
     </div>
   );
@@ -385,6 +449,7 @@ function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [heldOrderCount, setHeldOrderCount] = useState(0);
   const [toast, setToast] = useState("");
   const [clockSkew, setClockSkew] = useState<ClockSkew | null>(null);
@@ -394,7 +459,6 @@ function App() {
   const addByScannedCode = usePOSStore((state) => state.addByScannedCode);
   const cart = usePOSStore((state) => state.cart);
   const clearCart = usePOSStore((state) => state.clearCart);
-  const productCount = usePOSStore((state) => state.products.length);
   const forceOffline = usePOSStore((state) => state.forceOffline);
   const setForceOffline = usePOSStore((state) => state.setForceOffline);
   const lockTerminal = usePOSStore((state) => state.lockTerminal);
@@ -449,6 +513,13 @@ function App() {
   // and the redirect guard below; hand-written copies drifted once and
   // locked the owner out of Activity.
   const visibleView: View = resolveVisibleView(sessionRole, activeView, canProcessReturns);
+  // Grouped owner nav scrolls sideways on phones; keep the active item
+  // visible (recognition: where am I) without a manual hunt.
+  useEffect(() => {
+    document
+      .querySelector(".side-nav .nav-tabs button.active")
+      ?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [visibleView]);
 
   const scanEnabled =
     visibleView === "pos" && enabledModules.includes("hardware_scan") && !paymentOpen && !scannerOpen;
@@ -1022,17 +1093,25 @@ function App() {
     return <LockScreen />;
   }
 
-  const navItems = (
+  const navAllowed = (item: NavItem) =>
+    item.id === "admin" || !item.module || enabledModules.includes(item.module);
+  const navGroups: Array<{ id: NavGroupId; items: NavItem[] }> = (
     sessionRole === "super_admin"
-      ? superAdminNavItems
+      ? [{ id: "platform" as NavGroupId, views: PLATFORM_NAV_VIEWS }]
       : sessionRole === "shop_owner"
-        ? shopOwnerNavItems
-        : canProcessReturns
-          ? [...cashierNavItems, managerReturnNavItem, managerShiftsNavItem]
-          : cashierNavItems
-  ).filter(
-    (item) => item.id === "admin" || !item.module || enabledModules.includes(item.module)
-  );
+        ? OWNER_NAV_GROUPS.map((group) => ({ id: group.id, views: group.views }))
+        : [
+            {
+              id: "till" as NavGroupId,
+              views: canProcessReturns ? MANAGER_NAV_VIEWS : CASHIER_NAV_VIEWS
+            }
+          ]
+  )
+    .map((group) => ({
+      id: group.id,
+      items: group.views.map((view) => NAV_ITEM_DEFS[view]).filter(navAllowed)
+    }))
+    .filter((group) => group.items.length > 0);
   const selectedPreset = shopPresets.find((preset) => preset.id === selectedPresetId);
   const metaKeys = cashierViewMetaKeys[visibleView];
   const currentMeta = metaKeys
@@ -1186,27 +1265,40 @@ function App() {
             </small>
           </div>
 
-          <nav className="nav-tabs" aria-label={t("common.mainNavigation")}>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  className={visibleView === item.id ? "active" : ""}
-                  type="button"
-                  onClick={() => setActiveView(item.id)}
-                >
-                  <Icon size={18} />
-                  <span className="nav-label-long">{t(item.labelKey)}</span>
-                  <span className="nav-label-short">
-                    {t(item.labelKey.replace("nav.", "navShort.") as StringKey)}
-                  </span>
-                  {item.id === "orders" && heldOrderCount > 0 && (
-                    <span className="nav-badge" aria-label={`${heldOrderCount}`}>{heldOrderCount}</span>
-                  )}
-                </button>
-              );
-            })}
+          <nav
+            className={`nav-tabs${sessionRole === "client" ? " nav-tabs-till" : ""}`}
+            aria-label={t("common.mainNavigation")}
+          >
+            {navGroups.map((group) => (
+              <div className="nav-group" key={group.id} role="group" aria-label={NAV_GROUP_LABEL_KEYS[group.id] ? t(NAV_GROUP_LABEL_KEYS[group.id]!) : undefined}>
+                {NAV_GROUP_LABEL_KEYS[group.id] && (
+                  <span className="nav-group-label">{t(NAV_GROUP_LABEL_KEYS[group.id]!)}</span>
+                )}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      className={visibleView === item.id ? "active" : ""}
+                      type="button"
+                      onClick={() => {
+                        setCartSheetOpen(false);
+                        setActiveView(item.id);
+                      }}
+                    >
+                      <Icon size={18} />
+                      <span className="nav-label-long">{t(item.labelKey)}</span>
+                      <span className="nav-label-short">
+                        {t(item.labelKey.replace("nav.", "navShort.") as StringKey)}
+                      </span>
+                      {item.id === "orders" && heldOrderCount > 0 && (
+                        <span className="nav-badge" aria-label={`${heldOrderCount}`}>{heldOrderCount}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
 
           {sessionRole === "super_admin" && (
@@ -1219,57 +1311,24 @@ function App() {
 
         <section className="workspace-panel">
           <section className="workspace-header">
-            <div>
+            <div className="workspace-header-copy">
               <p>{currentMeta.eyebrow}</p>
               <h1>{currentMeta.title}</h1>
-              <span>{currentMeta.description}</span>
-            </div>
-            <div className="workspace-metrics" aria-label={t("app.total")}>
-              <div>
-                <span>{t("app.cart")}</span>
-                <strong>{cart.length}</strong>
-              </div>
-              <div>
-                <span>{t("app.total")}</span>
-                <strong>{formatMoney(totals.total)}</strong>
-              </div>
-              <div>
-                <span>{sessionRole === "super_admin" ? t("app.clients") : t("app.products")}</span>
-                <strong>{sessionRole === "super_admin" ? clients.length : productCount}</strong>
-              </div>
+              <span className="workspace-header-description">{currentMeta.description}</span>
             </div>
             {visibleView === "pos" && (
-              <CheckoutActions
-                className="desktop-checkout-actions"
+              <SellHeaderActions
                 canScan={enabledModules.includes("camera_scan")}
-                cartCount={cart.length}
-                total={totals.total}
                 canQueue={enabledModules.includes("open_orders")}
+                heldOrderCount={heldOrderCount}
                 onOpenQueue={() => setActiveView("orders")}
                 onOpenScanner={() => {
                   primeScanSound();
                   setScannerOpen(true);
                 }}
-                onOpenPayment={() => setPaymentOpen(true)}
               />
             )}
           </section>
-
-          {visibleView === "pos" && (
-            <CheckoutActions
-              className="floating-actions mobile-checkout-actions"
-              canScan={enabledModules.includes("camera_scan")}
-              cartCount={cart.length}
-              total={totals.total}
-              canQueue={enabledModules.includes("open_orders")}
-              onOpenQueue={() => setActiveView("orders")}
-              onOpenScanner={() => {
-                primeScanSound();
-                setScannerOpen(true);
-              }}
-              onOpenPayment={() => setPaymentOpen(true)}
-            />
-          )}
 
           <div className="workspace-content">
             <PanelErrorBoundary resetKey={visibleView}>
@@ -1277,14 +1336,34 @@ function App() {
               {sessionRole === "super_admin" && visibleView === "admin" && (
                 <OwnerAdminPanel />
               )}
-              {visibleView === "pos" && <DashboardView onScan={handleScan} onHoldOrder={holdCurrentOrder} />}
+              {visibleView === "pos" && (
+                <DashboardView
+                  onScan={handleScan}
+                  onHoldOrder={holdCurrentOrder}
+                  onOpenShift={() => setActiveView("shifts")}
+                  onOpenScanner={() => {
+                    primeScanSound();
+                    setScannerOpen(true);
+                  }}
+                  onPay={() => {
+                    setCartSheetOpen(false);
+                    setPaymentOpen(true);
+                  }}
+                  cartSheetOpen={cartSheetOpen}
+                  onCloseCartSheet={() => setCartSheetOpen(false)}
+                />
+              )}
               {visibleView === "orders" && <OpenOrdersPanel onResume={() => setActiveView("pos")} />}
               {visibleView === "shifts" && (
-                <CashShiftsDashboard
-                  storeId={activeStoreId}
-                  branchId={sessionRole === "shop_owner" ? activeBranch?.id : terminalSession?.branchId}
-                  terminalToken={terminalSession?.token}
-                />
+                <div className="shift-view">
+                  {sessionRole === "client" && <CashShiftPanel />}
+                  <CashShiftsDashboard
+                    storeId={activeStoreId}
+                    branchId={sessionRole === "shop_owner" ? activeBranch?.id : terminalSession?.branchId}
+                    terminalToken={terminalSession?.token}
+                    hideExpected={sessionRole === "client" && !canProcessReturns}
+                  />
+                </div>
               )}
               {visibleView === "products" && <ProductManager />}
               {visibleView === "inventory" && <InventoryDashboard />}
@@ -1302,6 +1381,15 @@ function App() {
           </div>
         </section>
       </div>
+
+      {visibleView === "pos" && !cartSheetOpen && (
+        <StickyCartBar
+          itemCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
+          total={totals.total}
+          onOpenCart={() => setCartSheetOpen(true)}
+          onPay={() => setPaymentOpen(true)}
+        />
+      )}
 
       {visibleView === "pos" && scannerOpen && (
         <Suspense fallback={null}>

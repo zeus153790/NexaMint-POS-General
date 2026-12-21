@@ -30,14 +30,16 @@ describe("view access", () => {
     }
   });
 
-  it("keeps cashiers on sell/held/offline, managers also returns/shifts", () => {
+  it("keeps cashiers on sell/held/shift/offline, managers also returns", () => {
     for (const view of ALL_VIEWS) {
-      const cashierAllowed = ["pos", "sync", "orders"].includes(view);
+      const cashierAllowed = ["pos", "orders", "shifts", "sync"].includes(view);
       expect(isViewAllowed("client", view, false)).toBe(cashierAllowed);
       expect(isViewAllowed("client", view, true)).toBe(
-        cashierAllowed || view === "returns" || view === "shifts"
+        cashierAllowed || view === "returns"
       );
     }
+    // Shift tab regression: a plain cashier opens Shift without bouncing.
+    expect(resolveVisibleView("client", "shifts", false)).toBe("shifts");
     expect(resolveVisibleView("client", "activity", true)).toBe("pos");
     expect(resolveVisibleView("client", "products", false)).toBe("pos");
   });
