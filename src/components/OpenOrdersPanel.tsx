@@ -326,6 +326,9 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
           <Clock3 size={22} />
           <strong>{t("orders.empty")}</strong>
           <span>{t("orders.emptyHint")}</span>
+          <button type="button" className="open-orders-go-sell" onClick={onResume}>
+            {t("orders.goSell")}
+          </button>
         </div>
       ) : (
         <div className="open-orders-list">
