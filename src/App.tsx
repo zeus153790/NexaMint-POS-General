@@ -13,6 +13,7 @@ import {
   PackageSearch,
   ReceiptText,
   RotateCcw,
+  Save,
   LockKeyhole,
   LogOut,
   ShieldCheck,
@@ -350,19 +351,23 @@ function DashboardView({
 }
 
 /**
- * Phone sticky cart bar above the bottom nav: count + total + Pay always
- * visible (thumb zone, Fitts). Tapping the summary opens the cart sheet;
- * Pay is its own target so reviewing never risks paying.
+ * Phone sticky cart bar above the bottom nav: count + total + Hold + Pay
+ * always visible while selecting products (thumb zone, Fitts). Tapping
+ * the summary opens the cart sheet; Hold and Pay are their own targets
+ * so reviewing never risks holding or paying. Hold appears only once
+ * the cart has items — an empty cart keeps just the disabled Pay.
  */
 function StickyCartBar({
   itemCount,
   total,
   onOpenCart,
+  onHoldOrder,
   onPay
 }: {
   itemCount: number;
   total: number;
   onOpenCart: () => void;
+  onHoldOrder?: () => void;
   onPay: () => void;
 }) {
   const t = useT();
@@ -375,9 +380,23 @@ function StickyCartBar({
         aria-label={t("checkout.viewCart")}
       >
         <ShoppingCart size={19} />
-        <span className="sticky-cart-count">{t("checkout.cartItems", { count: itemCount })}</span>
-        <strong>{formatMoney(total)}</strong>
+        <span className="sticky-cart-texts">
+          <span className="sticky-cart-count">{t("checkout.cartItems", { count: itemCount })}</span>
+          <strong>{formatMoney(total)}</strong>
+        </span>
       </button>
+      {itemCount > 0 && onHoldOrder && (
+        <button
+          type="button"
+          className="sticky-cart-hold"
+          onClick={onHoldOrder}
+          aria-label={t("cart.holdOrder")}
+          title={t("cart.holdOrderTitle")}
+        >
+          <Save size={18} />
+          <span>{t("cart.holdShort")}</span>
+        </button>
+      )}
       <button
         type="button"
         className="sticky-cart-pay"
@@ -1356,6 +1375,7 @@ function App() {
           itemCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
           total={totals.total}
           onOpenCart={() => setCartSheetOpen(true)}
+          onHoldOrder={enabledModules.includes("open_orders") ? holdCurrentOrder : undefined}
           onPay={() => setPaymentOpen(true)}
         />
       )}
