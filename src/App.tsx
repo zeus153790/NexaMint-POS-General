@@ -736,7 +736,8 @@ function App() {
   // held badge 30s); in polling mode the original intervals apply exactly.
   const catalogSync = useLiveRefresh(refreshCatalog, {
     intervalMs: pollingIntervalMs(20000, 60000, realtimeMode),
-    enabled: isUnlocked
+    enabled: isUnlocked,
+    trackStatus: true
   });
   useLiveRefresh(refreshActivity, { intervalMs: 90000, enabled: isUnlocked && sessionRole === "shop_owner" });
   useLiveRefresh(refreshBranchesAndSettings, { intervalMs: 60000, enabled: isUnlocked, runImmediately: false });

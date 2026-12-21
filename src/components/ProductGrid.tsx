@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Camera, Plus, Search, SlidersHorizontal, Tag } from "lucide-react";
 import { usePOSStore } from "../stores/posStore";
 import type { Product } from "../types/pos";
@@ -55,7 +55,7 @@ function useAddWithExpiryGuard() {
   };
 }
 
-function ProductTile({ product, isFirstMatch = false }: { product: Product; isFirstMatch?: boolean }) {
+const ProductTile = memo(function ProductTile({ product, isFirstMatch = false, businessDate }: { product: Product; isFirstMatch?: boolean; businessDate: string }) {
   const t = useT();
   const addWithGuard = useAddWithExpiryGuard();
   const addProductToCart = usePOSStore((state) => state.addProductToCart);
@@ -68,7 +68,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
     : [];
   const displayPrice = resolveUnitPrice({ product, tier: priceTier });
   const outOfStock = product.stock <= 0;
-  const expiry = expirySummary(product, yangonBusinessDate(), product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
+  const expiry = expirySummary(product, businessDate, product.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS);
   const initials = product.name
     .split(/\s+/)
     .filter(Boolean)
@@ -140,7 +140,7 @@ function ProductTile({ product, isFirstMatch = false }: { product: Product; isFi
       )}
     </article>
   );
-}
+});
 
 export function ProductGrid({ onScan, onOpenScanner }: ProductGridProps) {
   const t = useT();
@@ -177,13 +177,20 @@ export function ProductGrid({ onScan, onOpenScanner }: ProductGridProps) {
     setVisibleLimit(PRODUCT_GRID_PAGE_SIZE);
   }, [activeCounterId, search]);
 
+  // Typing stays responsive on large catalogs: the input updates instantly,
+  // filtering follows as a deferred (interruptible) render.
+  const deferredSearch = useDeferredValue(search);
+  const businessDate = yangonBusinessDate();
   const filteredProducts = useMemo(() => {
     const counterProducts = products.filter(
       (product) => activeCounterId === "all" || product.counterId === activeCounterId
     );
-    return rankProductMatches(counterProducts, search);
-  }, [activeCounterId, products, search]);
-  const enterMatch = useMemo(() => firstAddableMatch(filteredProducts, search), [filteredProducts, search]);
+    return rankProductMatches(counterProducts, deferredSearch);
+  }, [activeCounterId, products, deferredSearch]);
+  const enterMatch = useMemo(
+    () => firstAddableMatch(filteredProducts, deferredSearch, businessDate),
+    [filteredProducts, deferredSearch, businessDate]
+  );
   const frequentProducts = useMemo(
     () =>
       search.trim()
@@ -371,7 +378,7 @@ export function ProductGrid({ onScan, onOpenScanner }: ProductGridProps) {
 
       <div className="product-grid">
         {visibleProducts(filteredProducts, visibleLimit).map((product) => (
-          <ProductTile key={product.id} product={product} isFirstMatch={product.id === enterMatch?.id} />
+          <ProductTile key={product.id} product={product} isFirstMatch={product.id === enterMatch?.id} businessDate={businessDate} />
         ))}
       </div>
 

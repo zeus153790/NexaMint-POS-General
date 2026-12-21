@@ -79,7 +79,14 @@ export default defineConfig({
           "**/assets/ShopSettingsPanel-*.js",
           "**/assets/OwnerActivityPanel-*.js",
           "**/assets/CashShiftsDashboard-*.js",
-          "**/assets/financialService-*.js"
+          "**/assets/financialService-*.js",
+          // Owner-only helpers + install icons: runtime-cached on use,
+          // not paid by every cashier first install.
+          "**/assets/productCsv-*.js",
+          "**/assets/ScanCooldownSetting-*.js",
+          "**/icon-512.png",
+          "**/icon-maskable-512.png",
+          "**/apple-touch-icon.png"
         ],
         runtimeCaching: [
           {

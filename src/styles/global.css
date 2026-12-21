@@ -14897,3 +14897,210 @@ html[data-theme] body .open-orders-go-sell {
   html[data-theme] body .sticky-cart-pay { min-width: 96px; }
   html[data-theme] body .sticky-cart-summary strong { font-size: 0.98rem; }
 }
+
+/* ============================================================
+   v10 sleep-audit layer (LOCAL, prepared for Zeus approval)
+   1) Shared fix: buttons that were UA-grey/unstyled in BOTH themes.
+   2) Glass material for every button group the audit found identical
+      in Glass and Classic (37% of control instances). Specificity
+      html[data-theme="glass"] body … beats the v9 shared layer.
+   3) Paint cost: no backdrop-filter on the many small repeated
+      surfaces (product tiles, cart lines); content-visibility for
+      off-screen tiles/rows. Chrome/modals keep real glass blur.
+   ============================================================ */
+
+/* --- shared (both themes): never UA-grey --- */
+html[data-theme] body .secondary,
+html[data-theme] body .open-orders-go-sell,
+html[data-theme] body .cart-sheet-close,
+html[data-theme] body .transaction-show-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+html[data-theme] body .cart-sheet-close {
+  width: 44px;
+  padding: 0;
+  border-radius: 999px;
+}
+html[data-theme] body .transaction-show-more { width: 100%; margin-top: 10px; }
+
+/* --- glass material tokens --- */
+html[data-theme="glass"] body {
+  --glass-btn-bg: linear-gradient(180deg, rgba(255,255,255,.82), rgba(255,255,255,.58));
+  --glass-btn-border: rgba(255,255,255,.75);
+  --glass-btn-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(15,23,42,.05), 0 6px 16px rgba(15,23,42,.08);
+  --glass-primary-bg: linear-gradient(135deg, #0f766e, #1d4ed8);
+  --glass-primary-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 -1px 0 rgba(0,0,0,.18), 0 10px 22px rgba(13,84,110,.28);
+}
+
+/* --- glass secondary group: flat-white buttons become frosted glass --- */
+html[data-theme="glass"] body .secondary,
+html[data-theme="glass"] body .secondary-button,
+html[data-theme="glass"] body .open-orders-go-sell,
+html[data-theme="glass"] body .cart-sheet-close,
+html[data-theme="glass"] body .icon-button,
+html[data-theme="glass"] body .table-action,
+html[data-theme="glass"] body .calculator-key,
+html[data-theme="glass"] body .client-card,
+html[data-theme="glass"] body .owner-mini-action,
+html[data-theme="glass"] body .form-secondary-action,
+html[data-theme="glass"] body .payment-methods button,
+html[data-theme="glass"] body .cash-quick-grid button,
+html[data-theme="glass"] body .split-fill-remaining,
+html[data-theme="glass"] body .split-add-tender,
+html[data-theme="glass"] body .split-show-qr,
+html[data-theme="glass"] body .receipt-settings-toggle,
+html[data-theme="glass"] body .wallet-qr-overlay-close,
+html[data-theme="glass"] body .reprint-confirm-cancel,
+html[data-theme="glass"] body .reprint-last-button,
+html[data-theme="glass"] body .sync-reprint-button,
+html[data-theme="glass"] body .hold-order-button,
+html[data-theme="glass"] body .sticky-cart-hold,
+html[data-theme="glass"] body .shift-chip,
+html[data-theme="glass"] body .lock-mode-switch button,
+html[data-theme="glass"] body .lock-password-toggle,
+html[data-theme="glass"] body .activity-filter,
+html[data-theme="glass"] body .activity-filter-row button,
+html[data-theme="glass"] body .order-view-toggle button,
+html[data-theme="glass"] body .qty-stepper button,
+html[data-theme="glass"] body .scan-cooldown-option,
+html[data-theme="glass"] body .report-download,
+html[data-theme="glass"] body .transaction-show-more,
+html[data-theme="glass"] body .product-grid-more,
+html[data-theme="glass"] body .pack-add-button,
+html[data-theme="glass"] body .variant-picker button,
+html[data-theme="glass"] body [class*="-form-actions"] button,
+html[data-theme="glass"] body [class*="-list"] > article button,
+html[data-theme="glass"] body .segmented button,
+html[data-theme="glass"] body .filter-chips button,
+html[data-theme="glass"] body .tab-pills button,
+html[data-theme="glass"] body .admin-module-grid button,
+html[data-theme="glass"] body .reason-chip,
+html[data-theme="glass"] body .operation-tabs button,
+html[data-theme="glass"] body .return-methods button,
+html[data-theme="glass"] body .discount-mode-toggle button,
+html[data-theme="glass"] body .price-tier-toggle button {
+  background: var(--glass-btn-bg);
+  border: 1px solid var(--glass-btn-border);
+  box-shadow: var(--glass-btn-shadow);
+  color: #0f172a;
+}
+/* selected/active states keep a teal glass tint, still glass */
+html[data-theme="glass"] body .payment-methods button.active,
+html[data-theme="glass"] body .lock-mode-switch button.active,
+html[data-theme="glass"] body .activity-filter.active,
+html[data-theme="glass"] body .segmented button.active,
+html[data-theme="glass"] body .tab-pills button.active,
+html[data-theme="glass"] body .admin-module-grid button.active,
+html[data-theme="glass"] body .operation-tabs button.active,
+html[data-theme="glass"] body .discount-mode-toggle button.active,
+html[data-theme="glass"] body .price-tier-toggle button.active {
+  background: linear-gradient(180deg, rgba(204,251,241,.92), rgba(153,246,228,.72));
+  border-color: rgba(13,148,136,.55);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 6px 16px rgba(13,148,136,.18);
+  color: #134e4a;
+}
+
+/* --- glass primary group: specular gradient like .complete-payment --- */
+html[data-theme="glass"] body .unlock-button,
+html[data-theme="glass"] body .account-load-button,
+html[data-theme="glass"] body .cart-pay-button,
+html[data-theme="glass"] body .sticky-cart-pay,
+html[data-theme="glass"] body .toolbar-scan-button,
+html[data-theme="glass"] body .inventory-submit,
+html[data-theme="glass"] body .return-submit,
+html[data-theme="glass"] body .shop-settings-save,
+html[data-theme="glass"] body .reprint-confirm-action,
+html[data-theme="glass"] body .admin-primary {
+  background: var(--glass-primary-bg);
+  border: 1px solid rgba(255,255,255,.35);
+  box-shadow: var(--glass-primary-shadow);
+  color: #ffffff;
+}
+html[data-theme="glass"] body .sticky-cart-pay:disabled,
+html[data-theme="glass"] body .cart-pay-button:disabled {
+  background: linear-gradient(180deg, rgba(226,232,240,.9), rgba(203,213,225,.75));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+  color: #64748b;
+}
+
+/* --- danger group --- */
+html[data-theme="glass"] body .financial-void-action,
+html[data-theme="glass"] body .cash-payout-cancel,
+html[data-theme="glass"] body .line-remove {
+  background: linear-gradient(180deg, rgba(254,226,226,.92), rgba(254,202,202,.72));
+  border: 1px solid rgba(248,113,113,.5);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 6px 14px rgba(220,38,38,.12);
+  color: #991b1b;
+}
+
+/* --- one radius scale in glass: actions 14, tiles/keys 12, chips pill --- */
+html[data-theme="glass"] body .payment-methods button,
+html[data-theme="glass"] body .calculator-key,
+html[data-theme="glass"] body .client-card { border-radius: 12px; }
+html[data-theme="glass"] body .secondary,
+html[data-theme="glass"] body .secondary-button,
+html[data-theme="glass"] body .table-action,
+html[data-theme="glass"] body .unlock-button,
+html[data-theme="glass"] body .account-load-button,
+html[data-theme="glass"] body .cart-pay-button,
+html[data-theme="glass"] body .inventory-submit,
+html[data-theme="glass"] body .return-submit,
+html[data-theme="glass"] body [class*="-form-actions"] button { border-radius: 14px; }
+html[data-theme="glass"] body .activity-filter,
+html[data-theme="glass"] body .admin-module-grid button,
+html[data-theme="glass"] body .reason-chip,
+html[data-theme="glass"] body .scan-cooldown-option { border-radius: 999px; }
+
+/* --- product tile: button transparent so tile glass shows through --- */
+html[data-theme="glass"] body .product-main {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: inherit;
+}
+
+/* --- paint cost: repeated small surfaces get no backdrop blur --- */
+html[data-theme="glass"] body .product-tile,
+html[data-theme="glass"] body .cart-line,
+html[data-theme="glass"] body .calculator-key,
+html[data-theme="glass"] body .client-card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-theme] body .product-tile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
+}
+html[data-theme] body .transaction-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+
+/* v10.1 selector retargets from after-QA (dead .module-chip/.cash-quick) */
+html[data-theme="glass"] body .cash-quick-grid button.active,
+html[data-theme="glass"] body .inventory-operation-tabs button.active {
+  background: linear-gradient(180deg, rgba(204,251,241,.92), rgba(153,246,228,.72));
+  border-color: rgba(13,148,136,.55);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 6px 16px rgba(13,148,136,.18);
+  color: #134e4a;
+}
+html[data-theme="glass"] body .inventory-operation-tabs button,
+html[data-theme="glass"] body .manual-sale > summary {
+  background: var(--glass-btn-bg);
+  border: 1px solid var(--glass-btn-border);
+  box-shadow: var(--glass-btn-shadow);
+  color: #0f172a;
+}
+html[data-theme="glass"] body .admin-module-grid button { border-radius: 999px; }

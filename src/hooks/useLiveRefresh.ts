@@ -67,10 +67,16 @@ export interface UseLiveRefreshOptions {
   enabled?: boolean;
   /** Run once when enabled/deps change. Default true. */
   runImmediately?: boolean;
+  /**
+   * Track syncing/lastSyncedAt in state for display. Default false: most
+   * pollers never show status, and state updates re-render the whole
+   * caller tree 2-3x per poll for nothing.
+   */
+  trackStatus?: boolean;
 }
 
 export function useLiveRefresh(refresh: () => Promise<void>, options: UseLiveRefreshOptions) {
-  const { intervalMs, enabled = true, runImmediately = true } = options;
+  const { intervalMs, enabled = true, runImmediately = true, trackStatus = false } = options;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -78,18 +84,18 @@ export function useLiveRefresh(refresh: () => Promise<void>, options: UseLiveRef
   const refresherRef = useRef<LiveRefresher | null>(null);
   if (!refresherRef.current) {
     refresherRef.current = createLiveRefresher(() => refreshRef.current(), {
-      onSynced: (at) => setLastSyncedAt(at)
+      onSynced: trackStatus ? (at) => setLastSyncedAt(at) : undefined
     });
   }
 
   const refreshNow = useCallback(async (force = true) => {
-    setSyncing(true);
+    if (trackStatus) setSyncing(true);
     try {
       return await refresherRef.current!.trigger(force);
     } finally {
-      setSyncing(false);
+      if (trackStatus) setSyncing(false);
     }
-  }, []);
+  }, [trackStatus]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -101,9 +107,9 @@ export function useLiveRefresh(refresh: () => Promise<void>, options: UseLiveRef
       // product forms, notes) with a background poll.
       const active = document.activeElement;
       if (!force && active && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) return;
-      setSyncing(true);
+      if (trackStatus) setSyncing(true);
       void refresher.trigger(force).finally(() => {
-        if (!disposed) setSyncing(false);
+        if (!disposed && trackStatus) setSyncing(false);
       });
     };
     if (runImmediately) run(true);
@@ -123,19 +129,21 @@ export function useLiveRefresh(refresh: () => Promise<void>, options: UseLiveRef
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, intervalMs, runImmediately]);
+  }, [enabled, intervalMs, runImmediately, trackStatus]);
 
   return { lastSyncedAt, syncing, refreshNow };
 }
 
 /** "12:03:45" style clock for the last-synced indicator (Asia/Yangon). */
+const syncedTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Yangon"
+});
+
 export function formatSyncedTime(at: number | null): string {
   if (!at) return "";
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Yangon"
-  }).format(new Date(at));
+  return syncedTimeFormatter.format(new Date(at));
 }

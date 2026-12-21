@@ -131,6 +131,9 @@ export function ReportsDashboard() {
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [transactionQuery, setTransactionQuery] = useState("");
   const [selectedTransactionKey, setSelectedTransactionKey] = useState("");
+  // Render cap: the ledger can hold 5,000 rows; only the first page becomes
+  // DOM nodes, "show more" reveals the next page of the same filtered list.
+  const [visibleTransactionLimit, setVisibleTransactionLimit] = useState(100);
   const [offlineAttention, setOfflineAttention] = useState({ sales: 0, catalog: 0, failed: 0 });
   const [operatingExpenses, setOperatingExpenses] = useState<OperatingExpense[]>([]);
   const [unifiedExpenses, setUnifiedExpenses] = useState<UnifiedExpenseTotals | undefined>();
@@ -846,7 +849,7 @@ export function ReportsDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredTransactions.map((transaction) => (
+                    {filteredTransactions.slice(0, visibleTransactionLimit).map((transaction) => (
                       <tr
                         key={transaction.key}
                         className={selectedTransaction?.key === transaction.key ? "active" : ""}
@@ -865,6 +868,17 @@ export function ReportsDashboard() {
                   </tbody>
                 </table>
                 {!filteredTransactions.length && <p className="empty-note">{t("reports.noTransactions")}</p>}
+                {filteredTransactions.length > visibleTransactionLimit && (
+                  <button
+                    type="button"
+                    className="transaction-show-more"
+                    onClick={() => setVisibleTransactionLimit((limit) => limit + 100)}
+                  >
+                    {t("sell.showMoreProducts", {
+                      remaining: filteredTransactions.length - visibleTransactionLimit
+                    })}
+                  </button>
+                )}
               </div>
             </section>
 
