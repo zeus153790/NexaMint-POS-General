@@ -14666,3 +14666,189 @@ html[data-theme] body .lock-mode-switch button { font-size: 0.94rem; }
   html[data-theme] body .topbar.utility-open .quick-calculator-trigger span { display: none; }
   html[data-theme] body .topbar.utility-open .quick-calculator-trigger { padding: 0; width: 44px; }
 }
+
+/* ============================================================
+   v9.4 — Center alignment + Held discoverability (2026-12-21)
+   Zeus: header/product/bottom-nav buttons out of center in
+   Glass + Classic; held-order option not discoverable.
+   One alignment system for both themes; left-aligned list
+   rows/forms keep left alignment where that is correct.
+   ============================================================ */
+
+/* Icon+label buttons: one centered group, consistent gap. */
+html[data-theme] body .product-add-cta,
+html[data-theme] body .pack-add-button,
+html[data-theme] body .manual-sale-fields > button,
+html[data-theme] body .toolbar-scan-button,
+html[data-theme] body .sticky-cart-pay,
+html[data-theme] body .cart-pay-button,
+html[data-theme] body .cart-hold-button,
+html[data-theme] body .hold-order-button,
+html[data-theme] body .payment-footer .complete-payment,
+html[data-theme] body .open-order-actions button,
+html[data-theme] body .open-orders-go-sell,
+html[data-theme] body .secondary-action,
+html[data-theme] body .admin-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+}
+html[data-theme] body .product-add-cta {
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline: 10px;
+}
+html[data-theme] body .pack-add-button { width: calc(100% - 20px); box-sizing: border-box; }
+html[data-theme] body .product-add-cta svg,
+html[data-theme] body .toolbar-scan-button svg,
+html[data-theme] body .sticky-cart-pay svg,
+html[data-theme] body .cart-pay-button svg,
+html[data-theme] body .cart-hold-button svg { flex: 0 0 auto; display: block; }
+
+/* Hold order: full-width secondary action directly above Pay in the
+   cart footer/sheet, so creating a held order is discoverable. */
+html[data-theme] body .cart-hold-button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border-radius: 13px;
+  font-weight: 850;
+  cursor: pointer;
+}
+html[data-theme] body .cart-hold-button:disabled { opacity: 0.45; cursor: not-allowed; }
+html[data-theme] body .cart-hold-button kbd { margin-left: 2px; }
+
+/* Header icon buttons: identical squares, icon optically centered. */
+html[data-theme] body .topbar-session,
+html[data-theme] body .topbar-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+html[data-theme] body .topbar .icon-toggle,
+html[data-theme] body .topbar .status-pill {
+  box-sizing: border-box;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+}
+html[data-theme] body .topbar .status-pill {
+  width: auto;
+  min-width: 40px;
+  padding-inline: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+html[data-theme] body .topbar .icon-toggle svg,
+html[data-theme] body .topbar .status-pill svg { display: block; margin: 0; }
+@media (max-width: 900px) {
+  html[data-theme] body .topbar .icon-toggle,
+  html[data-theme] body .topbar .status-pill {
+    width: 40px; min-width: 40px; height: 40px; min-height: 40px;
+  }
+  html[data-theme] body .topbar .status-pill { width: 40px; padding: 0; }
+}
+
+/* Nav icon + badge: badge attached to the Held icon corner. */
+html[data-theme] body .nav-icon-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+}
+html[data-theme] body .nav-icon-wrap svg { display: block; }
+html[data-theme] body .side-nav .nav-badge {
+  position: absolute;
+  top: -7px;
+  right: -11px;
+  margin: 0;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  z-index: 1;
+}
+html[data-theme] body .side-nav .nav-tabs button {
+  display: flex;
+  align-items: center;
+}
+
+/* Phone bottom nav: equal columns, icon+label centered in each,
+   active pill exactly one column wide (cashier 4 / manager 5). */
+@media (max-width: 900px) {
+  html[data-theme] body .side-nav .nav-tabs-till {
+    display: block;
+    overflow: visible;
+  }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-group {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+    width: 100%;
+    flex: none;
+  }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-group button {
+    width: 100%;
+    min-width: 0;
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 24px auto;
+    justify-items: center;
+    justify-content: center;
+    align-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    text-align: center;
+  }
+  html[data-theme] body .side-nav .nav-tabs-till .nav-label-short {
+    width: 100%;
+    text-align: center;
+  }
+  /* Owner grouped nav keeps horizontal scroll, items centered. */
+  html[data-theme] body .side-nav .nav-tabs:not(.nav-tabs-till) button {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    text-align: center;
+  }
+}
+
+/* Held orders: Resume is the obvious primary action; empty state
+   explains Hold order and offers a way back to Sell. */
+html[data-theme] body .open-order-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+html[data-theme] body .open-order-actions button { min-height: 44px; padding: 0 14px; }
+html[data-theme] body .open-orders-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 28px 18px;
+}
+html[data-theme] body .open-orders-go-sell {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 850;
+  cursor: pointer;
+}

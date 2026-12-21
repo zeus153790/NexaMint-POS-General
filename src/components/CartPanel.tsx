@@ -156,13 +156,6 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
         >
           <Trash2 size={17} />
         </button>
-        {onHoldOrder && enabledModules.includes("open_orders") && (
-          <button className="hold-order-button" type="button" onClick={onHoldOrder} disabled={cart.length === 0} title={`${t("cart.holdOrderTitle")} (F4)`}>
-            <Save size={17} />
-            <span>{t("cart.holdOrder")}</span>
-            <kbd aria-hidden="true">F4</kbd>
-          </button>
-        )}
       </header>
 
       <div className="cart-lines">
@@ -364,6 +357,19 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
           <span>{t("cart.total")}</span>
           <strong>{formatMoney(totals.total)}</strong>
         </div>
+        {onHoldOrder && enabledModules.includes("open_orders") && (
+          <button
+            className="hold-order-button cart-hold-button"
+            type="button"
+            onClick={onHoldOrder}
+            disabled={cart.length === 0}
+            title={`${t("cart.holdOrderTitle")} (F4)`}
+          >
+            <Save size={17} />
+            <span>{t("cart.holdOrder")}</span>
+            <kbd aria-hidden="true">F4</kbd>
+          </button>
+        )}
         {onPay && (
           <button
             className="cart-pay-button"

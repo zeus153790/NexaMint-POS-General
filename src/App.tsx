@@ -727,10 +727,13 @@ function App() {
   const refreshHeldCount = useCallback(async () => {
     if (
       !isUnlocked || forceOffline || !enabledModules.includes("open_orders") ||
-      !isSupabaseConfigured || !isSupabaseUuid(activeStoreId) || !activeBranch?.id
+      !activeStoreId || !activeBranch?.id
     ) return;
     const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
-    if (sessionRole !== "shop_owner" && !terminalSession?.token) return;
+    // Local/demo held orders count too (countHeldOrders falls back to the
+    // device queue); only a configured remote shop needs a terminal token
+    // before its server count can be trusted.
+    if (isSupabaseConfigured && isSupabaseUuid(activeStoreId) && sessionRole !== "shop_owner" && !terminalSession?.token) return;
     const result = await countHeldOrders(activeStoreId, activeBranch.id, access);
     if (!result.error && typeof result.count === "number") setHeldOrderCount(result.count);
   }, [activeBranch?.id, activeStoreId, enabledModules, forceOffline, isUnlocked, sessionRole, terminalSession?.token]);
@@ -738,6 +741,11 @@ function App() {
     intervalMs: pollingIntervalMs(10000, 30000, realtimeMode),
     enabled: isUnlocked
   });
+  useEffect(() => {
+    const handleQueueChanged = () => void refreshHeldCount();
+    window.addEventListener("nexamint:offline-queue-changed", handleQueueChanged);
+    return () => window.removeEventListener("nexamint:offline-queue-changed", handleQueueChanged);
+  }, [refreshHeldCount]);
 
   // Realtime Broadcast (Phase B/C): minimal payloads only trigger the same
   // RPC refreshes as polling. Until the dashboard signing-key/migration
@@ -1255,14 +1263,16 @@ function App() {
                         setActiveView(item.id);
                       }}
                     >
-                      <Icon size={18} />
+                      <span className="nav-icon-wrap">
+                        <Icon size={18} />
+                        {item.id === "orders" && heldOrderCount > 0 && (
+                          <span className="nav-badge" aria-label={`${heldOrderCount}`}>{heldOrderCount}</span>
+                        )}
+                      </span>
                       <span className="nav-label-long">{t(item.labelKey)}</span>
                       <span className="nav-label-short">
                         {t(item.labelKey.replace("nav.", "navShort.") as StringKey)}
                       </span>
-                      {item.id === "orders" && heldOrderCount > 0 && (
-                        <span className="nav-badge" aria-label={`${heldOrderCount}`}>{heldOrderCount}</span>
-                      )}
                     </button>
                   );
                 })}
