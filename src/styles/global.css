@@ -14317,3 +14317,352 @@ html[data-theme] body .manual-sale-fields > input:first-of-type { grid-column: a
     padding-inline: 6px;
   }
 }
+
+/* ============================================================
+   v9.3 — Login rebuild + Sell de-cramp (2026-12-21)
+   Zeus: password field invisible in a squeezed two-column
+   login; Sell top area "too compact, cramped, not good to
+   look at". Compact != cramped: single column login, one
+   calm header row, secondary controls behind a menu,
+   generous vertical rhythm. Final cascade Glass+Classic.
+   ============================================================ */
+
+/* ---------- Login: one calm column ---------- */
+html[data-theme] body .lock-shell {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+html[data-theme] body .lock-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(440px, 100%);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 24px 22px;
+  border-radius: 24px;
+}
+html[data-theme] body .lock-panel > * {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+html[data-theme] body .lock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+html[data-theme] body .lock-head .brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+html[data-theme] body .lock-head .brand-mark {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 14px;
+}
+html[data-theme] body .lock-head .brand-lockup strong {
+  display: block;
+  font-size: 1.2rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+html[data-theme] body .lock-head .brand-lockup span {
+  display: block;
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+html[data-theme] body .lock-language-toggle { flex: 0 0 auto; }
+html[data-theme] body .lock-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.05);
+}
+html[data-theme] body .lock-mode-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 50px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 0.98rem;
+  font-weight: 850;
+  line-height: 1.2;
+  cursor: pointer;
+}
+html[data-theme] body .lock-mode-switch button.active {
+  background: #fff;
+  color: #0b5f58;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+}
+html[data-theme] body .lock-shop-badge {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+html[data-theme] body .lock-field {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border-radius: 15px;
+}
+html[data-theme] body .lock-field > svg { flex: 0 0 auto; }
+html[data-theme] body .lock-field input,
+html[data-theme] body .lock-field select {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 1rem;
+}
+html[data-theme] body .lock-password-toggle {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+}
+html[data-theme] body .lock-owner-section {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid rgba(15, 118, 110, 0.18);
+  border-radius: 18px;
+  background: rgba(15, 118, 110, 0.045);
+}
+html[data-theme] body .lock-section-title {
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1.3;
+}
+html[data-theme] body .lock-panel .account-load-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 16px;
+  border-radius: 15px;
+  font-size: 1rem;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+}
+html[data-theme] body .lock-panel .account-load-button.secondary {
+  min-height: 50px;
+  font-size: 0.96rem;
+}
+html[data-theme] body .lock-panel .unlock-button {
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 18px;
+  border-radius: 16px;
+  font-size: 1.06rem;
+  line-height: 1.25;
+}
+html[data-theme] body .lock-terminal-branch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  text-align: center;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+html[data-theme] body .lock-panel .lock-error,
+html[data-theme] body .lock-panel .lock-demo {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+html[data-theme] body .lock-panel .lock-error {
+  background: rgba(220, 38, 38, 0.08);
+}
+html[data-theme] body .lock-panel .terminal-registration {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid rgba(15, 118, 110, 0.18);
+  border-radius: 18px;
+}
+@media (max-width: 480px) {
+  html[data-theme] body .lock-shell { padding: 14px 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
+  html[data-theme] body .lock-panel { padding: 20px 16px; gap: 13px; border-radius: 22px; }
+  html[data-theme] body .lock-owner-section,
+  html[data-theme] body .lock-panel .terminal-registration { padding: 14px; }
+}
+
+/* ---------- Sell de-cramp: one header row + utility menu ---------- */
+html[data-theme] body .topbar-menu-button { display: none; }
+@media (max-width: 900px) {
+  html[data-theme] { --ux-header-h: 66px; }
+  html[data-theme] body .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 0;
+    min-height: var(--ux-header-h);
+    box-sizing: border-box;
+    padding: 8px 12px;
+  }
+  html[data-theme] body .brand-lockup { order: 1; flex: 1 1 auto; min-width: 0; }
+  html[data-theme] body .brand-copy span { max-width: 170px; }
+  html[data-theme] body .topbar-actions { display: contents; }
+  html[data-theme] body .topbar-session { order: 2; flex: 0 0 auto; }
+  html[data-theme] body .topbar-session-actions { order: 3; display: flex; flex: 0 0 auto; gap: 6px; }
+  html[data-theme] body .topbar-session .status-pill,
+  html[data-theme] body .topbar-session-actions .icon-toggle {
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+    min-height: 42px;
+  }
+  html[data-theme] body .topbar-menu-button { display: inline-flex; }
+  /* Secondary controls live behind the menu on phone. */
+  html[data-theme] body .topbar-context,
+  html[data-theme] body .topbar-preferences,
+  html[data-theme] body .topbar-utility { display: none; }
+  html[data-theme] body .topbar.utility-open .topbar-context {
+    order: 4;
+    display: flex;
+    flex: 1 1 100%;
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+  }
+  html[data-theme] body .topbar.utility-open .topbar-preferences {
+    order: 5;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  html[data-theme] body .topbar.utility-open .topbar-utility {
+    order: 6;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  html[data-theme] body .topbar.utility-open .topbar-context .preset-select {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 999px;
+  }
+  html[data-theme] body .topbar.utility-open .language-toggle,
+  html[data-theme] body .topbar.utility-open .theme-toggle { min-height: 44px; padding: 3px; }
+  html[data-theme] body .topbar.utility-open .language-toggle button,
+  html[data-theme] body .topbar.utility-open .theme-toggle button {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+  html[data-theme] body .topbar.utility-open .theme-toggle button span { display: inline; }
+  html[data-theme] body .topbar.utility-open .quick-calculator-trigger,
+  html[data-theme] body .topbar.utility-open .offline-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    border-radius: 999px;
+  }
+  html[data-theme] body .topbar.utility-open .quick-calculator-trigger span { display: inline; }
+
+  /* Breathing rhythm down the Sell column. */
+  html[data-theme] body .workspace-panel {
+    padding: 14px 12px calc(var(--ux-bottom-nav-h) + 26px + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-theme]:has(.sticky-cart-bar) body .workspace-panel {
+    padding-bottom: calc(var(--ux-bottom-nav-h) + var(--ux-cart-bar-h) + 34px + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-theme] body .shift-chip {
+    min-height: 46px;
+    margin-bottom: 14px;
+    padding: 5px 6px 5px 14px;
+    font-size: 0.9rem;
+  }
+  html[data-theme] body .shift-chip strong { min-height: 36px; padding: 0 14px; }
+  html[data-theme] body .product-grid-shell { gap: 14px; }
+  html[data-theme] body .terminal-toolbar { gap: 10px; padding: 10px; border-radius: 18px; }
+  html[data-theme] body .terminal-toolbar .search-field { min-height: 54px; }
+  html[data-theme] body .toolbar-scan-button { min-height: 54px; padding: 0 18px; }
+  html[data-theme] body .frequent-strip { gap: 10px; padding-inline: 2px; }
+  html[data-theme] body .frequent-chips { gap: 9px; padding-bottom: 4px; }
+  html[data-theme] body .frequent-chips button { min-height: 46px; padding: 6px 14px; }
+  html[data-theme] body .counter-tabs { gap: 9px; padding: 2px 2px 6px; }
+  html[data-theme] body .counter-tabs button { min-height: 46px; padding: 0 17px; }
+  html[data-theme] body .product-grid { gap: 10px; }
+}
+
+/* v9.3 tuning from QA screenshots */
+html[data-theme] body .lock-head .brand-lockup { order: 0; flex: 1 1 auto; }
+html[data-theme] body .lock-head .lock-language-toggle { order: 2; }
+html[data-theme] body .lock-mode-switch button { font-size: 0.94rem; }
+@media (max-width: 900px) {
+  html[data-theme] body .topbar .brand-lockup { flex: 1 1 0; min-width: 0; }
+  html[data-theme] body .topbar .brand-copy { min-width: 0; }
+  html[data-theme] body .topbar .brand-copy span {
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html[data-theme] body .topbar-session .status-pill,
+  html[data-theme] body .topbar-session-actions .icon-toggle {
+    width: 40px; min-width: 40px; height: 40px; min-height: 40px;
+  }
+  html[data-theme] body .topbar.utility-open .topbar-preferences { flex: 0 1 auto; gap: 8px; }
+  html[data-theme] body .topbar.utility-open .theme-toggle button span,
+  html[data-theme] body .topbar.utility-open .quick-calculator-trigger span { display: none; }
+  html[data-theme] body .topbar.utility-open .quick-calculator-trigger { padding: 0; width: 44px; }
+}
