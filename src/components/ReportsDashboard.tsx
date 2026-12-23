@@ -19,7 +19,8 @@ import { createTranslator, type StringKey, type Translator } from "../i18n/strin
 import { isSupabaseUuid } from "../services/catalogService";
 import { getFinancialProfitLoss, getUnifiedExpenseTotals } from "../services/financialService";
 import { listStoreOperatingExpenses } from "../services/myanmarRetailService";
-import { getReportSplits, type ReportSplits } from "../services/ownerOpsService";
+import { getReportSplits, getReportTotals, type ReportSplits, type ReportTotals } from "../services/ownerOpsService";
+import { previousReportRange, reportDetailMayBeIncomplete } from "../utils/reportTotals";
 import { unifiedFromProfitLoss, type UnifiedExpenseTotals } from "../utils/expenseTotals";
 import { getQueuedCatalogOperations, getQueuedTransactions } from "../services/offlineQueue";
 import { isSupabaseConfigured } from "../services/supabase";
@@ -141,6 +142,10 @@ export function ReportsDashboard() {
   const [expenseLedgerMessage, setExpenseLedgerMessage] = useState("");
   const [splits, setSplits] = useState<ReportSplits | undefined>();
   const [splitsUnavailable, setSplitsUnavailable] = useState(false);
+  // Batch B F8: headline totals from the server (Finances formulas,
+  // uncapped); client ledger only drives breakdowns/detail.
+  const [serverTotals, setServerTotals] = useState<ReportTotals | undefined>();
+  const [prevServerTotals, setPrevServerTotals] = useState<ReportTotals | undefined>();
   const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId ?? activeClientId;
   const activeReportDateRange = useMemo(
     () => reportDateRange(range, customFrom, customTo),
@@ -199,7 +204,9 @@ export function ReportsDashboard() {
       setExpenseLedgerMessage("");
       return;
     }
-    const [result, unified, splitsResult] = await Promise.all([
+    const prevRange = previousReportRange(
+      activeReportDateRange.startDate, activeReportDateRange.endDate);
+    const [result, unified, splitsResult, totalsResult, prevTotalsResult] = await Promise.all([
       listStoreOperatingExpenses(activeStoreId, {
         branchId: activeBranchId,
         startDate: activeReportDateRange.startDate,
@@ -211,10 +218,24 @@ export function ReportsDashboard() {
         startDate: activeReportDateRange.startDate,
         endDate: activeReportDateRange.endDate,
         branchId: activeBranchId
+      }),
+      getReportTotals({
+        storeId: activeStoreId,
+        startDate: activeReportDateRange.startDate,
+        endDate: activeReportDateRange.endDate,
+        branchId: activeBranchId
+      }),
+      getReportTotals({
+        storeId: activeStoreId,
+        startDate: prevRange.prevStart,
+        endDate: prevRange.prevEnd,
+        branchId: activeBranchId
       })
     ]);
     setSplits(splitsResult.data);
     setSplitsUnavailable(Boolean(splitsResult.unavailable));
+    setServerTotals(totalsResult.data);
+    setPrevServerTotals(prevTotalsResult.data);
     if (result.expenses) setOperatingExpenses(result.expenses);
     if (unified) {
       setUnifiedExpenses(unified);
@@ -275,15 +296,29 @@ export function ReportsDashboard() {
     const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
     const grossProfit = entries.reduce((sum, entry) => sum + entry.grossProfit, 0);
     const saleCount = new Set(entries.map((entry) => entry.transactionId ?? `${entry.createdAt}:${entry.id}`)).size;
+    const fullScope = counterFilter === "all" && categoryFilter === "all";
+    if (fullScope && prevServerTotals) {
+      return {
+        prevStart, prevEnd,
+        revenue: prevServerTotals.revenue,
+        grossProfit: prevServerTotals.grossProfit,
+        saleCount: prevServerTotals.transactionCount
+      };
+    }
     return { prevStart, prevEnd, revenue, grossProfit, saleCount };
-  }, [activeReportDateRange, categoryFilter, counterFilter, productMeta, salesLedger]);
+  }, [activeReportDateRange, categoryFilter, counterFilter, prevServerTotals, productMeta, salesLedger]);
 
   const report = useMemo(() => {
-    const revenue = filteredLedger.reduce((sum, entry) => sum + entry.revenue, 0);
-    const cost = filteredLedger.reduce((sum, entry) => sum + entry.cost, 0);
+    const fullScopeTotals = counterFilter === "all" && categoryFilter === "all"
+      ? serverTotals : undefined;
+    const revenue = fullScopeTotals?.revenue
+      ?? filteredLedger.reduce((sum, entry) => sum + entry.revenue, 0);
+    const cost = fullScopeTotals?.costOfGoodsSold
+      ?? filteredLedger.reduce((sum, entry) => sum + entry.cost, 0);
     const grossProfit = revenue - cost;
-    const quantitySold = filteredLedger.reduce((sum, entry) => sum + entry.quantity, 0);
-    const saleCount = new Set(
+    const quantitySold = fullScopeTotals?.quantitySold
+      ?? filteredLedger.reduce((sum, entry) => sum + entry.quantity, 0);
+    const saleCount = fullScopeTotals?.transactionCount ?? new Set(
       filteredLedger.map((entry) => entry.transactionId ?? `${entry.createdAt}:${entry.id}`)
     ).size;
     const inventoryCost = products.reduce((sum, product) => sum + product.stock * product.cost, 0);
@@ -361,7 +396,7 @@ export function ReportsDashboard() {
       topProducts: Array.from(byProduct.values()).sort((a, b) => b.profit - a.profit).slice(0, 6),
       counterBreakdown: Array.from(byCounter.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 5)
     };
-  }, [categoryFilter, counterFilter, counters, expenseLedgerState, filteredLedger, productMeta, products, unifiedExpenses]);
+  }, [categoryFilter, counterFilter, counters, expenseLedgerState, filteredLedger, productMeta, products, serverTotals, unifiedExpenses]);
 
   const transactions = useMemo(() => {
     const counterNames = new Map(counters.map((counter) => [counter.id, counter.name]));
@@ -453,8 +488,19 @@ export function ReportsDashboard() {
     // terminal UI is Burmese.
     const enT = createTranslator("en");
     const entries = entriesForRange(downloadRange);
-    const revenue = entries.reduce((sum, entry) => sum + entry.revenue, 0);
-    const cost = entries.reduce((sum, entry) => sum + entry.cost, 0);
+    const csvRange = reportDateRange(downloadRange, customFrom, customTo);
+    const csvServerTotals = counterFilter === "all" && categoryFilter === "all"
+      ? (await getReportTotals({
+          storeId: activeStoreId,
+          startDate: csvRange.startDate,
+          endDate: csvRange.endDate,
+          branchId: activeBranchId
+        })).data
+      : undefined;
+    const revenue = csvServerTotals?.revenue
+      ?? entries.reduce((sum, entry) => sum + entry.revenue, 0);
+    const cost = csvServerTotals?.costOfGoodsSold
+      ?? entries.reduce((sum, entry) => sum + entry.cost, 0);
     const counterLabel = counters.find((counter) => counter.id === counterFilter)?.name ?? enT("owner.allCounters");
     const dateRange = reportDateRange(downloadRange, customFrom, customTo);
     let exportExpenses: OperatingExpense[] = [];
@@ -502,6 +548,15 @@ export function ReportsDashboard() {
         : []),
       ["Net Profit", canCalculateExportNet ? netProfit : "Not calculated for this report scope"],
       ...(expenseExportMessage ? [["Expense ledger note", expenseExportMessage]] : []),
+      ...(reportDetailMayBeIncomplete({
+          truncated: activityTruncated,
+          startDate: csvRange.startDate,
+          today: yangonBusinessDate(new Date())
+        })
+        ? [["Detail note", csvServerTotals
+            ? "Summary totals are server totals (same as Finances). Detail rows below are capped at 5000 lines / 180 days and may be incomplete for older periods."
+            : "Detail is capped at 5000 lines / 180 days; totals for older periods may be incomplete."]]
+        : []),
       []
     ];
     const detailRows = entries.map((entry) => {
@@ -607,6 +662,19 @@ export function ReportsDashboard() {
           <button type="button" onClick={() => void downloadCsv("custom")}>{t("reports.custom")}</button>
         </div>
       </div>
+
+      {reportDetailMayBeIncomplete({
+        truncated: activityTruncated,
+        startDate: activeReportDateRange.startDate,
+        today: yangonBusinessDate(new Date())
+      }) && (
+        <p className="open-orders-notice" role="status">
+          <CircleAlert size={17} />
+          {serverTotals && counterFilter === "all" && categoryFilter === "all"
+            ? t("reports.detailCappedServerTotals")
+            : t("reports.detailCappedTotals")}
+        </p>
+      )}
 
       <div className="reports-grid">
         <article className="report-card">

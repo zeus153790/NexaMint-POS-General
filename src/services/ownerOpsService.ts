@@ -186,3 +186,114 @@ export async function getReportSplits(input: {
     }
   };
 }
+
+export interface ReportTotals {
+  revenue: number;
+  costOfGoodsSold: number;
+  grossProfit: number;
+  transactionCount: number;
+  lineCount: number;
+  quantitySold: number;
+}
+
+/**
+ * Server report totals (Batch B F8): same revenue/COGS formulas as
+ * Finances P&L, uncapped. Pre-migration returns unavailable and Reports
+ * falls back to the capped client ledger with an explicit warning.
+ */
+export async function getReportTotals(input: {
+  storeId: string;
+  startDate: string;
+  endDate: string;
+  branchId?: string;
+}): Promise<{ data?: ReportTotals; error?: string; unavailable?: boolean }> {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(input.storeId)) {
+    return { unavailable: true };
+  }
+  const { data, error } = await supabase.rpc("get_report_totals", {
+    target_store_id: input.storeId,
+    start_date: input.startDate,
+    end_date: input.endDate,
+    target_branch_id: isSupabaseUuid(input.branchId) ? input.branchId : null
+  });
+  if (error) {
+    return isMissingFunction(error.message, "get_report_totals")
+      ? { unavailable: true }
+      : { error: error.message };
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+  if (!row) return { unavailable: true };
+  return {
+    data: {
+      revenue: Number(row.revenue ?? 0),
+      costOfGoodsSold: Number(row.cost_of_goods_sold ?? 0),
+      grossProfit: Number(row.gross_profit ?? 0),
+      transactionCount: Number(row.transaction_count ?? 0),
+      lineCount: Number(row.line_count ?? 0),
+      quantitySold: Number(row.quantity_sold ?? 0)
+    }
+  };
+}
+
+export interface StockDriftRow {
+  productId: string;
+  productName: string;
+  variantId?: string;
+  variantLabel?: string;
+  branchId?: string;
+  branchName?: string;
+  issue: string;
+  expected: number;
+  actual: number;
+}
+
+/** Stock derivation drift preview (Batch B F7); read-only. */
+export async function getStockReconciliation(
+  storeId: string
+): Promise<{ rows?: StockDriftRow[]; error?: string; unavailable?: boolean }> {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { unavailable: true };
+  }
+  const { data, error } = await supabase.rpc("get_stock_reconciliation", {
+    target_store_id: storeId
+  });
+  if (error) {
+    return isMissingFunction(error.message, "get_stock_reconciliation")
+      ? { unavailable: true }
+      : { error: error.message };
+  }
+  const rows = (Array.isArray(data) ? data : []).flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const row = entry as Record<string, unknown>;
+    return [{
+      productId: String(row.product_id ?? ""),
+      productName: String(row.product_name ?? ""),
+      variantId: typeof row.variant_id === "string" ? row.variant_id : undefined,
+      variantLabel: typeof row.variant_label === "string" ? row.variant_label : undefined,
+      branchId: typeof row.branch_id === "string" ? row.branch_id : undefined,
+      branchName: typeof row.branch_name === "string" ? row.branch_name : undefined,
+      issue: String(row.issue ?? ""),
+      expected: Number(row.expected ?? 0),
+      actual: Number(row.actual ?? 0)
+    }];
+  });
+  return { rows };
+}
+
+/** Owner-invoked derivation repair (Batch B F7); audit-logged server-side. */
+export async function reconcileStockDerivation(
+  storeId: string
+): Promise<{ fixed?: number; error?: string; unavailable?: boolean }> {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { unavailable: true };
+  }
+  const { data, error } = await supabase.rpc("reconcile_stock_derivation", {
+    target_store_id: storeId
+  });
+  if (error) {
+    return isMissingFunction(error.message, "reconcile_stock_derivation")
+      ? { unavailable: true }
+      : { error: error.message };
+  }
+  return { fixed: typeof data === "number" ? data : 0 };
+}

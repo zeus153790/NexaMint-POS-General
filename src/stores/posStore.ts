@@ -2059,7 +2059,7 @@ export const usePOSStore = create<POSState>()(
       setCartFromOpenOrder: (order, items = order.items) => {
         const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
         const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);
-        set({ cart, discount: order.discount, discountApproval: null, activeOrderId: order.id, activeOrderRound: latestRound + 1 });
+        set({ cart, discount: order.discount, discountApproval: null, priceTier: order.priceTier ?? "retail", activeOrderId: order.id, activeOrderRound: latestRound + 1 });
       }
     }),
     {

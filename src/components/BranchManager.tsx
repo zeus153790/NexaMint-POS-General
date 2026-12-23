@@ -44,7 +44,7 @@ export function BranchManager({ onChanged }: BranchManagerProps) {
   const products = usePOSStore((state) => state.products);
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const [form, setForm] = useState(emptyBranchForm);
-  const [transfer, setTransfer] = useState({ destinationBranchId: "", productId: "", quantity: "", reason: "" });
+  const [transfer, setTransfer] = useState({ destinationBranchId: "", productId: "", variantId: "", quantity: "", reason: "" });
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const activeBranches = useMemo(() => branches.filter((branch) => branch.isActive), [branches]);
@@ -146,6 +146,7 @@ export function BranchManager({ onChanged }: BranchManagerProps) {
         sourceBranchId: activeBranch.id,
         destinationBranchId: transfer.destinationBranchId,
         productId: transfer.productId,
+        variantId: transfer.variantId || undefined,
         quantity,
         reason: transfer.reason
       });
@@ -156,7 +157,7 @@ export function BranchManager({ onChanged }: BranchManagerProps) {
 
       const movedProduct = products.find((product) => product.id === transfer.productId);
       const destination = activeBranches.find((branch) => branch.id === transfer.destinationBranchId);
-      setTransfer((current) => ({ ...current, productId: "", quantity: "", reason: "" }));
+      setTransfer((current) => ({ ...current, productId: "", variantId: "", quantity: "", reason: "" }));
       setNote(t("settings.stockMoved", { name: movedProduct?.name ?? t("settings.stock"), branch: destination?.name ?? t("settings.theSelectedBranch") }));
       onChanged?.();
     } catch (error) {
@@ -275,7 +276,7 @@ export function BranchManager({ onChanged }: BranchManagerProps) {
                 <div className="branch-transfer-grid">
                   <select
                     value={transfer.productId}
-                    onChange={(event) => setTransfer((current) => ({ ...current, productId: event.target.value }))}
+                    onChange={(event) => setTransfer((current) => ({ ...current, productId: event.target.value, variantId: "" }))}
                   >
                     <option value="">{t("settings.productWithStock")}</option>
                     {products.filter((product) => product.stock > 0).map((product) => (
@@ -284,6 +285,20 @@ export function BranchManager({ onChanged }: BranchManagerProps) {
                       </option>
                     ))}
                   </select>
+                  {(products.find((product) => product.id === transfer.productId)?.variants?.length ?? 0) > 0 && (
+                    <select
+                      value={transfer.variantId}
+                      onChange={(event) => setTransfer((current) => ({ ...current, variantId: event.target.value }))}
+                      aria-label={t("trade.variants")}
+                    >
+                      <option value="">{t("settings.nonVariantStock")}</option>
+                      {(products.find((product) => product.id === transfer.productId)?.variants ?? []).map((variant) => (
+                        <option key={variant.id} value={variant.id}>
+                          {variant.label} · {variant.stock}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     value={transfer.destinationBranchId}
                     onChange={(event) => setTransfer((current) => ({ ...current, destinationBranchId: event.target.value }))}

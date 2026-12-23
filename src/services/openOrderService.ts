@@ -29,6 +29,10 @@ interface OpenOrderRow {
   cancelled_at: string | null;
   cancelled_by_name: string | null;
   cancellation_reason: string | null;
+  customer_id?: string | null;
+  price_tier?: string | null;
+  claimed_by_name?: string | null;
+  claim_expires_at?: string | null;
 }
 
 interface AccessContext {
@@ -71,6 +75,9 @@ function mapCartItems(value: unknown): CartItem[] {
       unitCost: item.unitCost === undefined ? undefined : numberValue(item.unitCost),
       quantity,
       variantLabel: typeof item.variantLabel === "string" ? item.variantLabel : undefined,
+      unitType: item.unitType === "pack" ? "pack" as const : item.unitType === "base" ? "base" as const : undefined,
+      packSize: item.packSize === undefined || item.packSize === null ? undefined : numberValue(item.packSize),
+      packLabel: typeof item.packLabel === "string" ? item.packLabel : undefined,
       batchNumber: typeof item.batchNumber === "string" ? item.batchNumber : undefined,
       serialNumber: typeof item.serialNumber === "string" ? item.serialNumber : undefined,
       warrantyMonths: item.warrantyMonths === undefined ? undefined : numberValue(item.warrantyMonths),
@@ -92,6 +99,10 @@ function mapOrder(row: OpenOrderRow): OpenOrder {
     tableReference: row.table_reference ?? undefined,
     customerReference: row.customer_reference ?? undefined,
     assignedToMemberId: row.assigned_to_member_id ?? undefined,
+    customerId: row.customer_id ?? undefined,
+    priceTier: row.price_tier === "wholesale" ? "wholesale" : "retail",
+    claimedByName: row.claimed_by_name ?? undefined,
+    claimExpiresAt: row.claim_expires_at ?? undefined,
     status: row.status,
     checkoutLocalId: row.checkout_local_id ?? undefined,
     version: row.version,
@@ -338,7 +349,44 @@ export async function reloadSavedOpenOrder(order: OpenOrder, access: AccessConte
   return { order: saved };
 }
 
-export async function saveOpenOrder(order: OpenOrder, access: AccessContext = {}) {
+/** Missing-RPC detection so new RPCs degrade pre-migration. */
+export function isMissingRpcError(message: string | undefined | null, fn: string) {
+  const text = message ?? "";
+  return text.includes(fn) || text.includes("Could not find the function") || text.includes("PGRST202");
+}
+
+/**
+ * Lease a held order to this terminal before resuming (Batch B F10), so
+ * two tills cannot both check it out. Pre-migration (RPC missing) or
+ * offline: proceed without a claim -- the server still records a second
+ * offline checkout as a flagged duplicate instead of dead-lettering it.
+ */
+export async function claimOpenOrder(
+  order: OpenOrder,
+  access: AccessContext = {}
+): Promise<{ claimed?: boolean; unavailable?: boolean; error?: string }> {
+  const targetOrderId = serverOrderId(order);
+  if (!targetOrderId || !canUseRemote(order.storeId, access)) {
+    return { unavailable: true };
+  }
+  const { error } = await supabase!.rpc("claim_open_order", {
+    target_store_id: order.storeId,
+    target_order_id: targetOrderId,
+    terminal_token: access.terminalToken ?? null
+  });
+  if (error) {
+    return isMissingRpcError(error.message, "claim_open_order")
+      ? { unavailable: true }
+      : { error: error.message };
+  }
+  return { claimed: true };
+}
+
+export async function saveOpenOrder(
+  order: OpenOrder,
+  access: AccessContext = {},
+  options: { releaseClaim?: boolean } = {}
+) {
   const localOrder = { ...order, syncStatus: "local" as const, syncError: undefined, updatedAt: new Date().toISOString() };
   await queueOpenOrder(localOrder);
   if (!canUseRemote(order.storeId, access)) {
@@ -357,6 +405,9 @@ export async function saveOpenOrder(order: OpenOrder, access: AccessContext = {}
       tableReference: order.tableReference ?? null,
       customerReference: order.customerReference ?? null,
       assignedToMemberId: order.assignedToMemberId ?? null,
+      customerId: order.customerId ?? null,
+      priceTier: order.priceTier ?? "retail",
+      releaseClaim: options.releaseClaim ?? false,
       status: order.status,
       notes: order.notes ?? null,
       items: order.items,

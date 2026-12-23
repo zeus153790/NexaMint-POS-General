@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, CircleAlert, Clock3, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { cancelOpenOrder, listOpenOrderEvents, listOpenOrders, reloadSavedOpenOrder, saveOpenOrder, type OpenOrderEvent } from "../services/openOrderService";
+import { cancelOpenOrder, claimOpenOrder, listOpenOrderEvents, listOpenOrders, reloadSavedOpenOrder, saveOpenOrder, type OpenOrderEvent } from "../services/openOrderService";
+import { resolveUnitPrice } from "../utils/pricing";
 import { getCashierTerminalSession } from "../services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { CartItem, OpenOrder } from "../types/pos";
@@ -104,15 +105,25 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
         missing.push(item.productName);
         return [];
       }
-      const unitPrice = product.price + (variant?.priceDelta ?? 0);
+      // Same pricing rules as Sell (Batch B F5): pack lines keep the
+      // pack price, wholesale/variant-absolute resolve from the catalog
+      // at the order's tier. Customer-override orders keep their held
+      // price here -- the override is re-applied when the customer is
+      // selected at payment, and the server validates it on re-save.
+      const unitPrice = item.unitType === "pack"
+        ? product.packPrice ?? item.unitPrice
+        : order.customerId
+          ? item.unitPrice
+          : resolveUnitPrice({ product, variant, tier: order.priceTier ?? "retail" });
       if (Math.abs(unitPrice - item.unitPrice) > 0.005) priceChanges += 1;
       return [{
         ...item,
         productName: product.name,
-        sku: variant?.sku ?? product.sku,
+        sku: item.unitType === "pack" ? product.packBarcode ?? product.sku : variant?.sku ?? product.sku,
         counterId: product.counterId,
         unitPrice,
-        unitCost: product.cost,
+        unitCost: item.unitType === "pack" ? product.cost * (item.packSize ?? product.packSize ?? 1) : product.cost,
+        packSize: item.unitType === "pack" ? product.packSize ?? item.packSize : item.packSize,
         variantLabel: variant?.label ?? item.variantLabel
       }];
     });
@@ -158,6 +169,18 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
         }
         if (reloaded.order && reloaded.order.version !== order.version) {
           order = reloaded.order;
+        }
+      }
+      // Lease the order to this terminal before resuming (Batch B F10):
+      // another till resuming it gets a clear in-use message instead of
+      // both tills taking payment. Pre-migration/offline this is a
+      // no-op and the server flags any duplicate checkout at sync.
+      if (order.serverId && order.syncStatus === "synced") {
+        const claim = await claimOpenOrder(order, access);
+        if (claim.error) {
+          setNotice(claim.error);
+          await refresh(true);
+          return;
         }
       }
       const refreshed = currentItems(order);
@@ -347,6 +370,9 @@ export function OpenOrdersPanel({ onResume }: OpenOrdersPanelProps) {
                 <small>{formatDateTime(order.updatedAt)} · {order.checkoutLocalId ? t("orders.statusPaymentPending") : order.status === "held" ? t("orders.statusHeld") : order.status.replace(/_/g, " ")}</small>
                 {order.cancelledAt && <small>{order.cancelledByName ? t("orders.cancelledBy", { time: formatDateTime(order.cancelledAt), name: order.cancelledByName }) : t("orders.cancelledAt", { time: formatDateTime(order.cancelledAt) })}</small>}
                 {order.cancellationReason && <small>{t("orders.reason", { reason: order.cancellationReason })}</small>}
+                {order.claimExpiresAt && new Date(order.claimExpiresAt).getTime() > Date.now() && order.claimedByName && (
+                  <small>{t("orders.inUseBy", { name: order.claimedByName })}</small>
+                )}
                 {order.syncError && <small className="open-order-error">{order.syncError}</small>}
               </div>
               <div className="open-order-total">

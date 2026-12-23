@@ -555,6 +555,8 @@ function App() {
         tableReference: existing?.tableReference,
         customerReference: existing?.customerReference,
         assignedToMemberId: existing?.assignedToMemberId ?? terminalSession?.cashierId,
+        customerId: existing?.customerId,
+        priceTier: state.priceTier,
         status: "held",
         version: existing?.version ?? 1,
         notes: existing?.notes,
@@ -568,7 +570,7 @@ function App() {
         syncStatus: existing?.syncStatus ?? "local"
       };
       const access = sessionRole === "shop_owner" ? { ownerAccess: true } : { terminalToken: terminalSession?.token };
-      const saved = await saveOpenOrder(order, access);
+      const saved = await saveOpenOrder(order, access, { releaseClaim: true });
       if (saved.error) {
         // Loud failure: never silently clear the cart into a local-only
         // order other devices cannot see. Keep the cart so the cashier

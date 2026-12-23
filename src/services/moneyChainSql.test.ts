@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest";
 const migrationsDir = new URL("../../supabase/migrations/", import.meta.url);
 const ciDir = new URL("../../supabase/ci/", import.meta.url);
 const batchAMigration = "20261223000000_batch_a_returns_khaata_fixes.sql";
+const batchBMigration = "20261223010000_batch_b_high_money_fixes.sql";
 
 async function replayDatabase(exclude: string[] = []): Promise<PGlite> {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -67,6 +68,38 @@ describe("money chain SQL (executed, pglite replay)", () => {
         // Re-running the Batch A migration is a no-op, not an error:
         // live application is by hand in the SQL editor, so a double
         // paste must be safe.
+        await db.exec(readFileSync(new URL(batchAMigration, migrationsDir), "utf8"));
+        // Batch B migration re-run is likewise a no-op (double paste in
+        // the SQL editor must be safe).
+        await db.exec(readFileSync(new URL(batchBMigration, migrationsDir), "utf8"));
+      } finally {
+        await db.close();
+      }
+    },
+    120_000
+  );
+
+  it(
+    "applies Batch B without Batch A (order-safe migrations)",
+    async () => {
+      // Live DB may not have Batch A yet when Batch B is applied (or
+      // vice versa): Batch B touches different functions/columns and
+      // must apply cleanly on the pre-Batch-A schema.
+      const db = await replayDatabase([batchAMigration]);
+      try {
+        const functions = await db.query<{ proname: string }>(
+          `select proname from pg_proc
+           where proname in ('claim_open_order', 'get_report_totals',
+             'get_stock_reconciliation', 'reconcile_stock_derivation')
+           order by proname`
+        );
+        expect(functions.rows.map((row) => row.proname)).toEqual([
+          "claim_open_order",
+          "get_report_totals",
+          "get_stock_reconciliation",
+          "reconcile_stock_derivation"
+        ]);
+        // And Batch A still applies afterwards.
         await db.exec(readFileSync(new URL(batchAMigration, migrationsDir), "utf8"));
       } finally {
         await db.close();
@@ -139,6 +172,9 @@ describe("money chain SQL (executed, pglite replay)", () => {
         `);
 
         await db.exec(readFileSync(new URL(batchAMigration, migrationsDir), "utf8"));
+        // Batch B migration re-run is likewise a no-op (double paste in
+        // the SQL editor must be safe).
+        await db.exec(readFileSync(new URL(batchBMigration, migrationsDir), "utf8"));
 
         const constraints = await db.query<{ conname: string; convalidated: boolean }>(
           `select conname, convalidated from pg_constraint
