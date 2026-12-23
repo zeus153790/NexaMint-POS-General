@@ -28,6 +28,7 @@ export interface TransferBranchInventoryInput {
   sourceBranchId: string;
   destinationBranchId: string;
   productId: string;
+  variantId?: string;
   quantity: number;
   reason?: string;
 }
@@ -105,7 +106,12 @@ export async function transferBranchInventory(storeId: string, input: TransferBr
     destination_branch_id: input.destinationBranchId,
     target_product_id: input.productId,
     transfer_quantity: input.quantity,
-    transfer_reason: input.reason?.trim() || null
+    transfer_reason: input.reason?.trim() || null,
+    // Only sent for variant transfers so pre-Batch-B servers (old
+    // signature) keep accepting plain product transfers.
+    ...(input.variantId && isSupabaseUuid(input.variantId)
+      ? { target_variant_id: input.variantId }
+      : {})
   });
   if (error) {
     return { error: error.message };

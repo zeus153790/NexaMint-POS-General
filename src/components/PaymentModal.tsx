@@ -587,6 +587,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
           : { terminalToken: terminalSession?.token };
         const savedOrder = await saveOpenOrder({
           ...heldOrder,
+          customerId: selectedCustomer?.id ?? heldOrder.customerId,
+          priceTier: effectiveTier,
           items: saleCart,
           subtotal: heldTotals.subtotal,
           discount: heldTotals.discount,

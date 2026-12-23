@@ -45,6 +45,15 @@ const permanentPatterns: RegExp[] = [
   /must contain a payment/i,
   /(totals|discount|payment amount) cannot be negative/i,
   /payment method is not supported/i,
+  // Batch B: queued-price variance outside policy needs a manager, and
+  // the U2-U4 validation errors below can never pass for the frozen
+  // payload -- dead-letter for review instead of retrying forever.
+  /manager review required/i,
+  /expired stock cannot be sold/i,
+  /wholesale pricing is not allowed/i,
+  /pack selling is not configured/i,
+  /insufficient stock at this branch/i,
+  /variant does not have enough stock/i,
   // Khaata credit validation (Batch A): the frozen payload can never pass
   // as-is -- customer missing/not enabled/over limit at sync time. Dead-
   // letter so a manager sees it and can retry after a repayment or a

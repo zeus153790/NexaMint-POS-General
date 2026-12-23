@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpenOrder } from "../types/pos";
-import { matchesOrderView, mergeOpenOrders, pendingCheckoutOrder, shouldSyncOpenOrderBeforeCheckout } from "./openOrderService";
+import { isMissingRpcError, matchesOrderView, mergeOpenOrders, pendingCheckoutOrder, shouldSyncOpenOrderBeforeCheckout } from "./openOrderService";
 
 function makeOrder(overrides: Partial<OpenOrder> = {}): OpenOrder {
   return {
@@ -94,5 +94,20 @@ describe("cross-device held order merge (device A -> device B)", () => {
     const active = held({ id: "srv-1", localId: "a-1", serverId: "srv-1" });
     const { tombstonedLocalIds } = mergeOpenOrders([], [active], "branch-1", true, new Map());
     expect(tombstonedLocalIds).toEqual([]);
+  });
+});
+
+describe("claim RPC pre-migration tolerance (Batch B F10)", () => {
+  it("treats a missing claim_open_order function as unavailable, not an error", () => {
+    expect(isMissingRpcError(
+      "Could not find the function public.claim_open_order in the schema cache",
+      "claim_open_order"
+    )).toBe(true);
+    expect(isMissingRpcError("PGRST202", "claim_open_order")).toBe(true);
+    expect(isMissingRpcError(
+      "This held order is in use on another terminal (Cashier Two).",
+      "claim_open_order"
+    )).toBe(false);
+    expect(isMissingRpcError(undefined, "claim_open_order")).toBe(false);
   });
 });

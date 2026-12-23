@@ -30,7 +30,15 @@ describe("sync failure classification (poison queue)", () => {
       "Credit is not enabled for this customer",
       "Credit customer was not found in this shop",
       "This sale belongs to a local-only client. Provision the client in Supabase before syncing.",
-      "An open cash shift is required before a cashier can complete a sale"
+      "An open cash shift is required before a cashier can complete a sale",
+      // Batch B: out-of-policy queued price + U2-U4 validation errors
+      // dead-letter for manager review instead of retrying forever.
+      "Queued price changed too much for Rice 1kg: manager review required before this sale can sync",
+      "Expired stock cannot be sold: Milk",
+      "Wholesale pricing is not allowed for this sale",
+      "Pack selling is not configured for this product",
+      "Insufficient stock at this branch",
+      "Variant does not have enough stock at this branch"
     ];
     for (const message of permanent) {
       expect(classifySyncFailure(message), message).toBe("permanent");

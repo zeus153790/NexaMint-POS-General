@@ -276,6 +276,13 @@ export interface OpenOrder {
   tableReference?: string;
   customerReference?: string;
   assignedToMemberId?: string;
+  /** Customer the order was rung for (override/khaata pricing, Batch B F5). */
+  customerId?: string;
+  /** Price tier the order was rung under (Batch B F5). */
+  priceTier?: "retail" | "wholesale";
+  /** Live resume claim by another terminal (Batch B F10). */
+  claimedByName?: string;
+  claimExpiresAt?: string;
   status: OpenOrderStatus;
   checkoutLocalId?: string;
   version: number;

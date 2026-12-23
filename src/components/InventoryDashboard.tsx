@@ -5,7 +5,7 @@ import type { StringKey, Translator } from "../i18n/strings";
 import { isSupabaseUuid } from "../services/catalogService";
 import { listStoreSuppliers } from "../services/myanmarRetailService";
 import { queueCatalogOperation } from "../services/offlineQueue";
-import { receiveStockBatch, updateExpirySettings } from "../services/ownerOpsService";
+import { getStockReconciliation, receiveStockBatch, reconcileStockDerivation, updateExpirySettings, type StockDriftRow } from "../services/ownerOpsService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedCatalogOperations } from "../services/syncService";
 import { usePOSStore } from "../stores/posStore";
@@ -167,6 +167,8 @@ export function InventoryDashboard() {
   const [dueDate, setDueDate] = useState("");
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [driftRows, setDriftRows] = useState<StockDriftRow[]>([]);
+  const [driftBusy, setDriftBusy] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionInFlightRef = useRef(false);
   const selectedProduct = products.find((product) => product.id === selectedProductId) ?? products[0];
@@ -186,6 +188,41 @@ export function InventoryDashboard() {
     // Only seed from the first catalog load; owner edits win afterwards.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products.length > 0]);
+
+  // Batch B F7: surface stock derivation drift (variant/product/branch
+  // sums) instead of letting it silently block variant sales.
+  useEffect(() => {
+    let cancelled = false;
+    if (!remoteStore) {
+      setDriftRows([]);
+      return;
+    }
+    void getStockReconciliation(storeId).then((result) => {
+      if (!cancelled && result.rows) setDriftRows(result.rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteStore, storeId]);
+
+  const repairDrift = async () => {
+    if (driftBusy || !driftRows.length) return;
+    if (!window.confirm(t("stock.driftRepairConfirm", { count: driftRows.length }))) return;
+    setDriftBusy(true);
+    try {
+      const result = await reconcileStockDerivation(storeId);
+      if (result.error) {
+        setNote(localizeServiceError(t, result.error) ?? result.error);
+        return;
+      }
+      const refreshed = await getStockReconciliation(storeId);
+      setDriftRows(refreshed.rows ?? []);
+      setNote(t("stock.driftRepaired", { count: result.fixed ?? 0 }));
+      window.dispatchEvent(new Event("nexamint:remote-data-synced"));
+    } finally {
+      setDriftBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -491,6 +528,19 @@ export function InventoryDashboard() {
           <div><PackageMinus size={20} /><span>{t("sell.outOfStock")}</span><strong>{totals.outOfStock.length}</strong></div>
         </div>
       </section>
+
+      {driftRows.length > 0 && (
+        <p className="open-orders-notice" role="status">
+          <PackageMinus size={17} />
+          {t("stock.driftFound", {
+            count: driftRows.length,
+            names: driftRows.slice(0, 3).map((row) => row.productName).join(", ")
+          })}
+          <button type="button" className="secondary-action" onClick={() => void repairDrift()} disabled={driftBusy}>
+            {t("stock.driftRepair")}
+          </button>
+        </p>
+      )}
 
       <div className="inventory-grid inventory-operations-grid">
         <article className="inventory-panel inventory-operation-panel">
