@@ -15638,3 +15638,228 @@ html[data-theme] body .cart-line .line-copy strong {
 @media (min-width: 901px) {
   html[data-theme] body .side-footer-copy small { white-space: normal; overflow-wrap: break-word; }
 }
+
+
+/* ============================================================
+   Batch C (2026-12-23) — Sell essentials + bounded Glass
+   optimize pass (audit ui-glass-vs-classic). NOT the parked
+   Bencho v12 preview. Classic layout unchanged; Glass only
+   gets contrast, blur diet, hairline edges, fixed-bg kill.
+   ============================================================ */
+
+/* --- price-check mode + sheets (both themes, same layout) --- */
+html[data-theme] body .price-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 54px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  html[data-theme] body .price-check-toggle { min-width: 54px; padding: 0 10px; }
+  html[data-theme] body .price-check-toggle span { display: none; }
+}
+html[data-theme] body .price-check-toggle.active {
+  background: #134e4a;
+  border-color: #134e4a;
+  color: #ffffff;
+}
+html[data-theme] body .price-check-banner {
+  display: flex;
+  align-items: center;
+  
+  gap: 10px;
+  margin: 8px 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(13, 148, 136, 0.45);
+  background: rgba(204, 251, 241, 0.65);
+  color: #134e4a;
+  font-weight: 700;
+}
+html[data-theme] body .price-check-banner button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 6px 8px;
+}
+html[data-theme] body .sell-sheet {
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  border-radius: 18px;
+  padding: 18px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+html[data-theme] body .sell-sheet header {
+  display: flex;
+  align-items: flex-start;
+  
+  gap: 12px;
+}
+html[data-theme] body .sell-sheet header button { margin-left: auto; }
+html[data-theme] body .sell-sheet h2 { margin: 0; font-size: 1.15rem; }
+html[data-theme] body .sell-sheet .field-block { margin-top: 12px; }
+html[data-theme] body .sell-sheet .field-block input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+html[data-theme] body .sell-sheet-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+html[data-theme] body .sell-sheet-actions button { flex: 1; min-height: 48px; }
+html[data-theme] body .price-check-price {
+  margin: 14px 0 4px;
+  font-size: 2rem;
+  font-weight: 900;
+  color: #0f766e;
+}
+html[data-theme] body .price-check-meta { margin: 0; color: #475569; font-weight: 600; }
+html[data-theme] body .unknown-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+html[data-theme] body .manual-approved-note {
+  display: block;
+  margin-top: 8px;
+  color: #0f766e;
+  font-weight: 700;
+}
+html[data-theme] body .manual-pin-field { margin-top: 8px; }
+html[data-theme] body .owner-shift-panel .owner-shift-actions,
+html[data-theme] body .owner-shift-panel .owner-shift-close {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  margin-top: 10px;
+}
+html[data-theme] body .owner-shift-panel .field-block { margin: 0; }
+html[data-theme] body .owner-shift-panel button { min-height: 44px; }
+
+/* --- Glass contrast sweep: active-state children must stay
+   dark-on-mint. The payment Exact pill label was white at
+   72% on mint (~1.3:1); #134e4a on the same mint is ~7.5:1. --- */
+html[data-theme="glass"] body .cash-quick-grid button.active,
+html[data-theme="glass"] body .cash-quick-grid button.active span,
+html[data-theme="glass"] body .cash-quick-grid button.active strong,
+html[data-theme="glass"] body .cash-quick-grid button.active small,
+html[data-theme="glass"] body .payment-methods button.active span,
+html[data-theme="glass"] body .payment-methods button.active strong,
+html[data-theme="glass"] body .payment-methods button.active small,
+html[data-theme="glass"] body .segmented button.active span,
+html[data-theme="glass"] body .tab-pills button.active span,
+html[data-theme="glass"] body .operation-tabs button.active span,
+html[data-theme="glass"] body .discount-mode-toggle button.active span,
+html[data-theme="glass"] body .price-tier-toggle button.active span,
+html[data-theme="glass"] body .inventory-operation-tabs button.active span,
+html[data-theme="glass"] body .filter-chips button.active,
+html[data-theme="glass"] body .filter-chips button.active span,
+html[data-theme="glass"] body .frequent-chips button.active,
+html[data-theme="glass"] body .frequent-chips button.active span,
+html[data-theme="glass"] body .category-chips button.active,
+html[data-theme="glass"] body .category-chips button.active span {
+  color: #134e4a;
+  opacity: 1;
+}
+html[data-theme="glass"] body .cash-quick-grid button.active span { opacity: 0.85; }
+
+/* --- Glass hairline edges: secondary glass keeps a visible
+   dark hairline under the specular highlight so inactive
+   tiles do not dissolve in bright shop light. --- */
+html[data-theme="glass"] body {
+  --glass-btn-border: rgba(15, 23, 42, 0.16);
+  --glass-btn-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(15,23,42,.08), 0 6px 16px rgba(15,23,42,.08);
+}
+html[data-theme="glass"] body .payment-methods button:not(.active),
+html[data-theme="glass"] body .cash-quick-grid button:not(.active),
+html[data-theme="glass"] body .product-tile,
+html[data-theme="glass"] body .sell-sheet,
+html[data-theme="glass"] body .price-check-toggle {
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 6px 16px rgba(15,23,42,.07);
+}
+html[data-theme="glass"] body .sell-sheet {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* --- Glass blur diet: cap every live backdrop blur at 14px
+   and remove blur from small header pills / repeated chips.
+   Real blur stays only on topbar, sidebar/bottom nav, cart,
+   toolbar/manual panel and modals (<=6 live on Sell). --- */
+html[data-theme="glass"] body .topbar,
+html[data-theme="glass"] body .side-nav,
+html[data-theme="glass"] body .cart-panel,
+html[data-theme="glass"] body .terminal-toolbar,
+html[data-theme="glass"] body .manual-sale,
+html[data-theme="glass"] body .workspace-panel,
+html[data-theme="glass"] body .open-orders-shell,
+html[data-theme="glass"] body .inventory-panel,
+html[data-theme="glass"] body .cash-shift-panel,
+html[data-theme="glass"] body .khaata-panel,
+html[data-theme="glass"] body .lock-panel,
+html[data-theme="glass"] body .payment-modal,
+html[data-theme="glass"] body .scanner-modal,
+html[data-theme="glass"] body .quick-calculator,
+html[data-theme="glass"] body .reprint-confirm-modal,
+html[data-theme="glass"] body .mobile-checkout-actions,
+html[data-theme="glass"] body .sticky-cart-bar,
+html[data-theme="glass"] body .modal-backdrop,
+html[data-theme="glass"] body .toast {
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+html[data-theme="glass"] body .language-toggle,
+html[data-theme="glass"] body .theme-toggle,
+html[data-theme="glass"] body .quick-calculator-trigger,
+html[data-theme="glass"] body .icon-toggle,
+html[data-theme="glass"] body .status-pill,
+html[data-theme="glass"] body .preset-select,
+html[data-theme="glass"] body .shift-chip,
+html[data-theme="glass"] body .side-nav .nav-tabs,
+html[data-theme="glass"] body .side-nav .nav-tabs button.active,
+html[data-theme="glass"] body .reprint-last-button,
+html[data-theme="glass"] body .price-check-toggle,
+html[data-theme="glass"] body .counter-tabs button,
+html[data-theme="glass"] body .frequent-chips button {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* --- Mobile fixed-background kill: background-attachment:
+   fixed forces full-viewport repaint on Android scroll. --- */
+@media (max-width: 900px), (pointer: coarse) {
+  html[data-theme="glass"] body {
+    background-attachment: scroll;
+  }
+}
+
+/* --- Reduced transparency: extend to Batch C surfaces. --- */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="glass"] body .sell-sheet,
+  html[data-theme="glass"] body .price-check-banner,
+  html[data-theme="glass"] body .sticky-cart-bar,
+  html[data-theme="glass"] body .mobile-checkout-actions {
+    background: rgba(255, 255, 255, 0.97);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

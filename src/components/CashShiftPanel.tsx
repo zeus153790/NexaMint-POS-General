@@ -4,7 +4,11 @@ import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { POS_REALTIME_EVENT, pollingIntervalMs, useRealtimeMode } from "../services/terminalRealtime";
 import {
   closeCashShift,
+  closeOwnerCashShift,
   getActiveCashShift,
+  getActiveOwnerCashShift,
+  openOwnerCashShift,
+  type OwnerCashShift,
   listCashDrawerCashIns,
   listCashDrawerExpenses,
   openCashShift,
@@ -766,8 +770,14 @@ export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
   const storeId = clients.find((client) => client.id === activeClientId)?.storeId ?? "";
   const terminalSession = getCashierTerminalSession(storeId);
   const terminalToken = terminalSession?.token ?? "";
+  const branches = usePOSStore((state) => state.branches);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
+  const ownerBranchId = branches.find((branch) => branch.id === activeBranchId && branch.isActive)?.id
+    ?? branches.find((branch) => branch.isActive)?.id;
+  const isOwner = sessionRole === "shop_owner";
   const supported =
-    sessionRole === "client" && isSupabaseConfigured && isSupabaseUuid(storeId) && Boolean(terminalToken);
+    isSupabaseConfigured && isSupabaseUuid(storeId) &&
+    (isOwner || (sessionRole === "client" && Boolean(terminalToken)));
   const [status, setStatus] = useState<"checking" | "open" | "closed">(
     terminalSession?.activeShiftId ? "open" : "checking"
   );
@@ -776,6 +786,16 @@ export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
   const refresh = useCallback(async () => {
     if (!supported) return;
     try {
+      if (isOwner) {
+        const ownerResult = await getActiveOwnerCashShift(storeId, ownerBranchId);
+        if ("unavailable" in ownerResult && ownerResult.unavailable) {
+          setStatus("checking");
+          return;
+        }
+        setStatus(ownerResult.shift ? "open" : "closed");
+        setCashierName(ownerResult.shift ? t("shift.ownerTitle") : "");
+        return;
+      }
       const result = await getActiveCashShift(storeId, terminalToken);
       if (result.error) {
         // Keep the retained-shift answer rather than flashing a warning.
@@ -787,7 +807,7 @@ export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
     } catch {
       setStatus(getCashierTerminalSession(storeId)?.activeShiftId ? "open" : "checking");
     }
-  }, [storeId, supported, terminalToken]);
+  }, [storeId, supported, terminalToken, isOwner, ownerBranchId, t]);
 
   useEffect(() => {
     void refresh();
@@ -812,7 +832,7 @@ export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
     };
   }, [refresh]);
 
-  if (sessionRole !== "client") {
+  if (sessionRole !== "client" && !isOwner) {
     return null;
   }
 
@@ -837,5 +857,189 @@ export function ShiftChip({ onOpenShift }: { onOpenShift: () => void }) {
       </span>
       <strong>{isClosed ? t("shift.chipOpenCta") : t("shift.chipView")}</strong>
     </button>
+  );
+}
+
+/**
+ * Owner cash shift panel (Batch C): open/close the owner's own shift so
+ * owner selling counts cash separately from cashier drawers. Expected
+ * cash is shown to the owner (it is their drawer; blind count is a
+ * cashier control).
+ */
+export function OwnerShiftPanel() {
+  const t = useT();
+  const clients = usePOSStore((state) => state.clients);
+  const activeClientId = usePOSStore((state) => state.activeClientId);
+  const sessionRole = usePOSStore((state) => state.sessionRole);
+  const branches = usePOSStore((state) => state.branches);
+  const activeBranchId = usePOSStore((state) => state.activeBranchId);
+  const storeId = clients.find((client) => client.id === activeClientId)?.storeId ?? "";
+  const branchId = branches.find((branch) => branch.id === activeBranchId && branch.isActive)?.id
+    ?? branches.find((branch) => branch.isActive)?.id;
+  const [shift, setShift] = useState<OwnerCashShift>();
+  const [unavailable, setUnavailable] = useState(false);
+  const [openingFloat, setOpeningFloat] = useState("");
+  const [countedCash, setCountedCash] = useState("");
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    if (sessionRole !== "shop_owner" || !isSupabaseConfigured || !isSupabaseUuid(storeId)) return;
+    const result = await getActiveOwnerCashShift(storeId, branchId);
+    if ("unavailable" in result && result.unavailable) {
+      setUnavailable(true);
+      return;
+    }
+    setUnavailable(false);
+    setShift(result.shift);
+  }, [branchId, sessionRole, storeId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useEffect(() => {
+    const refresh = () => void load();
+    window.addEventListener("nexamint:cash-shift-refresh", refresh);
+    return () => window.removeEventListener("nexamint:cash-shift-refresh", refresh);
+  }, [load]);
+
+  if (sessionRole !== "shop_owner" || !isSupabaseConfigured || !isSupabaseUuid(storeId)) {
+    return null;
+  }
+
+  const openShift = async () => {
+    const amount = amountFrom(openingFloat || "0");
+    if (!Number.isFinite(amount) || amount < 0) {
+      setStatus(t("shift.openingFloatInvalid"));
+      return;
+    }
+    setLoading(true);
+    setStatus("");
+    try {
+      const result = await openOwnerCashShift(storeId, branchId, amount);
+      if ("unavailable" in result && result.unavailable) {
+        setUnavailable(true);
+        setStatus(t("shift.ownerUnavailable"));
+        return;
+      }
+      if (result.error || !result.shift) {
+        setStatus(result.error ?? t("shift.ownerOpenFailed"));
+        return;
+      }
+      setShift(result.shift);
+      setStatus(t("shift.ownerOpened"));
+      window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const closeShift = async () => {
+    if (!shift) return;
+    const counted = amountFrom(countedCash);
+    if (!Number.isFinite(counted) || counted < 0) {
+      setStatus(t("shift.enterCountedCash"));
+      return;
+    }
+    setLoading(true);
+    setStatus("");
+    try {
+      const result = await closeOwnerCashShift(storeId, shift.id, counted);
+      if ("unavailable" in result && result.unavailable) {
+        setUnavailable(true);
+        setStatus(t("shift.ownerUnavailable"));
+        return;
+      }
+      if (result.error || !result.result) {
+        setStatus(result.error ?? t("shift.ownerCloseFailed"));
+        return;
+      }
+      setShift(undefined);
+      setCloseOpen(false);
+      setCountedCash("");
+      setStatus(
+        t("shift.ownerClosed", {
+          expected: formatMoney(result.result.expectedCash),
+          counted: formatMoney(result.result.countedCash),
+          variance: formatMoney(result.result.variance)
+        })
+      );
+      window.dispatchEvent(new Event("nexamint:cash-shift-refresh"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section className="cash-shift-panel owner-shift-panel" aria-label={t("shift.ownerTitle")}>
+      <div className="cash-shift-heading">
+        {shift ? <CircleCheck size={20} /> : <LockKeyhole size={20} />}
+        <div>
+          <strong>{t("shift.ownerTitle")}</strong>
+          <span>{t("shift.ownerHint")}</span>
+        </div>
+      </div>
+      {unavailable ? (
+        <p role="status">{t("shift.ownerUnavailable")}</p>
+      ) : shift ? (
+        <>
+          <p>
+            {t("shift.openedBy", {
+              name: shift.branchName ?? t("shift.ownerTitle"),
+              time: formatDateTime(shift.openedAt)
+            })}
+          </p>
+          <p>
+            {t("shift.ownerExpected")}: <strong>{formatMoney(shift.expectedCash ?? shift.openingFloat)}</strong>
+          </p>
+          {!closeOpen ? (
+            <button type="button" onClick={() => setCloseOpen(true)} disabled={loading}>
+              {t("shift.ownerClose")}
+            </button>
+          ) : (
+            <div className="sell-sheet-fields">
+              <label>
+                <span>{t("shift.countedCash")}</span>
+                <input
+                  value={countedCash}
+                  onChange={(event) => setCountedCash(event.target.value)}
+                  inputMode="numeric"
+                  placeholder={t("shift.enterDrawerTotal")}
+                />
+              </label>
+              <div>
+                <button type="button" onClick={() => setCloseOpen(false)} disabled={loading}>
+                  {t("shift.keepOpen")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void closeShift()}
+                  disabled={loading || !countedCash.trim()}
+                >
+                  {t("shift.ownerConfirmClose")}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="sell-sheet-fields">
+          <label>
+            <span>{t("shift.openingFloat")}</span>
+            <input
+              value={openingFloat}
+              onChange={(event) => setOpeningFloat(event.target.value)}
+              inputMode="numeric"
+              placeholder="0"
+            />
+          </label>
+          <button type="button" onClick={() => void openShift()} disabled={loading}>
+            {t("shift.ownerOpen")}
+          </button>
+        </div>
+      )}
+      {status && <p role="status">{status}</p>}
+    </section>
   );
 }

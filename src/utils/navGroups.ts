@@ -21,7 +21,7 @@ export interface NavGroup {
 }
 
 export const OWNER_NAV_GROUPS: readonly NavGroup[] = [
-  { id: "daily", views: ["orders", "shifts", "activity", "sync"] },
+  { id: "daily", views: ["pos", "orders", "shifts", "activity", "sync"] },
   { id: "inventory", views: ["products", "inventory"] },
   { id: "money", views: ["reports", "financial", "tools"] },
   { id: "manage", views: ["team", "branches", "settings"] }

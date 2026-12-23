@@ -322,3 +322,134 @@ export async function listCashDrawerCashIns(storeId: string, terminalToken: stri
     })) as CashDrawerCashIn[]
   };
 }
+
+/** Owner cash shift (Batch C): the owner sells on their own shift. */
+export interface OwnerCashShift {
+  id: string;
+  storeId: string;
+  branchId?: string;
+  branchName?: string;
+  openedAt: string;
+  openingFloat: number;
+  expectedCash?: number;
+  status: "open" | "closed";
+  note?: string;
+}
+
+interface OwnerCashShiftRow {
+  id: string;
+  store_id: string;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  opened_at: string;
+  opening_float: number | string;
+  expected_cash?: number | string | null;
+  status: string;
+  note?: string | null;
+}
+
+function mapOwnerCashShift(row: OwnerCashShiftRow): OwnerCashShift {
+  return {
+    id: row.id,
+    storeId: row.store_id,
+    branchId: row.branch_id ?? undefined,
+    branchName: row.branch_name ?? undefined,
+    openedAt: row.opened_at,
+    openingFloat: Number(row.opening_float ?? 0),
+    expectedCash: numberOrUndefined(row.expected_cash),
+    status: row.status === "closed" ? "closed" : "open",
+    note: row.note ?? undefined
+  };
+}
+
+function ownerShiftUnavailable(message: string): boolean {
+  return (
+    message.includes("owner_cash_shift") ||
+    message.toLowerCase().includes("could not find the function") ||
+    message.toLowerCase().includes("schema cache")
+  );
+}
+
+export async function getActiveOwnerCashShift(storeId: string, branchId?: string) {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { skippedReason: "Owner shifts are available after this shop is connected to Supabase." };
+  }
+  const { data, error } = await supabase.rpc("get_active_owner_cash_shift", {
+    target_store_id: storeId,
+    target_branch_id: branchId && isSupabaseUuid(branchId) ? branchId : null
+  });
+  if (error) {
+    return ownerShiftUnavailable(error.message)
+      ? { unavailable: true as const, error: error.message }
+      : { error: error.message };
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return { shift: row ? mapOwnerCashShift(row as OwnerCashShiftRow) : undefined };
+}
+
+export async function openOwnerCashShift(
+  storeId: string,
+  branchId: string | undefined,
+  openingFloat: number,
+  note?: string
+) {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId)) {
+    return { skippedReason: "Owner shifts are available after this shop is connected to Supabase." };
+  }
+  const { data, error } = await supabase.rpc("open_owner_cash_shift", {
+    target_store_id: storeId,
+    target_branch_id: branchId && isSupabaseUuid(branchId) ? branchId : null,
+    opening_float_value: openingFloat,
+    note_value: note?.trim() || null
+  });
+  if (error) {
+    return ownerShiftUnavailable(error.message)
+      ? { unavailable: true as const, error: error.message }
+      : { error: error.message };
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return { shift: row ? mapOwnerCashShift(row as OwnerCashShiftRow) : undefined };
+}
+
+export async function closeOwnerCashShift(
+  storeId: string,
+  shiftId: string,
+  countedCash: number,
+  note?: string
+) {
+  if (!isSupabaseConfigured || !supabase || !isSupabaseUuid(storeId) || !isSupabaseUuid(shiftId)) {
+    return { skippedReason: "Owner shifts are available after this shop is connected to Supabase." };
+  }
+  const { data, error } = await supabase.rpc("close_owner_cash_shift", {
+    target_store_id: storeId,
+    target_shift_id: shiftId,
+    counted_cash_value: countedCash,
+    note_value: note?.trim() || null
+  });
+  if (error) {
+    return ownerShiftUnavailable(error.message)
+      ? { unavailable: true as const, error: error.message }
+      : { error: error.message };
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | {
+        id: string;
+        expected_cash: number | string;
+        counted_cash: number | string;
+        variance: number | string;
+        closed_at: string;
+      }
+    | null
+    | undefined;
+  return {
+    result: row
+      ? {
+          id: row.id,
+          expectedCash: Number(row.expected_cash),
+          countedCash: Number(row.counted_cash),
+          variance: Number(row.variance),
+          closedAt: row.closed_at
+        }
+      : undefined
+  };
+}

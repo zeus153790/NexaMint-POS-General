@@ -26,7 +26,11 @@ export type PosView =
   | "shifts"
   | "activity";
 
+// Owner selling (Batch C): the owner-operator gets the Sell view with
+// their own owner cash shift; held/payment access is owner-scoped on the
+// server, so no cashier privilege leaks either way.
 export const SHOP_OWNER_VIEWS: readonly PosView[] = [
+  "pos",
   "orders",
   "products",
   "inventory",

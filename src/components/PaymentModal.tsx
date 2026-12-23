@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, BookOpenCheck, Copy, CreditCard, Layers3, Plus, Printer, QrCode, Settings2, Trash2, UserRound, WalletCards, X } from "lucide-react";
 import { useCashierShortcuts } from "../hooks/useCashierShortcuts";
-import { listTerminalCustomers } from "../services/customerService";
+import { listStoreCustomers, listTerminalCustomers } from "../services/customerService";
 import { deleteTransaction, getQueuedOpenOrders, queueCatalogOperation, queueTransaction } from "../services/offlineQueue";
-import { recordTerminalCustomerRepayment } from "../services/khaataService";
+import { recordCustomerRepayment, recordTerminalCustomerRepayment } from "../services/khaataService";
 import { creditAvailable, validateCreditTender, validateLedgerPayment } from "../utils/khaata";
 import { repriceCart } from "../utils/pricing";
-import { listTerminalCustomerPrices } from "../services/tradeService";
+import { listCustomerProductPrices, listTerminalCustomerPrices } from "../services/tradeService";
 import { markOpenOrderCheckoutPending, saveOpenOrder } from "../services/openOrderService";
 import { defaultPrinterSettings, getReceiptSettings, saveReceiptSettings } from "../services/receiptSettings";
 import {
@@ -16,7 +16,8 @@ import {
   requestEscPosSerialPort
 } from "../services/receiptPrinter";
 import { isSupabaseUuid } from "../services/catalogService";
-import { listTerminalPaymentAccounts } from "../services/myanmarRetailService";
+import { listStorePaymentAccounts, listTerminalPaymentAccounts } from "../services/myanmarRetailService";
+import { getActiveOwnerCashShift, type OwnerCashShift } from "../services/cashShiftService";
 import { isSupabaseConfigured } from "../services/supabase";
 import { syncQueuedTransactions } from "../services/syncService";
 import { getCashierTerminalSession } from "../services/terminalSession";
@@ -33,7 +34,8 @@ import {
 } from "../utils/splitPayment";
 import { walletQrPayload } from "../utils/emvQr";
 import { qrSvg } from "../utils/qrCode";
-import { discountApprovalCovers } from "../services/discountApprovalService";
+import { discountApprovalCovers, manualApprovalCovers } from "../services/discountApprovalService";
+import { manualCartTotal } from "../utils/manualItem";
 import { useT } from "../i18n/language";
 import { isPrimaryPaymentMethod } from "../utils/navGroups";
 
@@ -173,6 +175,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const storePriceTier = usePOSStore((state) => state.priceTier);
   const discount = usePOSStore((state) => state.discount);
   const discountApproval = usePOSStore((state) => state.discountApproval);
+  const manualApproval = usePOSStore((state) => state.manualApproval);
+  const [ownerShift, setOwnerShift] = useState<OwnerCashShift>();
+  const [ownerShiftUnavailable, setOwnerShiftUnavailable] = useState(false);
   const expiryOverrideProductIds = usePOSStore((state) => state.expiryOverrideProductIds);
   const taxRate = usePOSStore((state) => state.taxRate);
   const clearCart = usePOSStore((state) => state.clearCart);
@@ -295,7 +300,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
     const storeId = activeClient?.storeId;
     const terminalSession = getCashierTerminalSession(storeId);
-    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !terminalSession?.token) {
+    const isOwner = sessionRole === "shop_owner";
+    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || (!isOwner && !terminalSession?.token)) {
       setPaymentAccounts([]);
       setPaymentAccountNote("");
       setPaymentAccountsLoading(false);
@@ -305,7 +311,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     let cancelled = false;
     setPaymentAccountsLoading(true);
     setPaymentAccountNote("");
-    void listTerminalPaymentAccounts(storeId, terminalSession.token)
+    void (isOwner
+      ? listStorePaymentAccounts(storeId, activeBranch?.id)
+      : listTerminalPaymentAccounts(storeId, terminalSession!.token))
       .then((result) => {
         if (cancelled) {
           return;
@@ -328,7 +336,27 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     return () => {
       cancelled = true;
     };
-  }, [activeClient?.storeId, open]);
+  }, [activeBranch?.id, activeClient?.storeId, open, sessionRole]);
+
+  // Owner selling (Batch C): load the owner's open shift for this branch.
+  useEffect(() => {
+    if (!open || sessionRole !== "shop_owner") {
+      setOwnerShift(undefined);
+      setOwnerShiftUnavailable(false);
+      return;
+    }
+    const storeId = activeClient?.storeId;
+    if (!isSupabaseConfigured || !isSupabaseUuid(storeId)) return;
+    let cancelled = false;
+    void getActiveOwnerCashShift(storeId, activeBranch?.id).then((result) => {
+      if (cancelled) return;
+      setOwnerShiftUnavailable(Boolean("unavailable" in result && result.unavailable));
+      setOwnerShift(result.shift);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranch?.id, activeClient?.storeId, open, sessionRole]);
 
   useEffect(() => {
     if (!open || !selectedCustomer) {
@@ -337,15 +365,21 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     }
     const storeId = activeClient?.storeId ?? "";
     const terminal = getCashierTerminalSession(storeId);
-    if (!terminal) return;
     let cancelled = false;
-    void listTerminalCustomerPrices(storeId, terminal.token, selectedCustomer.id).then((prices) => {
-      if (!cancelled) setCustomerOverrides(prices);
-    });
+    if (sessionRole === "shop_owner") {
+      void listCustomerProductPrices(storeId, selectedCustomer.id).then((result) => {
+        if (!cancelled && result.data) setCustomerOverrides(result.data);
+      });
+    } else {
+      if (!terminal) return;
+      void listTerminalCustomerPrices(storeId, terminal.token, selectedCustomer.id).then((prices) => {
+        if (!cancelled) setCustomerOverrides(prices);
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [open, selectedCustomer, activeClient?.storeId]);
+  }, [open, selectedCustomer, activeClient?.storeId, sessionRole]);
 
   useEffect(() => {
     if (!open || !customerDirectoryEnabled || selectedCustomer) {
@@ -356,7 +390,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
     const storeId = activeClient?.storeId;
     const terminalSession = getCashierTerminalSession(storeId);
-    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || !terminalSession?.token) {
+    const isOwner = sessionRole === "shop_owner";
+    if (!isSupabaseConfigured || !isSupabaseUuid(storeId) || (!isOwner && !terminalSession?.token)) {
       setTerminalCustomers([]);
       setCustomersLoading(false);
       setCustomerLookupNote(t("pay.customerLookupLiveOnly"));
@@ -373,7 +408,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
     setCustomersLoading(true);
     setCustomerLookupNote("");
     const timer = window.setTimeout(() => {
-      void listTerminalCustomers(storeId, terminalSession.token, customerSearchQuery)
+      void (isOwner
+        ? listStoreCustomers(storeId, { search: customerSearchQuery })
+        : listTerminalCustomers(storeId, terminalSession!.token, customerSearchQuery))
         .then((result) => {
           if (cancelled) {
             return;
@@ -398,7 +435,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeClient?.storeId, customerDirectoryEnabled, customerSearchActive, customerSearchQuery, open, selectedCustomer]);
+  }, [activeClient?.storeId, customerDirectoryEnabled, customerSearchActive, customerSearchQuery, open, selectedCustomer, sessionRole]);
 
   useEffect(() => {
     if (method === "cash" || method === "split") {
@@ -545,6 +582,13 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       setStatus(t("cart.discountNeedsApproval"));
       return;
     }
+    // Batch C manual-item gate: unapproved manual lines would be
+    // rejected by the server on sync; stop here with a clear message.
+    const manualTotal = manualCartTotal(saleCart);
+    if (needsDiscountApproval && manualTotal > 0 && !manualApprovalCovers(manualApproval, manualTotal)) {
+      setStatus(t("cart.manualNeedsApproval"));
+      return;
+    }
     const requiresCashShift = Boolean(
       sessionRole === "client" &&
         isSupabaseConfigured &&
@@ -554,6 +598,16 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
     if (requiresCashShift && !terminalSession?.activeShiftId) {
       setStatus(t("pay.openShiftFirst"));
+      return;
+    }
+    const isOwnerSale = Boolean(
+      sessionRole === "shop_owner" &&
+        isSupabaseConfigured &&
+        activeClient?.storeId &&
+        isSupabaseUuid(activeClient.storeId)
+    );
+    if (isOwnerSale && !ownerShift) {
+      setStatus(ownerShiftUnavailable ? t("shift.ownerUnavailable") : t("pay.ownerOpenShiftFirst"));
       return;
     }
 
@@ -627,9 +681,10 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       customerName: selectedCustomer?.name,
       customerPhone: selectedCustomer?.phone,
       openOrderId: checkoutOpenOrderId,
-      cashierMemberId: terminalSession?.cashierId,
-      cashShiftId: terminalSession?.activeShiftId,
-      branchId: terminalSession?.branchId ?? activeBranch?.id,
+      cashierMemberId: isOwnerSale ? undefined : terminalSession?.cashierId,
+      cashShiftId: isOwnerSale ? ownerShift?.id : terminalSession?.activeShiftId,
+      sellerRole: isOwnerSale ? "owner" : "cashier",
+      branchId: isOwnerSale ? activeBranch?.id : terminalSession?.branchId ?? activeBranch?.id,
       branchName: terminalSession?.branchName ?? activeBranch?.name,
       branchAddress: activeBranch?.address,
       branchPhone: activeBranch?.phone,
@@ -640,6 +695,14 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
       discountApprovedBy:
         discount > 0 && discountApprovalCovers(discountApproval, discount)
           ? discountApproval?.managerName
+          : undefined,
+      manualApprovalToken:
+        manualTotal > 0 && manualApprovalCovers(manualApproval, manualTotal)
+          ? manualApproval?.token
+          : undefined,
+      manualApprovedBy:
+        manualTotal > 0 && manualApprovalCovers(manualApproval, manualTotal)
+          ? manualApproval?.managerName
           : undefined,
       expiryOverrideProductIds: expiryOverrideProductIds.length ? expiryOverrideProductIds : undefined,
       priceTier: effectiveTier,
@@ -1151,15 +1214,23 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                         const storeId = activeClient?.storeId ?? "";
                         const terminal = getCashierTerminalSession(storeId);
                         void (async () => {
-                          if (terminal && navigator.onLine && !forceOffline) {
-                            const result = await recordTerminalCustomerRepayment({
-                              storeId,
-                              terminalToken: terminal.token,
-                              customerId: selectedCustomer.id,
-                              amount,
-                              method: "cash",
-                              clientEntryId
-                            });
+                          if ((terminal || sessionRole === "shop_owner") && navigator.onLine && !forceOffline) {
+                            const result = sessionRole === "shop_owner"
+                              ? await recordCustomerRepayment({
+                                  storeId,
+                                  customerId: selectedCustomer.id,
+                                  amount,
+                                  method: "cash",
+                                  clientEntryId
+                                })
+                              : await recordTerminalCustomerRepayment({
+                                  storeId,
+                                  terminalToken: terminal!.token,
+                                  customerId: selectedCustomer.id,
+                                  amount,
+                                  method: "cash",
+                                  clientEntryId
+                                });
                             if (result.data !== undefined) {
                               setSelectedCustomer({ ...selectedCustomer, creditBalance: result.data });
                               setRepaymentAmount("");

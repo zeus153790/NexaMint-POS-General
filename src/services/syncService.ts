@@ -303,9 +303,26 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
   // Offline panel (see syncFailure.ts).
   queued = queued.filter((transaction) => isSyncableSaleStatus(transaction.syncStatus));
   const terminalSession = getCashierTerminalSession(storeId);
+  // Owner sales (Batch C) sync under the owner's authenticated session
+  // with no terminal token; cashier sales keep requiring their terminal.
+  // Neither identity is ever borrowed for the other.
+  let ownerAuthenticated = false;
+  if (isSupabaseConfigured && supabase && queued.some((transaction) => transaction.sellerRole === "owner")) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      ownerAuthenticated = Boolean(data.session);
+    } catch {
+      ownerAuthenticated = false;
+    }
+  }
   const deferredTransactions = queued.filter((transaction) =>
     transaction.items.some((item) => pendingProductIds.has(item.productId)) ||
-    Boolean(transaction.branchId && terminalSession?.branchId && transaction.branchId !== terminalSession.branchId) ||
+    Boolean(
+      transaction.sellerRole !== "owner" &&
+        transaction.branchId && terminalSession?.branchId && transaction.branchId !== terminalSession.branchId
+    ) ||
+    Boolean(transaction.sellerRole === "owner" && !ownerAuthenticated) ||
+    Boolean(transaction.sellerRole !== "owner" && !terminalSession) ||
     Boolean(transaction.openOrderId && orderByAnyId.get(transaction.openOrderId)?.syncStatus !== "synced")
   );
   const syncableTransactions = queued.filter((transaction) => !deferredTransactions.includes(transaction));
@@ -323,7 +340,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
     };
   }
 
-  if (!terminalSession) {
+  if (!terminalSession && !ownerAuthenticated) {
     return {
       attempted: queued.length,
       synced: 0,
@@ -332,7 +349,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
       catalogAttempted: catalogResult.attempted,
       catalogSynced: catalogResult.synced,
       catalogFailed: catalogResult.failed,
-      skippedReason: "Sales sync requires the registered terminal's cashier or manager PIN session."
+      skippedReason: "Sales sync requires the registered terminal's cashier or manager PIN session, or the owner account for owner sales."
     };
   }
 
@@ -358,7 +375,7 @@ export async function syncQueuedTransactions(storeId?: string): Promise<SyncResu
             ? orderByAnyId.get(transaction.openOrderId)?.id ?? transaction.openOrderId
             : undefined
         },
-        terminal_token: terminalSession?.token ?? null
+        terminal_token: transaction.sellerRole === "owner" ? null : terminalSession?.token ?? null
       });
 
       if (error || !data) {

@@ -16,7 +16,8 @@ import {
   parseQuantityInput,
   quantityStep
 } from "../utils/cartMath";
-import { approveTerminalDiscount, discountApprovalCovers } from "../services/discountApprovalService";
+import { approveTerminalDiscount, approveTerminalManualItem, discountApprovalCovers, manualApprovalCovers } from "../services/discountApprovalService";
+import { manualCartTotal } from "../utils/manualItem";
 import { useT } from "../i18n/language";
 import { ReprintConfirmModal } from "./ReprintConfirmModal";
 
@@ -65,6 +66,13 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
   const [discountMode, setDiscountMode] = useState<"amount" | "percent">("amount");
   const [percentText, setPercentText] = useState("");
   const [managerPin, setManagerPin] = useState("");
+  const manualApproval = usePOSStore((state) => state.manualApproval);
+  const setManualApproval = usePOSStore((state) => state.setManualApproval);
+  const [manualPin, setManualPin] = useState("");
+  const [manualApprovalBusy, setManualApprovalBusy] = useState(false);
+  const [manualApprovalError, setManualApprovalError] = useState("");
+  const manualTotal = manualCartTotal(cart);
+  const manualCovered = manualApprovalCovers(manualApproval, manualTotal);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [approvalError, setApprovalError] = useState("");
 
@@ -111,6 +119,37 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
       setApprovalError(t("cart.discountApprovalFailed"));
     } finally {
       setApprovalBusy(false);
+    }
+  };
+  // Batch C: manual items added under one approval can outgrow it
+  // (quantity raised, held order resumed); re-approve the new total here.
+  const approveManual = async () => {
+    if (!activeClient?.storeId || !cashierSession?.token || !manualPin.trim() || manualTotal <= 0) {
+      return;
+    }
+    setManualApprovalBusy(true);
+    setManualApprovalError("");
+    try {
+      const result = await approveTerminalManualItem(
+        activeClient.storeId,
+        cashierSession.token,
+        manualPin.trim(),
+        manualTotal
+      );
+      if (result.approval) {
+        setManualApproval(result.approval);
+        setManualPin("");
+      } else {
+        setManualApprovalError(
+          result.errorKind === "unavailable"
+            ? t("sell.manualApprovalUnavailable")
+            : t("sell.manualApprovalFailed")
+        );
+      }
+    } catch {
+      setManualApprovalError(t("sell.manualApprovalFailed"));
+    } finally {
+      setManualApprovalBusy(false);
     }
   };
   // Reprint recovery: the last completed sale's receipt stays on this
@@ -331,6 +370,47 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
           </small>
         )}
       </div>
+
+      {needsManagerApproval && manualTotal > 0 && (
+        <div className="cart-discount manual-approval">
+          {manualCovered ? (
+            <small className="discount-approved">
+              {t("sell.manualApprovedBy", { name: manualApproval?.managerName ?? "" })}
+            </small>
+          ) : (
+            <>
+              <div className="manager-pin-entry">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={manualPin}
+                  onChange={(event) => setManualPin(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void approveManual();
+                  }}
+                  placeholder={t("sell.manualManagerPin")}
+                  aria-label={t("sell.manualManagerPin")}
+                  disabled={manualApprovalBusy}
+                />
+                <button
+                  type="button"
+                  onClick={() => void approveManual()}
+                  disabled={manualApprovalBusy || !manualPin.trim()}
+                >
+                  {t("cart.manualApproveTotal", { amount: formatMoney(manualTotal) })}
+                </button>
+              </div>
+              {!manualApprovalError && <small>{t("cart.manualNeedsApproval")}</small>}
+              {manualApprovalError && (
+                <small className="discount-approval-error" role="alert">
+                  {manualApprovalError}
+                </small>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       <footer className="cart-totals">
         <div>
