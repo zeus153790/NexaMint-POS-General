@@ -213,3 +213,38 @@ begin
   end if;
   raise notice 'SMOKE PASS: U4b wholesale variants billing';
 end $$;
+
+-- Batch A 2026-12-23: returns + khaata fixes (20261223000000). The
+-- executed sale/return/khaata proof is supabase/ci/money-chain-e2e.sql,
+-- run right after this file by scripts/ci-replay-migrations.sh.
+do $$
+begin
+  if (select count(*) from pg_constraint
+      where conname in (
+        'transactions_money_sign_aware',
+        'transaction_items_money_sign_aware',
+        'payments_amount_sign_aware')
+        and convalidated) <> 3 then
+    raise exception 'SMOKE FAIL: Batch A sign-aware constraints missing or NOT VALID';
+  end if;
+  if exists (
+    select 1 from pg_constraint
+    where conname in (
+      'transactions_money_nonnegative',
+      'transaction_items_money_nonnegative',
+      'payments_amount_nonnegative')
+  ) then
+    raise exception 'SMOKE FAIL: old S4 nonnegative constraints still present';
+  end if;
+  if to_regprocedure('app.post_return_credit_to_khaata(uuid,uuid)') is null then
+    raise exception 'SMOKE FAIL: app.post_return_credit_to_khaata missing';
+  end if;
+  if exists (
+    select 1 from pg_trigger
+    where tgname = 'apply_return_credit_to_khaata'
+      and tgrelid = 'public.transaction_returns'::regclass
+  ) then
+    raise exception 'SMOKE FAIL: old return-to-khaata insert trigger still present';
+  end if;
+  raise notice 'SMOKE PASS: Batch A returns/khaata';
+end $$;

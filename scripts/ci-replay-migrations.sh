@@ -20,4 +20,8 @@ for migration in supabase/migrations/*.sql; do
   run_sql "$migration"
 done
 run_sql supabase/ci/smoke.sql
+# Executed sale/return/khaata end-to-end (Batch A): seeds a fake shop and
+# drives the public RPCs through the full wrapper chain. This is the test
+# class whose absence let returns + khaata ship broken.
+run_sql supabase/ci/money-chain-e2e.sql
 echo "Migration replay + smoke: OK"
