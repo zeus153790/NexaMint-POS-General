@@ -38,7 +38,7 @@ describe("parseLastReceipt", () => {
     const raw = JSON.stringify({
       transaction: transaction(),
       printerSettings: settings,
-      savedAt: "2026-12-20T03:00:01.000Z"
+      savedAt: new Date().toISOString()
     });
     const parsed = parseLastReceipt(raw, "store-1");
     expect(parsed?.transaction.transactionNumber).toBe("POS-1");

@@ -247,16 +247,13 @@ begin
   raise notice 'E2E PASS: manager manual sale direct';
 
   -- ---------------- unknown barcode quick-add
-  caught := false;
-  begin
-    perform public.create_terminal_quick_product(
-      store_id_value, cashier_token, '',
-      jsonb_build_object('id', quick_product_id, 'name', 'New Soap',
-        'barcode', '8850001', 'price', 2500, 'stock', 10));
-  exception when others then
-    caught := sqlerrm like '%Manager PIN was not accepted%';
-  end;
-  if not caught then
+  -- Security hardening H2: missing/wrong manager PIN returns null
+  -- (raising rolled back the lockout increment).
+  sale_id := public.create_terminal_quick_product(
+    store_id_value, cashier_token, '',
+    jsonb_build_object('id', quick_product_id, 'name', 'New Soap',
+      'barcode', '8850001', 'price', 2500, 'stock', 10));
+  if sale_id is not null then
     raise exception 'E2E FAIL: cashier quick-add without manager PIN succeeded';
   end if;
   sale_id := public.create_terminal_quick_product(

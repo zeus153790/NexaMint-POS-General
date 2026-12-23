@@ -25,4 +25,5 @@ run_sql supabase/ci/smoke.sql
 # class whose absence let returns + khaata ship broken.
 run_sql supabase/ci/money-chain-e2e.sql
 run_sql supabase/ci/batch-c-e2e.sql
+run_sql supabase/ci/security-e2e.sql
 echo "Migration replay + smoke: OK"

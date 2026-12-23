@@ -272,7 +272,13 @@ function emptyTenantInventory(): TenantInventorySnapshot {
 function cashierSafeInventory(snapshot: TenantInventorySnapshot): TenantInventorySnapshot {
   return {
     // Cashiers need sellable catalog data, but never a shop's unit cost or owner reports.
-    products: snapshot.products.map((product) => ({ ...product, cost: 0 })),
+    products: snapshot.products.map((product) => ({
+      ...product,
+      cost: 0,
+      // Security audit M5: FEFO lots carry unit cost + supplier name;
+      // a cashier terminal must never persist them.
+      lots: product.lots?.map((lot) => ({ ...lot, unitCost: undefined, supplierName: undefined }))
+    })),
     inventoryMovements: [],
     salesLedger: []
   };

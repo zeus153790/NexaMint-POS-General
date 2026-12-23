@@ -93,8 +93,8 @@ export function OwnerAdminPanel() {
       setProvisionNote("That cashier PIN is too easy to guess (like 1234 or 1111). Choose a less obvious PIN.");
       return;
     }
-    if (form.ownerPassword && form.ownerPassword.length < 8) {
-      setProvisionNote("Owner account password must have at least eight characters.");
+    if (form.ownerPassword && form.ownerPassword.length < 12) {
+      setProvisionNote("Owner account password must have at least twelve characters.");
       return;
     }
     if (isSupabaseConfigured && !form.ownerPassword) {

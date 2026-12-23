@@ -65,7 +65,9 @@ Details: [docs/auth-model.md](docs/auth-model.md).
 React 19 + TypeScript + Vite PWA (installable, offline shell), Zustand,
 Supabase (Postgres, Auth, RLS, RPCs, Realtime Broadcast, Edge Functions),
 deployed on Vercel. Merges to `main` auto-deploy to production; CI runs the
-test suite, production build, dependency audit, and a demo-absence check.
+test suite, production build, and dependency audit. A prepared workflow
+(`docs/ci-workflow-s4.yml`, applied via the GitHub web UI) adds the
+demo-absence check, migration replay, and a weekly audit.
 
 ## Run locally
 

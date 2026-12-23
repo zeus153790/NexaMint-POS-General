@@ -51,6 +51,10 @@ export function parseLastReceipt(raw: string | null, storeId: string): LastRecei
     ) {
       return null;
     }
+    const savedAtMs = typeof parsed.savedAt === "string" ? new Date(parsed.savedAt).getTime() : NaN;
+    if (Number.isFinite(savedAtMs) && Date.now() - savedAtMs > LAST_RECEIPT_MAX_AGE_MS) {
+      return null;
+    }
     const settings = parsed.printerSettings as unknown as PrinterSettings;
     return {
       transaction,
@@ -66,13 +70,27 @@ export function parseLastReceipt(raw: string | null, storeId: string): LastRecei
   }
 }
 
+/** Security audit M6: approval tokens and customer phone must not sit
+ * in plaintext localStorage after the sale. The reprint copy keeps
+ * everything a receipt needs and nothing reusable. */
+export function sanitizeLastReceiptTransaction(transaction: POSTransaction): POSTransaction {
+  return {
+    ...transaction,
+    customerPhone: undefined,
+    discountApprovalToken: undefined,
+    manualApprovalToken: undefined
+  };
+}
+
+export const LAST_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 export function saveLastReceipt(transaction: POSTransaction, printerSettings: PrinterSettings) {
   if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
     return;
   }
   try {
     const payload: LastReceipt = {
-      transaction,
+      transaction: sanitizeLastReceiptTransaction(transaction),
       printerSettings,
       savedAt: new Date().toISOString()
     };

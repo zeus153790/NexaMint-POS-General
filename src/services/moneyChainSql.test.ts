@@ -55,6 +55,10 @@ describe("money chain SQL (executed, pglite replay)", () => {
         await db.exec(
           readFileSync(new URL("batch-c-e2e.sql", ciDir), "utf8")
         );
+        // Security hardening executed scenarios: H1/H2/H3/M1/M3/L1.
+        await db.exec(
+          readFileSync(new URL("security-e2e.sql", ciDir), "utf8")
+        );
 
         const constraints = await db.query<{ conname: string; convalidated: boolean }>(
           `select conname, convalidated from pg_constraint

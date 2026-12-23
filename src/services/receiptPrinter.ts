@@ -134,7 +134,7 @@ export function buildReceiptHtml(
   return `<!doctype html>
 <html>
   <head>
-    <title>${transaction.transactionNumber}</title>
+    <title>${escapeHtml(transaction.transactionNumber)}</title>
     <style>
       @page { size: ${settings.paperWidth} auto; margin: 0; }
       body { margin: 0; background: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #111827; }
@@ -418,6 +418,26 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return result;
 }
 
+/** Strip printer control bytes from user-authored text (security audit
+ * M4): a product/manual-item name must never inject ESC/POS commands
+ * (cut, cash-drawer kick) into a receipt. Only commands the encoder
+ * itself emits may reach the printer. */
+export function stripEscPosControls(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, " ");
+}
+
+/** Sanitize receipt lines: encoder-emitted commands pass, all other
+ * control bytes in user text are stripped (embedded newlines in item
+ * lines are kept). */
+function sanitizeEscPosLines(lines: string[]): string[] {
+  const encoderCommands = new Set(["\x1b@", "\x1ba\x01", "\x1ba\x00"]);
+  return lines.map((line) =>
+    encoderCommands.has(line)
+      ? line
+      : line.split("\n").map(stripEscPosControls).join("\n")
+  );
+}
+
 function escPosHeaderLines(
   storeName: string,
   settings: PrinterSettings,
@@ -464,9 +484,9 @@ export function encodeEscPos(transaction: POSTransaction, settings: PrinterSetti
 
   const encoder = new TextEncoder();
   return concatBytes([
-    encoder.encode(`${lines.join("\n")}\n\x1ba\x01`),
-    escPosQrBytes(transaction.transactionNumber, settings.paperWidth === "58mm" ? 5 : 6),
-    encoder.encode(`\n${transaction.transactionNumber}\n\n\n\x1dV\x00`)
+    encoder.encode(`${sanitizeEscPosLines(lines).join("\n")}\n\x1ba\x01`),
+    escPosQrBytes(stripEscPosControls(transaction.transactionNumber), settings.paperWidth === "58mm" ? 5 : 6),
+    encoder.encode(`\n${stripEscPosControls(transaction.transactionNumber)}\n\n\n\x1dV\x00`)
   ]);
 }
 
@@ -494,9 +514,9 @@ function encodeEscPosReturn(receipt: ReturnReceipt, settings: PrinterSettings) {
 
   const encoder = new TextEncoder();
   return concatBytes([
-    encoder.encode(`${lines.join("\n")}\n\x1ba\x01`),
-    escPosQrBytes(receipt.originalTransactionNumber, settings.paperWidth === "58mm" ? 5 : 6),
-    encoder.encode(`\n${receipt.originalTransactionNumber}\n\n\n\x1dV\x00`)
+    encoder.encode(`${sanitizeEscPosLines(lines).join("\n")}\n\x1ba\x01`),
+    escPosQrBytes(stripEscPosControls(receipt.originalTransactionNumber), settings.paperWidth === "58mm" ? 5 : 6),
+    encoder.encode(`\n${stripEscPosControls(receipt.originalTransactionNumber)}\n\n\n\x1dV\x00`)
   ]);
 }
 

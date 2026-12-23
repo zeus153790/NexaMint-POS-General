@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.1";
 
 type PosModule =
   | "manual_sales"
@@ -176,6 +176,9 @@ Deno.serve(async (req) => {
     return respond({ error: "Super admin access required" }, 403);
   }
 
+  if (Number(req.headers.get("content-length") ?? 0) > 65536) {
+    return respond({ error: "Payload too large" }, 413);
+  }
   let rawInput: unknown;
   try {
     rawInput = await req.json();
@@ -226,8 +229,8 @@ Deno.serve(async (req) => {
     return respond({ error: "Owner email is not valid" }, 400);
   }
 
-  if (ownerPassword.length < 8) {
-    return respond({ error: "Owner password must have at least eight characters" }, 400);
+  if (ownerPassword.length < 12) {
+    return respond({ error: "Owner password must have at least twelve characters" }, 400);
   }
 
   if (!/^\d{4,12}$/.test(cashierPin)) {
@@ -276,7 +279,8 @@ Deno.serve(async (req) => {
   });
 
   if (createUserError || !authUser.user) {
-    return respond({ error: createUserError?.message ?? "Failed to create auth user" }, 400);
+    console.error("create-platform-client: createUser failed", createUserError?.message);
+    return respond({ error: "provisioning_failed" }, 400);
   }
 
   const { data: store, error: storeError } = await adminClient
@@ -293,7 +297,8 @@ Deno.serve(async (req) => {
 
   if (storeError || !store) {
     await adminClient.auth.admin.deleteUser(authUser.user.id);
-    return respond({ error: storeError?.message ?? "Failed to create store" }, 400);
+    console.error("create-platform-client: store insert failed", storeError?.message);
+    return respond({ error: "provisioning_failed" }, 400);
   }
 
   const counters = Array.isArray(preset.default_counters)
@@ -375,9 +380,10 @@ Deno.serve(async (req) => {
       await adminClient.from("platform_clients").delete().eq("id", platformClient.id);
     }
     await adminClient.auth.admin.deleteUser(authUser.user.id);
+    console.error("create-platform-client: provisioning step failed", firstError.message);
     return respond(
       {
-        error: firstError.message,
+        error: "provisioning_failed",
         warning: "Provisioning was rolled back where possible. Review Supabase if this repeats."
       },
       400

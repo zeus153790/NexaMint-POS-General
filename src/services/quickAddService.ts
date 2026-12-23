@@ -49,5 +49,10 @@ export async function createTerminalQuickProduct(input: {
     }
     return { errorKind: "rejected", error: message };
   }
-  return { productId: typeof data === "string" ? data : input.productId };
+  // Security hardening H2: a wrong manager PIN returns null (raising
+  // would roll back the lockout increment server-side).
+  if (typeof data !== "string" || !data) {
+    return { errorKind: "rejected", error: "Manager PIN was not accepted for quick-add" };
+  }
+  return { productId: data };
 }

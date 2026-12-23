@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.1";
 import {
   buildTerminalJwtClaims,
   corsHeadersFor,
@@ -73,6 +73,18 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 30;
 
 function isRateLimited(key: string, now: number): boolean {
+  // Security audit: evict expired entries and cap the map so rotating
+  // IP/store keys cannot grow it without bound in a long-lived isolate.
+  if (mintAttempts.size > 5000) {
+    for (const [existingKey, existing] of mintAttempts) {
+      if (now - existing.windowStart >= RATE_LIMIT_WINDOW_MS) {
+        mintAttempts.delete(existingKey);
+      }
+    }
+    if (mintAttempts.size > 10000) {
+      mintAttempts.clear();
+    }
+  }
   const entry = mintAttempts.get(key);
   if (!entry || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
     mintAttempts.set(key, { count: 1, windowStart: now });
@@ -106,7 +118,14 @@ Deno.serve(async (req) => {
 
   const presentedApiKey = req.headers.get("apikey") ?? "";
   if (!publishableKeys.some((key) => timingSafeEqual(key, presentedApiKey))) {
+    // Count failed apikey attempts too (security audit): otherwise the
+    // limiter never sees probing that fails before the body check.
+    const probeIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+    isRateLimited(`${probeIp}:invalid_apikey`, Date.now());
     return respond({ error: "invalid_apikey" }, 401);
+  }
+  if (Number(req.headers.get("content-length") ?? 0) > 16384) {
+    return respond({ error: "payload_too_large" }, 413);
   }
 
   const signingConfig = resolveSigningConfig({
@@ -187,7 +206,12 @@ Deno.serve(async (req) => {
     return respond({ error: "invalid_session" }, 401);
   }
 
-  const accessToken = await signTerminalJwt(claims, signingConfig);
+  let accessToken: string;
+  try {
+    accessToken = await signTerminalJwt(claims, signingConfig);
+  } catch {
+    return respond({ error: "terminal_jwt_signing_failed" }, 500);
+  }
   return respond({
     accessToken,
     expiresAt: new Date(claims.exp * 1000).toISOString(),

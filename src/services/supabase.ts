@@ -22,7 +22,10 @@ export const supabase =
         auth: {
           autoRefreshToken: true,
           persistSession: true,
-          detectSessionInUrl: true
+          // Security audit M2: no magic-link/OAuth flow exists; parsing a
+          // session from the URL only enables session fixation via a
+          // crafted #access_token link.
+          detectSessionInUrl: false
         }
       })
     : null;

@@ -1,0 +1,22 @@
+-- Rollback notes for 20261224000000_security_hardening.sql.
+-- There is no safe automatic rollback: H1/H2/H3/M1/M2 close real
+-- holes, and re-opening them is a deliberate security decision, not a
+-- rollback. If the migration misbehaves in production:
+--   * Frontend order-safety: the new frontend treats a null quick-add
+--     result as "PIN not accepted" and calls lock_terminal_session
+--     fire-and-forget, so frontend-before-migration and
+--     migration-before-frontend are both safe. No rollback needed for
+--     ordering.
+--   * M3 lock RPC: dropping it only returns Lock to UI-only behaviour:
+--       drop function if exists public.lock_terminal_session(uuid, text);
+--   * L1 audit trigger:
+--       drop trigger if exists audit_store_payment_account_change
+--         on public.store_payment_accounts;
+--   * L2 default privileges can be restored with:
+--       alter default privileges in schema public
+--         grant execute on functions to public, anon, authenticated;
+--     (not recommended: this is the root cause of the H3 residue.)
+-- H1/H2/H3/M1/M2 patches live inside function definitions; reverting
+-- them means re-applying the Batch B/C definitions, which re-opens
+-- the vulnerabilities. Do that only with a replacement fix ready.
+select 'see comments: no automatic rollback by design' as rollback_note;
