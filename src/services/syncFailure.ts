@@ -67,7 +67,12 @@ const permanentPatterns: RegExp[] = [
   /payload is missing storeid/i,
   /local-only client/i,
   /(branch|shift) id is invalid/i,
-  /an open cash shift is required before a cashier can complete a sale/i
+  /an open cash shift is required before a cashier can complete a sale/i,
+  // Batch C: unapproved manual items / manual module off can never pass
+  // for the frozen payload; dead-letter for manager review.
+  /manual item needs manager approval/i,
+  /manual items are not enabled/i,
+  /an open cash shift is required before completing a sale/i
 ];
 
 const transientPatterns: RegExp[] = [

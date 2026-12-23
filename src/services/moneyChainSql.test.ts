@@ -24,6 +24,7 @@ const migrationsDir = new URL("../../supabase/migrations/", import.meta.url);
 const ciDir = new URL("../../supabase/ci/", import.meta.url);
 const batchAMigration = "20261223000000_batch_a_returns_khaata_fixes.sql";
 const batchBMigration = "20261223010000_batch_b_high_money_fixes.sql";
+const batchCMigration = "20261223020000_batch_c_essential_product_security.sql";
 
 async function replayDatabase(exclude: string[] = []): Promise<PGlite> {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -49,6 +50,11 @@ describe("money chain SQL (executed, pglite replay)", () => {
         await db.exec(
           readFileSync(new URL("money-chain-e2e.sql", ciDir), "utf8")
         );
+        // Batch C executed scenarios: manual-item gate, quick-add,
+        // owner shift/sale, anon EXECUTE sweep.
+        await db.exec(
+          readFileSync(new URL("batch-c-e2e.sql", ciDir), "utf8")
+        );
 
         const constraints = await db.query<{ conname: string; convalidated: boolean }>(
           `select conname, convalidated from pg_constraint
@@ -72,6 +78,8 @@ describe("money chain SQL (executed, pglite replay)", () => {
         // Batch B migration re-run is likewise a no-op (double paste in
         // the SQL editor must be safe).
         await db.exec(readFileSync(new URL(batchBMigration, migrationsDir), "utf8"));
+        // Batch C migration re-run is likewise a no-op.
+        await db.exec(readFileSync(new URL(batchCMigration, migrationsDir), "utf8"));
       } finally {
         await db.close();
       }

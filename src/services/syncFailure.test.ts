@@ -38,7 +38,11 @@ describe("sync failure classification (poison queue)", () => {
       "Wholesale pricing is not allowed for this sale",
       "Pack selling is not configured for this product",
       "Insufficient stock at this branch",
-      "Variant does not have enough stock at this branch"
+      "Variant does not have enough stock at this branch",
+      // Batch C manual-item gate.
+      "Manual item needs manager approval before payment",
+      "Manual items are not enabled for this shop",
+      "An open cash shift is required before completing a sale"
     ];
     for (const message of permanent) {
       expect(classifySyncFailure(message), message).toBe("permanent");

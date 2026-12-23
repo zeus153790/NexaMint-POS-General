@@ -25,7 +25,8 @@ import {
   ScrollText,
   X
 } from "lucide-react";
-import { CashShiftPanel, ShiftChip } from "./components/CashShiftPanel";
+import { CashShiftPanel, OwnerShiftPanel, ShiftChip } from "./components/CashShiftPanel";
+import { PriceCheckSheet, UnknownBarcodeSheet } from "./components/SellSheets";
 import { CartPanel } from "./components/CartPanel";
 import { LockScreen } from "./components/LockScreen";
 import { ProductGrid } from "./components/ProductGrid";
@@ -64,7 +65,7 @@ import {
   touchCashierTerminalSessionActivity
 } from "./services/terminalSession";
 import { calculateCartTotals, usePOSStore } from "./stores/posStore";
-import type { CartItem, OpenOrder, PosModule } from "./types/pos";
+import type { CartItem, OpenOrder, PosModule, Product } from "./types/pos";
 import { formatMoney, yangonBusinessDate } from "./utils/currency";
 import { defaultViewForRole, isViewAllowed, resolveVisibleView, type PosView } from "./utils/viewAccess";
 import {
@@ -298,6 +299,7 @@ function ModuleStrip() {
 
 function DashboardView({
   onScan,
+  onPriceCheck,
   onHoldOrder,
   onOpenShift,
   onOpenScanner,
@@ -306,6 +308,7 @@ function DashboardView({
   onCloseCartSheet
 }: {
   onScan: (code: string) => void;
+  onPriceCheck: (product: Product) => void;
   onHoldOrder: () => void;
   onOpenShift: () => void;
   onOpenScanner: () => void;
@@ -324,7 +327,7 @@ function DashboardView({
       <ShiftChip onOpenShift={onOpenShift} />
       <div className={`pos-layout${cartSheetOpen ? " cart-sheet-open" : ""}`}>
         <section className="workbench">
-          <ProductGrid onScan={onScan} onOpenScanner={onOpenScanner} />
+          <ProductGrid onScan={onScan} onOpenScanner={onOpenScanner} onPriceCheck={onPriceCheck} />
         </section>
         {cartSheetOpen && (
           <button
@@ -421,11 +424,15 @@ function App() {
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [heldOrderCount, setHeldOrderCount] = useState(0);
   const [toast, setToast] = useState("");
+  const [priceCheckProduct, setPriceCheckProduct] = useState<Product | null>(null);
+  const [unknownCode, setUnknownCode] = useState("");
   const [clockSkew, setClockSkew] = useState<ClockSkew | null>(null);
   const isUnlocked = usePOSStore((state) => state.isUnlocked);
   const selectedPresetId = usePOSStore((state) => state.selectedPresetId);
   const enabledModules = usePOSStore((state) => state.enabledModules);
   const addByScannedCode = usePOSStore((state) => state.addByScannedCode);
+  const findByScannedCode = usePOSStore((state) => state.findByScannedCode);
+  const addProductToCart = usePOSStore((state) => state.addProductToCart);
   const cart = usePOSStore((state) => state.cart);
   const clearCart = usePOSStore((state) => state.clearCart);
   const forceOffline = usePOSStore((state) => state.forceOffline);
@@ -491,7 +498,7 @@ function App() {
   }, [visibleView]);
 
   const scanEnabled =
-    visibleView === "pos" && enabledModules.includes("hardware_scan") && !paymentOpen && !scannerOpen;
+    visibleView === "pos" && enabledModules.includes("hardware_scan") && !paymentOpen && !scannerOpen && !unknownCode && !priceCheckProduct;
 
   useEffect(() => {
     const primeAudio = () => primeScanSound();
@@ -504,6 +511,17 @@ function App() {
   }, []);
 
   const handleScan = useCallback((code: string) => {
+    // Price-check mode: scan shows price + stock, cart untouched.
+    if (usePOSStore.getState().priceCheckMode) {
+      const found = findByScannedCode(code);
+      void playScanSound(found ? "success" : "error");
+      if (found) {
+        setPriceCheckProduct(found);
+      } else {
+        setUnknownCode(code);
+      }
+      return;
+    }
     const previousCart = usePOSStore.getState().cart;
     const product = addByScannedCode(code);
     const wasAdded = cartChanged(previousCart, usePOSStore.getState().cart);
@@ -521,7 +539,11 @@ function App() {
             : t("toast.noProductForCode", { code })
     );
     window.setTimeout(() => setToast(""), 2200);
-  }, [addByScannedCode, t]);
+    // Unknown barcode is no longer a dead end: offer quick-add.
+    if (!product) {
+      setUnknownCode(code);
+    }
+  }, [addByScannedCode, findByScannedCode, t]);
 
   const holdCurrentOrder = useCallback(async () => {
     const state = usePOSStore.getState();
@@ -1345,6 +1367,7 @@ function App() {
               {visibleView === "pos" && (
                 <DashboardView
                   onScan={handleScan}
+                  onPriceCheck={setPriceCheckProduct}
                   onHoldOrder={holdCurrentOrder}
                   onOpenShift={() => setActiveView("shifts")}
                   onOpenScanner={() => {
@@ -1363,6 +1386,7 @@ function App() {
               {visibleView === "shifts" && (
                 <div className="shift-view">
                   {sessionRole === "client" && <CashShiftPanel />}
+                  {sessionRole === "shop_owner" && <OwnerShiftPanel />}
                   <CashShiftsDashboard
                     storeId={activeStoreId}
                     branchId={sessionRole === "shop_owner" ? activeBranch?.id : terminalSession?.branchId}
@@ -1426,6 +1450,30 @@ function App() {
         </Suspense>
       )}
 
+      {priceCheckProduct && (
+        <PriceCheckSheet
+          product={priceCheckProduct}
+          onClose={() => setPriceCheckProduct(null)}
+          onAdd={(product) => {
+            addProductToCart(product);
+            setPriceCheckProduct(null);
+            setToast(t("toast.itemAdded", { name: product.name }));
+            window.setTimeout(() => setToast(""), 2200);
+          }}
+        />
+      )}
+      {unknownCode && (
+        <UnknownBarcodeSheet
+          code={unknownCode}
+          onClose={() => setUnknownCode("")}
+          onCreated={(product) => {
+            addProductToCart(product);
+            setUnknownCode("");
+            setToast(t("sell.quickAddCreated", { name: product.name }));
+            window.setTimeout(() => setToast(""), 3200);
+          }}
+        />
+      )}
       {toast && (
         <div className="toast" role="status">
           <CheckCircle2 size={18} />

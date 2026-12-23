@@ -1,0 +1,62 @@
+# Batch S4 CI workflow — PREPARED, NOT APPLIED (refreshed 2026-12-23, Batch C).
+# Muse cannot edit .github/workflows/* (GitHub returns 403), so Zeus
+# applies this by hand in the GitHub web UI. Exact steps:
+# docs/zeus-ops-checklist.md section 1. This file itself does nothing
+# while it lives in docs/; it only takes effect copied over
+# .github/workflows/ci.yml.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly dependency audit even when nothing is pushed (Batch S4).
+  schedule:
+    - cron: "17 2 * * 1"
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Demo seed data / demo PINs must never ship in a production build.
+      - run: node scripts/check-demo-absent.mjs dist
+      - run: npm test
+      - run: npm audit --audit-level=high
+
+  # Replay every Supabase migration on an ephemeral Postgres with
+  # Supabase stubs (supabase/ci/bootstrap.sql), then run the executed
+  # money-chain + Batch C e2e SQL (returns/khaata/manual gate/owner
+  # shift/anon revoke) and smoke-check the RPC
+  # surface. NON-BLOCKING for now: replay has never run in CI before, so
+  # the first runs may surface stub gaps (auth/realtime assumptions) that
+  # are not real migration bugs. Once it is green on main for a few
+  # merges, remove continue-on-error to make it a required gate.
+  migration-replay:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: replay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/replay
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Replay migrations + smoke
+        run: bash scripts/ci-replay-migrations.sh

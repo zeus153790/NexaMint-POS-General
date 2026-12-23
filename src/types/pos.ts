@@ -418,6 +418,8 @@ export interface Product {
 }
 
 export interface CreateProductInput {
+  /** Optional client-generated id (quick-add creates server-first). */
+  id?: string;
   name: string;
   nameMm?: string;
   sku: string;
@@ -681,6 +683,11 @@ export interface POSTransaction {
   /** Manager discount approval token (U2); consumed server-side on sync. */
   discountApprovalToken?: string;
   discountApprovedBy?: string;
+  /** Manager manual-item approval token (Batch C); consumed on sync. */
+  manualApprovalToken?: string;
+  manualApprovedBy?: string;
+  /** Who rung the sale: cashier terminal (default) or shop owner. */
+  sellerRole?: "cashier" | "owner";
   /** Set by the terminal, then verified against the store's shift on sync. */
   cashierMemberId?: string;
   cashShiftId?: string;

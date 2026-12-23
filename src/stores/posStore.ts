@@ -46,7 +46,7 @@ export interface LockedCart {
   activeOrderRound: number;
 }
 
-/** Single-sale manager discount approval; never persisted. */
+/** Single-sale manager approval (discount or manual item); never persisted. */
 export interface DiscountApproval {
   token: string;
   managerName: string;
@@ -88,6 +88,10 @@ interface POSState {
   /** Identity that owns the visible cart, for lock/persist snapshots. */
   cartOwnerKey: string;
   discountApproval: DiscountApproval | null;
+  /** Manager approval covering this cart's manual-item total (Batch C). */
+  manualApproval: DiscountApproval | null;
+  /** Price-check mode: tap/scan shows price without adding to cart. */
+  priceCheckMode: boolean;
   /** Products a manager approved selling past expiry for this cart (U3). */
   expiryOverrideProductIds: string[];
   activeOrderId: string;
@@ -110,6 +114,8 @@ interface POSState {
   lockTerminal: (options?: { ownerKey?: string; clearLockedCart?: boolean }) => void;
   clearLockedCart: () => void;
   setDiscountApproval: (approval: DiscountApproval | null) => void;
+  setManualApproval: (approval: DiscountApproval | null) => void;
+  setPriceCheckMode: (enabled: boolean) => void;
   approveExpiredSale: (productId: string) => void;
   setPreset: (presetId: string) => void;
   setActiveClient: (clientId: string) => void;
@@ -160,6 +166,7 @@ interface POSState {
   setPriceTier: (tier: PriceTier) => void;
   addManualItem: (name: string, price: number, counterId: string) => void;
   addByScannedCode: (code: string) => Product | undefined;
+  findByScannedCode: (code: string) => Product | undefined;
   updateQuantity: (lineId: string, quantity: number) => void;
   removeLine: (lineId: string) => void;
   setDiscount: (discount: number) => void;
@@ -524,7 +531,9 @@ function applyClient(
     activeOrderRound: 1,
     discount: 0,
     priceTier: "retail" as PriceTier,
-    discountApproval: null
+    discountApproval: null,
+    manualApproval: null,
+    priceCheckMode: false
   };
 }
 
@@ -685,7 +694,8 @@ function emptyPersistedSession(previous: Partial<POSState>) {
     cart: [],
     lockedCart: null,
     cartOwnerKey: "",
-    discountApproval: null,
+    discountApproval: null, manualApproval: null,
+    priceCheckMode: false,
     activeOrderId: "",
     activeOrderRound: 1,
     discount: 0,
@@ -771,7 +781,8 @@ export const usePOSStore = create<POSState>()(
       cart: [],
       lockedCart: null,
       cartOwnerKey: "",
-      discountApproval: null,
+      discountApproval: null, manualApproval: null,
+      priceCheckMode: false,
       expiryOverrideProductIds: [],
       activeOrderId: "",
       activeOrderRound: 1,
@@ -980,7 +991,7 @@ export const usePOSStore = create<POSState>()(
                   state.activeOrderRound
                 ) ?? state.lockedCart),
             cartOwnerKey: "",
-            discountApproval: null,
+            discountApproval: null, manualApproval: null,
             cart: [],
             activeOrderId: "",
             activeOrderRound: 1,
@@ -990,6 +1001,8 @@ export const usePOSStore = create<POSState>()(
         }),
       clearLockedCart: () => set({ lockedCart: null }),
       setDiscountApproval: (approval) => set({ discountApproval: approval }),
+      setManualApproval: (approval) => set({ manualApproval: approval }),
+      setPriceCheckMode: (enabled) => set({ priceCheckMode: enabled }),
       approveExpiredSale: (productId) =>
         set((state) => ({
           expiryOverrideProductIds: state.expiryOverrideProductIds.includes(productId)
@@ -1034,7 +1047,7 @@ export const usePOSStore = create<POSState>()(
             availableBranches[0];
 
           if (!nextBranch) {
-            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [], lockedCart: null, discountApproval: null, activeOrderId: "", activeOrderRound: 1 };
+            return { branches: [], activeBranchId: "", products: [], inventoryMovements: [], salesLedger: [], cart: [], lockedCart: null, discountApproval: null, manualApproval: null, activeOrderId: "", activeOrderRound: 1 };
           }
 
           if (nextBranch.id === state.activeBranchId) {
@@ -1050,7 +1063,7 @@ export const usePOSStore = create<POSState>()(
             salesLedger: [],
             cart: [],
             lockedCart: null,
-            discountApproval: null,
+            discountApproval: null, manualApproval: null,
             activeOrderId: "",
             activeOrderRound: 1,
             discount: 0,
@@ -1075,7 +1088,7 @@ export const usePOSStore = create<POSState>()(
             salesLedger: [],
             cart: [],
             lockedCart: null,
-            discountApproval: null,
+            discountApproval: null, manualApproval: null,
             activeOrderId: "",
             activeOrderRound: 1,
             discount: 0,
@@ -1362,7 +1375,7 @@ export const usePOSStore = create<POSState>()(
         const stock = Math.max(0, boundedNumber(input.stock));
         const cost = Math.max(0, boundedNumber(input.cost));
         const product: Product = {
-          id: crypto.randomUUID(),
+          id: input.id ?? crypto.randomUUID(),
           tenantId: activeTenant.tenantId,
           storeId: activeTenant.storeId,
           branchId: activeTenant.branchId,
@@ -1840,6 +1853,25 @@ export const usePOSStore = create<POSState>()(
         state.addProductToCart(product, variant);
         return product;
       },
+      findByScannedCode: (code) => {
+        const state = get();
+        const candidates = scannedCodeCandidates(code);
+        if (!candidates.length) return undefined;
+        const allowVariants = state.enabledModules.includes("variants");
+        return state.products.find((item) => {
+          if (item.isActive === false) return false;
+          const variantMatch = allowVariants && item.variants?.some(
+            (variant) => scannedCodeMatches(variant.barcode, candidates) || scannedCodeMatches(variant.sku, candidates)
+          );
+          return (
+            scannedCodeMatches(item.barcode, candidates) ||
+            scannedCodeMatches(item.qrCode, candidates) ||
+            scannedCodeMatches(item.sku, candidates) ||
+            scannedCodeMatches(item.packBarcode, candidates) ||
+            variantMatch
+          );
+        });
+      },
       updateQuantity: (lineId, quantity) =>
         set((state) => ({
           cart: state.cart
@@ -2055,11 +2087,11 @@ export const usePOSStore = create<POSState>()(
 
         return saleEntries;
       },
-      clearCart: () => set({ cart: [], discount: 0, priceTier: "retail" as PriceTier, discountApproval: null, expiryOverrideProductIds: [], activeOrderId: "", activeOrderRound: 1 }),
+      clearCart: () => set({ cart: [], discount: 0, priceTier: "retail" as PriceTier, discountApproval: null, manualApproval: null, expiryOverrideProductIds: [], activeOrderId: "", activeOrderRound: 1 }),
       setCartFromOpenOrder: (order, items = order.items) => {
         const cart = items.map((item) => ({ ...item, roundNumber: item.roundNumber ?? 1 }));
         const latestRound = cart.reduce((latest, item) => Math.max(latest, item.roundNumber ?? 1), 1);
-        set({ cart, discount: order.discount, discountApproval: null, priceTier: order.priceTier ?? "retail", activeOrderId: order.id, activeOrderRound: latestRound + 1 });
+        set({ cart, discount: order.discount, discountApproval: null, manualApproval: null, priceTier: order.priceTier ?? "retail", activeOrderId: order.id, activeOrderRound: latestRound + 1 });
       }
     }),
     {
@@ -2106,7 +2138,7 @@ export const usePOSStore = create<POSState>()(
             restoredLockedCart(previous.lockedCart) ??
             snapshotLockedCart(restoredCart(previous.cart), previous.cartOwnerKey ?? "", "", 1),
           cartOwnerKey: "",
-          discountApproval: null,
+          discountApproval: null, manualApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -2160,7 +2192,7 @@ export const usePOSStore = create<POSState>()(
             restoredLockedCart(merged.lockedCart) ??
             snapshotLockedCart(restoredCart(merged.cart), merged.cartOwnerKey ?? "", "", 1),
           cartOwnerKey: "",
-          discountApproval: null,
+          discountApproval: null, manualApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,
@@ -2207,7 +2239,7 @@ export const usePOSStore = create<POSState>()(
               state.lockedCart)
             : null,
           cartOwnerKey: clientScopedState ? state.cartOwnerKey : "",
-          discountApproval: null,
+          discountApproval: null, manualApproval: null,
           activeOrderId: "",
           activeOrderRound: 1,
           discount: 0,

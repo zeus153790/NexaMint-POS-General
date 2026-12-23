@@ -14,6 +14,13 @@ const ALL_VIEWS: PosView[] = [
 ];
 
 describe("view access", () => {
+  it("lets the shop owner sell (Batch C owner-sell) without cashier views leaking", () => {
+    expect(isViewAllowed("shop_owner", "pos", false)).toBe(true);
+    expect(resolveVisibleView("shop_owner", "pos", false)).toBe("pos");
+    expect(isViewAllowed("shop_owner", "returns", false)).toBe(false);
+    expect(isViewAllowed("client", "products", true)).toBe(false);
+  });
+
   it("lets the shop owner open Activity (regression: bounced to Reports)", () => {
     expect(isViewAllowed("shop_owner", "activity", false)).toBe(true);
     expect(resolveVisibleView("shop_owner", "activity", false)).toBe("activity");

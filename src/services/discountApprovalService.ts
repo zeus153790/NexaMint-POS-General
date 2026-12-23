@@ -77,3 +77,61 @@ export function discountApprovalCovers(
       new Date(approval.expiresAt).getTime() > now
   );
 }
+
+/**
+ * Manager-PIN approval for a plain cashier's manual items (Batch C).
+ * Same single-use token pattern as discounts; the sale RPC consumes it
+ * and rejects unapproved manual lines. Pre-migration the RPC is absent
+ * and this reports "unavailable" so the UI blocks the manual item —
+ * never silently allowed.
+ */
+export async function approveTerminalManualItem(
+  storeId: string,
+  terminalToken: string,
+  managerPin: string,
+  manualAmount: number
+): Promise<DiscountApprovalResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { errorKind: "unavailable" };
+  }
+  const { data, error } = await supabase.rpc("approve_terminal_manual_item", {
+    target_store_id: storeId,
+    terminal_token: terminalToken,
+    manager_pin: managerPin,
+    manual_amount: manualAmount
+  });
+  if (error) {
+    const message = error.message ?? "";
+    if (
+      message.includes("approve_terminal_manual_item") ||
+      message.toLowerCase().includes("could not find the function") ||
+      message.toLowerCase().includes("schema cache")
+    ) {
+      return { errorKind: "unavailable", error: message };
+    }
+    return { errorKind: "rejected", error: message };
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | {
+        approval_token?: string;
+        manager_name?: string;
+        max_amount?: number | string;
+        expires_at?: string;
+      }
+    | null
+    | undefined;
+  if (!row?.approval_token || !row.expires_at) {
+    return { errorKind: "rejected" };
+  }
+  return {
+    approval: {
+      token: row.approval_token,
+      managerName: row.manager_name ?? "Manager",
+      maxDiscount: Number(row.max_amount ?? manualAmount),
+      expiresAt: row.expires_at
+    }
+  };
+}
+
+/** Manual-item approval coverage (amount = cart manual total). */
+export const manualApprovalCovers = discountApprovalCovers;
