@@ -86,7 +86,7 @@ function csvCell(value: string | number): string {
   // Same formula-injection guard as the report exports: a leading =, +, -,
   // @, tab, or CR would make Excel evaluate the cell. The importer strips
   // the protective apostrophe back off, so our own files round-trip.
-  const safe = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
+  const safe = typeof value === "string" && /^\s*[=+\-@\t\r|]/.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 

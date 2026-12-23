@@ -1,4 +1,5 @@
 import type { CashierRole } from "../types/pos";
+import { isSupabaseConfigured, supabase } from "./supabase";
 
 export interface CashierTerminalSession {
   storeId: string;
@@ -199,6 +200,29 @@ export function clearCashierTerminalSession() {
   sessionStore()?.removeItem(STORAGE_KEY);
 }
 
+/**
+ * Security hardening M3: revoke the session token server-side so Lock
+ * is a real boundary, not a UI flag. Fire-and-forget: offline lock
+ * cannot reach the server and the token then stays valid until expiry
+ * or owner revocation (documented residual risk). Unlock re-verifies
+ * the PIN and mints a fresh session, so revoking here is safe.
+ * Pre-migration the RPC is absent and this quietly does nothing.
+ */
+export function revokeTerminalSessionOnServer(session: CashierTerminalSession | undefined): void {
+  if (!session || !isSupabaseConfigured || !supabase) {
+    return;
+  }
+  void supabase
+    .rpc("lock_terminal_session", {
+      target_store_id: session.storeId,
+      terminal_token: session.token
+    })
+    .then(
+      () => undefined,
+      () => undefined
+    );
+}
+
 /** Lock: retain the session (branch/shift included), require the same PIN to reopen. */
 export function lockCashierTerminalSession(): CashierTerminalSession | undefined {
   const session = getCashierTerminalSession();
@@ -207,6 +231,7 @@ export function lockCashierTerminalSession(): CashierTerminalSession | undefined
   }
   const locked = { ...session, locked: true };
   saveCashierTerminalSession(locked);
+  revokeTerminalSessionOnServer(session);
   return locked;
 }
 

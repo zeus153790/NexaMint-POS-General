@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 function parseEnvFile(filePath) {
@@ -116,7 +116,22 @@ async function main() {
   }
 
   const ownerEmail = env.SUPABASE_SMOKE_CLIENT_EMAIL || `general-pos-smoke+${Date.now()}@example.com`;
-  const ownerPassword = env.SUPABASE_SMOKE_CLIENT_PASSWORD || `Smoke-${randomUUID().slice(0, 8)}-Pos`;
+  const ownerPassword = env.SUPABASE_SMOKE_CLIENT_PASSWORD || `Smoke-${randomUUID()}-Pos`;
+  // Security audit: never provision a production smoke shop with
+  // repo-known PINs. Random 6-digit PINs per run (weak patterns are
+  // rejected server-side, so retry until the shape is non-trivial).
+  const randomPin = () => {
+    for (;;) {
+      const pin = String(randomInt(100000, 1000000));
+      const digits = pin.split("").map(Number);
+      const sequential = digits.every((d, i) => i === 0 || d === digits[i - 1] + 1);
+      const repeated = new Set(digits).size <= 2;
+      if (!sequential && !repeated) return pin;
+    }
+  };
+  const smokeCashierPin = randomPin();
+  let smokeManagerPin = randomPin();
+  while (smokeManagerPin === smokeCashierPin) smokeManagerPin = randomPin();
   let provisionedClient;
 
   await runStep("owner admin can provision a client", async () => {
@@ -132,7 +147,7 @@ async function main() {
         monthlyPrice: 0,
         setupFee: 0,
         trialDays: 7,
-        cashierPin: "2468",
+        cashierPin: smokeCashierPin,
         notes: "Created by scripts/supabase-smoke-test.mjs"
       }
     });
@@ -496,7 +511,7 @@ async function main() {
       profile_id: null,
       profile_name: "Smoke Manager",
       profile_role: "manager",
-      profile_pin: "1357",
+      profile_pin: smokeManagerPin,
       profile_is_active: true,
       profile_branch_ids: [mainBranchId]
     });
@@ -525,7 +540,7 @@ async function main() {
 
     const { data: sessionRows, error: sessionError } = await terminalClient.rpc("verify_cashier_pin", {
       target_store_id: provisionedClient.storeId,
-      supplied_pin: "2468",
+      supplied_pin: smokeCashierPin,
       terminal_device_token: device.device_token
     });
     if (sessionError) {
@@ -822,7 +837,7 @@ async function main() {
   await runStep("manager can return a receipt, restock it, and reconcile the refund", async () => {
     const { data: managerSessionRows, error: managerSessionError } = await terminalClient.rpc("verify_cashier_pin", {
       target_store_id: provisionedClient.storeId,
-      supplied_pin: "1357",
+      supplied_pin: smokeManagerPin,
       terminal_device_token: terminalDeviceToken
     });
     if (managerSessionError) {

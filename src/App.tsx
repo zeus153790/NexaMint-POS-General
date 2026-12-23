@@ -915,6 +915,63 @@ function App() {
     };
   }, [isUnlocked, lockTerminal, sessionRole, terminalSession?.token]);
 
+  // Security audit M1: owner/admin sessions previously never idle-locked
+  // and persisted indefinitely on a shared till. Same 20-minute idle
+  // window as cashiers; owner lock signs the broader session out (the
+  // same behaviour as the manual Lock button for owner/admin).
+  useEffect(() => {
+    if (!isUnlocked || (sessionRole !== "shop_owner" && sessionRole !== "super_admin") || !isSupabaseConfigured) {
+      return;
+    }
+    let idleTimer: number | undefined;
+    let lastActivityAt = Date.now();
+    let disposed = false;
+    const lockOwnerForInactivity = () => {
+      if (disposed) return;
+      clearRememberedOwnerWorkspace();
+      if (sessionRole === "super_admin") {
+        clearCashierTerminalSession();
+      }
+      void signOutPlatformSession();
+      lockTerminal({
+        ownerKey: sessionRole === "shop_owner" ? `owner:${activeClientId}` : undefined,
+        clearLockedCart: sessionRole === "super_admin"
+      });
+      setActiveView("pos");
+    };
+    const schedule = () => {
+      window.clearTimeout(idleTimer);
+      const remaining = TERMINAL_IDLE_TIMEOUT_MS - (Date.now() - lastActivityAt);
+      idleTimer = window.setTimeout(lockOwnerForInactivity, Math.max(0, remaining));
+    };
+    const recordActivity = () => {
+      lastActivityAt = Date.now();
+      schedule();
+    };
+    const recheck = () => {
+      if (Date.now() - lastActivityAt >= TERMINAL_IDLE_TIMEOUT_MS) {
+        lockOwnerForInactivity();
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    window.addEventListener("pointerdown", recordActivity, { passive: true });
+    window.addEventListener("keydown", recordActivity);
+    window.addEventListener("touchstart", recordActivity, { passive: true });
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      disposed = true;
+      window.clearTimeout(idleTimer);
+      window.removeEventListener("pointerdown", recordActivity);
+      window.removeEventListener("keydown", recordActivity);
+      window.removeEventListener("touchstart", recordActivity);
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [activeClientId, isUnlocked, lockTerminal, sessionRole]);
+
   useEffect(() => {
     let disposed = false;
     let syncing = false;

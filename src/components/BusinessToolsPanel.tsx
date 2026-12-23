@@ -34,7 +34,7 @@ function addDays(date: string, count: number) {
 }
 
 function csvSafe(value: string | number) {
-  const stringValue = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
+  const stringValue = typeof value === "string" && /^\s*[=+\-@\t\r|]/.test(value) ? `'${value}` : String(value);
   return /[",\n]/.test(stringValue) ? `"${stringValue.replace(/"/g, '""')}"` : stringValue;
 }
 

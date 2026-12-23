@@ -64,7 +64,7 @@ function reportDateRange(range: ReportRange, customFrom: string, customTo: strin
 function csvCell(value: string | number) {
   // Spreadsheet programs evaluate formula-looking text on open. Product names
   // and notes are user supplied, so keep those values as literal text.
-  const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
+  const text = typeof value === "string" && /^\s*[=+\-@\t\r|]/.test(value) ? `'${value}` : String(value);
   if (/[",\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
