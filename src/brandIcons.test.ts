@@ -22,7 +22,9 @@ describe("brand icons", () => {
     expect(viteConfig).toContain("brandIconsPlugin()");
   });
 
-  it("generates valid PNGs at the declared sizes", () => {
+  // Pure-CPU raster generation; the default 5s timeout flakes under
+  // parallel test load (it rode every PR since #21). Explicit budget.
+  it("generates valid PNGs at the declared sizes", { timeout: 30_000 }, () => {
     for (const size of [180, 192, 512]) {
       const png = iconPng(size);
       expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

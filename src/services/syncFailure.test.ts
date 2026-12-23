@@ -25,6 +25,10 @@ describe("sync failure classification (poison queue)", () => {
       "The checkout cart changed from the held order. Save or reload it before payment",
       "This open order is no longer available for checkout",
       "Payment method is not supported",
+      "Credit limit exceeded for this customer",
+      "Credit sale needs a customer on the khaata",
+      "Credit is not enabled for this customer",
+      "Credit customer was not found in this shop",
       "This sale belongs to a local-only client. Provision the client in Supabase before syncing.",
       "An open cash shift is required before a cashier can complete a sale"
     ];

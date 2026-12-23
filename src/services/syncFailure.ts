@@ -45,6 +45,14 @@ const permanentPatterns: RegExp[] = [
   /must contain a payment/i,
   /(totals|discount|payment amount) cannot be negative/i,
   /payment method is not supported/i,
+  // Khaata credit validation (Batch A): the frozen payload can never pass
+  // as-is -- customer missing/not enabled/over limit at sync time. Dead-
+  // letter so a manager sees it and can retry after a repayment or a
+  // limit change instead of the sale retrying silently forever.
+  /credit limit exceeded/i,
+  /credit sale needs a customer/i,
+  /credit is not enabled/i,
+  /credit customer was not found/i,
   /payment account (does not|id is invalid)/i,
   /cannot use a wallet payment account/i,
   /payload is missing storeid/i,
