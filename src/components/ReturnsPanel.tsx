@@ -24,6 +24,7 @@ import { usePOSStore } from "../stores/posStore";
 import type { PaymentMethod } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT } from "../i18n/language";
+import { HoldConfirmButton } from "./motion";
 
 const refundMethods: Array<{ id: Exclude<PaymentMethod, "split">; label: string }> = [
   { id: "cash", label: "Cash" },
@@ -456,15 +457,15 @@ export function ReturnsPanel({ onCompleted }: ReturnsPanelProps) {
                   disabled={loading}
                 />
               </label>
-              <button
+              <HoldConfirmButton
                 className="return-submit"
-                type="button"
-                onClick={() => void submitReturn()}
+                onHoldComplete={() => void submitReturn()}
                 disabled={loading || !selectedLines.length}
+                aria-label={`${t("returns.confirmReturn", { amount: formatMoney(estimatedRefund) })} — hold to confirm`}
               >
                 <RotateCcw size={18} />
-                {loading ? t("returns.saving") : t("returns.confirmReturn", { amount: formatMoney(estimatedRefund) })}
-              </button>
+                {loading ? t("returns.saving") : `${t("returns.confirmReturn", { amount: formatMoney(estimatedRefund) })} · hold`}
+              </HoldConfirmButton>
             </section>
           </div>
         )}

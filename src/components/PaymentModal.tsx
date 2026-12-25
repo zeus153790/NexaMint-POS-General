@@ -25,6 +25,7 @@ import { saveLastReceipt } from "../services/lastReceipt";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { OpenOrder, PaymentMethod, PaymentRecord, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
+import { ProgressButton, RollingMoney, SuccessCheck } from "./motion";
 import {
   buildSplitPayments,
   remainingForTender,
@@ -144,6 +145,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const [reference, setReference] = useState("");
   const [splitTenders, setSplitTenders] = useState<SplitTenderRow[]>(defaultSplitTenders);
   const [status, setStatus] = useState("");
+  const [paymentSucceeded, setPaymentSucceeded] = useState(false);
   // Set when the sale saved but printing failed/blocked: the modal stays
   // open with a retry button instead of closing on a dead end. The same
   // payload is persisted as the last receipt, so reprint also works from
@@ -780,7 +782,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         printMessage = t("pay.saleSavedReceiptBlocked");
         printFailed = true;
       }
-      setStatus(printMessage);
+      setStatus(printMessage); setPaymentSucceeded(true);
       if (printFailed) {
         setPrintRetryTransaction(transaction);
         return;
@@ -885,7 +887,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
               </div>
               <div>
                 <span>{t("pay.change")}</span>
-                <strong>{formatMoney(change)}</strong>
+                <strong><RollingMoney value={change} /></strong>
               </div>
             </div>
 
@@ -1401,9 +1403,9 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         </div>
 
         <footer className="payment-footer">
-        <button
+        <ProgressButton
+          busy={isCompleting}
           className="complete-payment"
-          type="button"
           onClick={() => void completePayment()}
           disabled={isCompleting || Boolean(printRetryTransaction)}
           title={`${t("pay.confirmPaymentAndPrint")} (F9)`}
@@ -1415,13 +1417,13 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
                 amount: formatMoney(totals.total)
               })}
           {!isCompleting && <kbd aria-hidden="true">F9</kbd>}
-        </button>
-        {status && <p className="payment-status">{status}</p>}
+        </ProgressButton>
+        {paymentSucceeded && status ? <SuccessCheck label={status} /> : status && <p className="payment-status">{status}</p>}
         {printRetryTransaction && (
-          <button className="complete-payment" type="button" onClick={() => void retryPrint()}>
+          <ProgressButton className="complete-payment" onClick={() => void retryPrint()}>
             <Printer size={18} />
             {t("pay.retryPrint")}
-          </button>
+          </ProgressButton>
         )}
         </footer>
       </section>

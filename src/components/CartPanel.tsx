@@ -20,15 +20,17 @@ import { approveTerminalDiscount, approveTerminalManualItem, discountApprovalCov
 import { manualCartTotal } from "../utils/manualItem";
 import { useT } from "../i18n/language";
 import { ReprintConfirmModal } from "./ReprintConfirmModal";
+import { HoldConfirmButton, ProgressButton, RollingMoney } from "./motion";
 
 interface CartPanelProps {
   totals: CartTotals;
+  onLineRemoved?: (name: string, restore: () => void) => void;
   onHoldOrder?: () => void;
   /** Pay sits beside the grand total (proximity): desktop rail + cart sheet. */
   onPay?: () => void;
 }
 
-export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
+export function CartPanel({ totals, onHoldOrder, onPay, onLineRemoved }: CartPanelProps) {
   const t = useT();
   const cart = usePOSStore((state) => state.cart);
   const updateQuantity = usePOSStore((state) => state.updateQuantity);
@@ -75,6 +77,16 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
   const manualCovered = manualApprovalCovers(manualApproval, manualTotal);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [approvalError, setApprovalError] = useState("");
+  const [swipe, setSwipe] = useState<{id:string;x:number;startX:number}|null>(null);
+  const [reprinting, setReprinting] = useState(false);
+  const removeWithUndo = (lineId: string) => {
+    const idx = cart.findIndex((i)=>i.lineId===lineId); if(idx<0) return;
+    const item = cart[idx];
+    removeLine(lineId);
+    onLineRemoved?.(item.productName, () => {
+      usePOSStore.setState((st)=> st.cart.some((i)=>i.lineId===lineId) ? st : { cart: [...st.cart.slice(0,idx), item, ...st.cart.slice(idx)] });
+    });
+  };
 
   // Percent mode keeps the amount in step with the cart: adding another
   // item re-derives the whole-kyat discount from the same percent.
@@ -165,7 +177,8 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
     return () => window.removeEventListener("nexamint:last-receipt-changed", refresh);
   }, [receiptStoreId]);
   const reprintLast = async () => {
-    if (!lastReceipt) return;
+    if (!lastReceipt || reprinting) return;
+    setReprinting(true);
     setReprintConfirmOpen(false);
     setReprintError("");
     try {
@@ -174,7 +187,7 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
       setReprintError(
         t("sync.reprintFailed", { message: error instanceof Error ? error.message : t("pay.printFailed") })
       );
-    }
+    } finally { setReprinting(false); }
   };
 
   return (
@@ -184,23 +197,25 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
           <ReceiptText size={20} />
           <strong>{activeOrderId ? t("cart.openOrder") : t("cart.currentSale")}</strong>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (window.confirm(t("cart.clearConfirm"))) clearCart();
-          }}
+        <HoldConfirmButton
+          onHoldComplete={clearCart}
           disabled={cart.length === 0}
-          title={`${t("cart.clearCart")} (F8)`}
-          aria-label={t("cart.clearCart")}
+          title={`${t("cart.clearCart")} — hold to confirm (F8)`}
+          aria-label={`${t("cart.clearCart")} — hold to confirm`}
         >
           <Trash2 size={17} />
-        </button>
+        </HoldConfirmButton>
       </header>
 
       <div className="cart-lines">
         {cart.length === 0 && <p className="empty-state">{t("cart.empty")}</p>}
         {cart.map((item) => (
-          <article key={item.lineId} className="cart-line">
+          <article key={item.lineId} className={`cart-line ${swipe?.id===item.lineId?"is-swiping":""}`}
+            style={swipe?.id===item.lineId?{transform:`translateX(${swipe.x}px)`,opacity:Math.max(.45,1-Math.abs(swipe.x)/220)}:undefined}
+            onPointerDown={(e)=>{ if((e.target as HTMLElement).closest("button,input")) return; setSwipe({id:item.lineId,x:0,startX:e.clientX}); }}
+            onPointerMove={(e)=>{ if(swipe?.id===item.lineId) setSwipe({...swipe,x:Math.min(0,e.clientX-swipe.startX)}); }}
+            onPointerUp={()=>{ if(swipe?.id===item.lineId && swipe.x<-72) removeWithUndo(item.lineId); setSwipe(null); }}
+            onPointerCancel={()=>setSwipe(null)}>
             <div className="line-copy">
               <strong title={item.productName}>{item.productName}</strong>
               <span>
@@ -272,7 +287,7 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
               </button>
             </div>
             <strong>{formatMoney(item.unitPrice * item.quantity)}</strong>
-            <button className="line-remove" type="button" onClick={() => removeLine(item.lineId)} title={t("cart.removeLine")} aria-label={t("cart.removeLine")}>
+            <button className="line-remove" type="button" onClick={() => removeWithUndo(item.lineId)} title={t("cart.removeLine")} aria-label={t("cart.removeLine")}>
               <Trash2 size={15} />
             </button>
           </article>
@@ -436,7 +451,7 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
         )}
         <div className="grand-total">
           <span>{t("cart.total")}</span>
-          <strong>{formatMoney(totals.total)}</strong>
+          <strong><RollingMoney value={totals.total} /></strong>
         </div>
         {onHoldOrder && enabledModules.includes("open_orders") && (
           <button
@@ -461,7 +476,7 @@ export function CartPanel({ totals, onHoldOrder, onPay }: CartPanelProps) {
           >
             <BadgeDollarSign size={20} />
             <span>{t("checkout.pay")}</span>
-            <strong>{formatMoney(totals.total)}</strong>
+            <strong><RollingMoney value={totals.total} /></strong>
           </button>
         )}
         {lastReceipt && (
