@@ -17,11 +17,6 @@ import {
 } from "../utils/productGridWindow";
 import { normalizeScannedCode } from "../utils/scanner";
 import { firstAddableMatch, rankProductMatches } from "../utils/productSearch";
-import {
-  frequentStripProducts,
-  loadFrequentCounts,
-  type FrequentCounts
-} from "../utils/frequentProducts";
 import { useT } from "../i18n/language";
 import { hasPack, resolveUnitPrice } from "../utils/pricing";
 import { SkeletonGrid, useFlipList, withSharedElement } from "./motion";
@@ -175,15 +170,6 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
   const priceCheckMode = usePOSStore((state) => state.priceCheckMode);
   const setPriceCheckMode = usePOSStore((state) => state.setPriceCheckMode);
   const enabledModules = usePOSStore((state) => state.enabledModules);
-  const [frequentCounts, setFrequentCounts] = useState<FrequentCounts>(() =>
-    loadFrequentCounts(activeClientId)
-  );
-  useEffect(() => {
-    const refresh = () => setFrequentCounts(loadFrequentCounts(activeClientId));
-    refresh();
-    window.addEventListener("nexamint:frequent-changed", refresh);
-    return () => window.removeEventListener("nexamint:frequent-changed", refresh);
-  }, [activeClientId]);
   const activeCounter = activeCounterId === "all" ? counters[0]?.id ?? "general" : activeCounterId;
 
   // Render cap: only the first page of tiles becomes DOM nodes so a
@@ -210,19 +196,6 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
     () => firstAddableMatch(filteredProducts, deferredSearch, businessDate),
     [filteredProducts, deferredSearch, businessDate]
   );
-  const frequentProducts = useMemo(
-    () =>
-      search.trim()
-        ? []
-        : frequentStripProducts(
-            products.filter(
-              (product) => activeCounterId === "all" || product.counterId === activeCounterId
-            ),
-            frequentCounts
-          ),
-    [activeCounterId, frequentCounts, products, search]
-  );
-
   const activeStoreId = clients.find((client) => client.id === activeClientId)?.storeId;
   const terminalSession = getCashierTerminalSession(activeStoreId);
   // Batch C manual-item gate: a plain cashier needs a manager PIN
@@ -311,9 +284,6 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
             }}
             placeholder={t("sell.searchPlaceholder")}
           />
-          <kbd className="search-shortcut-hint" aria-hidden="true">
-            F2
-          </kbd>
         </label>
 
         {onOpenScanner && enabledModules.includes("camera_scan") && (
@@ -340,24 +310,6 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
           <span>{t("sell.priceCheck")}</span>
         </button>
 
-        {enabledModules.includes("hardware_scan") && (
-          <label className="code-field">
-            <Camera size={18} />
-            <input
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.defaultPrevented) {
-                  submitCode();
-                }
-              }}
-              placeholder={t("sell.scanOrTypeCode")}
-            />
-            <button type="button" onClick={submitCode}>
-              {t("sell.add")}
-            </button>
-          </label>
-        )}
       </div>
 
       {enterMatch && !priceCheckMode && (
@@ -367,20 +319,8 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
         <p className="enter-adds-hint price-check-hint" role="status">{t("sell.priceCheckOn")}</p>
       )}
 
-      {frequentProducts.length > 0 && (
-        <section className="frequent-strip" aria-label={t("sell.frequent")}>
-          <strong>{t("sell.frequent")}</strong>
-          <div className="frequent-chips">
-            {frequentProducts.map((product) => (
-              <button key={product.id} type="button" onClick={() => (priceCheckMode && onPriceCheck ? onPriceCheck(product) : addWithGuard(product))}>
-                <span>{product.name}</span>
-                <strong>{formatMoney(product.price)}</strong>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
+      <div className="sell-subrow">
       {enabledModules.includes("counters") && (
         <div className="counter-tabs">
           <button
@@ -461,34 +401,35 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
         </details>
       )}
 
+      {enabledModules.includes("hardware_scan") && (
+        <details className="code-entry">
+          <summary>{t("sell.scanOrTypeCode")}</summary>
+          <label className="code-field">
+            <Camera size={18} />
+            <input
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.defaultPrevented) {
+                  submitCode();
+                }
+              }}
+              placeholder={t("sell.scanOrTypeCode")}
+            />
+            <button type="button" onClick={submitCode}>
+              {t("sell.add")}
+            </button>
+          </label>
+        </details>
+      )}
+
       <div className="product-count">
-        <Tag size={16} />
         {hasMoreProducts(filteredProducts.length, visibleLimit)
           ? t("sell.showingProducts", { shown: visibleLimit, count: filteredProducts.length })
           : t("sell.productCount", { count: filteredProducts.length })}
       </div>
+      </div>
 
-      <p className="shortcut-hints" aria-label={t("shortcuts.label")}>
-        <span>
-          <kbd>F2</kbd> {t("shortcuts.or")} <kbd>/</kbd> {t("shortcuts.search")}
-        </span>
-        <span>
-          <kbd>F9</kbd> {t("checkout.pay")}
-        </span>
-        <span>
-          <kbd>F4</kbd> {t("cart.holdOrder")}
-        </span>
-        <span>
-          <kbd>+</kbd>
-          <kbd>-</kbd> {t("shortcuts.lastItemQty")}
-        </span>
-        <span>
-          <kbd>F8</kbd> {t("cart.clearCart")}
-        </span>
-        <span>
-          <kbd>Esc</kbd> {t("shortcuts.clearSearch")}
-        </span>
-      </p>
 
       {products.length === 0 ? <SkeletonGrid /> : (
       <div className="product-grid" ref={flipRef}>
