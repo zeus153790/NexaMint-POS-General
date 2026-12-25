@@ -268,18 +268,14 @@ function OnlineStatus({
   return (
     <span
       className={`status-pill island-pill ${effectiveOnline ? "online" : "offline expanded"}`}
-      title={lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : undefined}
+      title={
+        lastSyncedAt
+          ? `${realtimeMode === "live" ? t("common.live") : realtimeMode ? t("common.polling") : ""} · ${t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) })}`
+          : undefined
+      }
     >
       <Icon size={16} />
       <span className="status-pill-label">{effectiveOnline ? t("common.online") : t("common.offline")}</span>
-      {effectiveOnline && realtimeMode ? (
-        <small className="status-pill-synced">
-          {realtimeMode === "live" ? t("common.live") : t("common.polling")}
-        </small>
-      ) : null}
-      {effectiveOnline && lastSyncedAt ? (
-        <small className="status-pill-synced">{formatSyncedTime(lastSyncedAt)}</small>
-      ) : null}
     </span>
   );
 }
@@ -1298,6 +1294,9 @@ function App() {
           >
             <CloudOff size={18} />
           </button>
+          <button className="icon-toggle" type="button" onClick={() => void logoutTerminal()} title={t("app.logoutTerminal")} aria-label={t("app.logoutTerminal")}>
+            <LogOut size={18} />
+          </button>
           </div>
           <div className="topbar-session-actions">
           <button
@@ -1311,9 +1310,6 @@ function App() {
           </button>
           <button className="icon-toggle" type="button" onClick={() => void lockOnly()} title={t("app.lockTerminal")} aria-label={t("app.lockTerminal")}>
             <LockKeyhole size={18} />
-          </button>
-          <button className="icon-toggle" type="button" onClick={() => void logoutTerminal()} title={t("app.logoutTerminal")} aria-label={t("app.logoutTerminal")}>
-            <LogOut size={18} />
           </button>
           </div>
         </div>

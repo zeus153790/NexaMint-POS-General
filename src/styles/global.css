@@ -15931,3 +15931,79 @@ html[data-theme="glass"] body .frequent-chips button {
   .pin-shake,.skeleton-line,.sync-bar-fill{animation:none}
   .sync-bar-fill{width:100%}
 }
+
+/* ============================================================
+   Sell declutter (2026-12-25, Zeus phone + laptop screenshots):
+   FREQUENT strip + shortcut hint row removed in markup; secondary
+   header controls live behind the sliders menu at every width;
+   categories / Manual item / Type code / count share one calm row.
+   ============================================================ */
+html[data-theme] body .topbar { flex-wrap: wrap; row-gap: 0; }
+html[data-theme] body .topbar-actions { display: contents; }
+html[data-theme] body .brand-lockup { order: 1; flex: 1 1 auto; min-width: 0; }
+html[data-theme] body .topbar-session { order: 2; flex: 0 0 auto; }
+html[data-theme] body .topbar-session-actions { order: 3; flex: 0 0 auto; }
+html[data-theme] body .topbar-menu-button { display: inline-flex; }
+html[data-theme] body .topbar-context,
+html[data-theme] body .topbar-preferences,
+html[data-theme] body .topbar-utility { display: none; }
+html[data-theme] body .topbar.utility-open .topbar-context {
+  order: 4; display: flex; flex: 0 0 auto; align-items: center;
+  margin-top: 10px; padding-top: 12px;
+}
+html[data-theme] body .topbar.utility-open .topbar-preferences {
+  order: 5; display: flex; flex: 0 0 auto; align-items: center; gap: 10px;
+  margin-top: 10px; padding-top: 12px;
+}
+html[data-theme] body .topbar.utility-open .topbar-utility {
+  order: 6; display: flex; flex: 0 0 auto; align-items: center; gap: 8px;
+  margin-top: 10px; padding-top: 12px;
+}
+html[data-theme] body .shift-chip { min-height: 38px; margin-bottom: 10px; font-size: 0.86rem; }
+html[data-theme] body .shift-chip strong { min-height: 30px; padding: 0 12px; }
+html[data-theme] body .product-grid-shell { gap: 10px; }
+html[data-theme] body .terminal-toolbar { padding: 6px; gap: 8px; }
+html[data-theme] body .sell-subrow {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+}
+html[data-theme] body .sell-subrow .counter-tabs { flex: 1 1 auto; min-width: 0; padding-bottom: 0; }
+html[data-theme] body .sell-subrow .counter-tabs button {
+  min-height: 38px; padding: 0 13px; font-size: 0.88rem;
+}
+html[data-theme] body .sell-subrow .manual-sale-collapsed { padding: 0; border: 0; background: transparent; box-shadow: none; }
+html[data-theme] body .sell-subrow .manual-sale-collapsed summary,
+html[data-theme] body .sell-subrow .code-entry summary {
+  min-height: 38px; padding: 0 13px; display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line, #dfe7f0); border-radius: 999px; cursor: pointer;
+  font-size: 0.86rem; font-weight: 750; list-style: none; white-space: nowrap;
+  background: var(--surface, #fff);
+}
+html[data-theme] body .sell-subrow .code-entry summary::-webkit-details-marker { display: none; }
+html[data-theme] body .sell-subrow .manual-sale-collapsed[open],
+html[data-theme] body .sell-subrow .code-entry[open] { flex: 1 1 100%; order: 5; }
+html[data-theme] body .sell-subrow .manual-sale-fields { padding: 10px 0 2px; }
+html[data-theme] body .sell-subrow .code-entry .code-field { margin-top: 10px; min-height: 46px; }
+html[data-theme] body .sell-subrow .product-count {
+  flex: 0 0 auto; font-size: 0.78rem; opacity: 0.65; white-space: nowrap;
+}
+@media (max-width: 900px) {
+  html[data-theme] body .shift-chip { min-height: 42px; margin-bottom: 12px; }
+  html[data-theme] body .product-grid-shell { gap: 12px; }
+  html[data-theme] body .sell-subrow .counter-tabs { flex: 1 1 100%; }
+  html[data-theme] body .sell-subrow .counter-tabs button { min-height: 42px; padding: 0 15px; }
+  html[data-theme] body .sell-subrow .manual-sale-collapsed summary,
+  html[data-theme] body .sell-subrow .code-entry summary { min-height: 42px; }
+  html[data-theme] body .topbar.utility-open .topbar-context { flex: 1 1 100%; }
+}
+html[data-theme] body .sell-subrow .manual-sale-collapsed,
+html[data-theme] body .sell-subrow .code-entry { flex: 0 0 auto; width: auto; }
+html[data-theme] body .sell-subrow .manual-sale-collapsed summary { width: auto; }
+html[data-theme] body .sell-subrow .counter-tabs { flex: 1 1 0; }
+@media (max-width: 900px) {
+  html[data-theme] body .sell-subrow .counter-tabs { flex: 1 1 100%; }
+  html[data-theme] body .sell-subrow .manual-sale-collapsed summary,
+  html[data-theme] body .sell-subrow .code-entry summary { padding: 0 10px; font-size: 0.82rem; }
+}
+html[data-theme] body .sell-subrow details.manual-sale.manual-sale-collapsed { width: auto; flex: 0 0 auto; }
+html[data-theme] body .sell-subrow details.manual-sale.manual-sale-collapsed > summary { width: auto; }
+html[data-theme] body .sell-subrow details.manual-sale.manual-sale-collapsed[open] { width: 100%; flex: 1 1 100%; }
