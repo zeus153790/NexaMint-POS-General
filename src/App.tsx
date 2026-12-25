@@ -28,6 +28,7 @@ import {
 import { CashShiftPanel, OwnerShiftPanel, ShiftChip } from "./components/CashShiftPanel";
 import { PriceCheckSheet, UnknownBarcodeSheet } from "./components/SellSheets";
 import { CartPanel } from "./components/CartPanel";
+import { ToastStack, type ToastItem } from "./components/motion";
 import { LockScreen } from "./components/LockScreen";
 import { ProductGrid } from "./components/ProductGrid";
 import { isSellableModule } from "./data/capabilities";
@@ -305,7 +306,8 @@ function DashboardView({
   onOpenScanner,
   onPay,
   cartSheetOpen,
-  onCloseCartSheet
+  onCloseCartSheet,
+  onLineRemoved
 }: {
   onScan: (code: string) => void;
   onPriceCheck: (product: Product) => void;
@@ -315,6 +317,7 @@ function DashboardView({
   onPay: () => void;
   cartSheetOpen: boolean;
   onCloseCartSheet: () => void;
+  onLineRemoved: (name: string, restore: () => void) => void;
 }) {
   const t = useT();
   const cart = usePOSStore((state) => state.cart);
@@ -346,7 +349,7 @@ function DashboardView({
           >
             <X size={18} />
           </button>
-          <CartPanel totals={totals} onHoldOrder={onHoldOrder} onPay={onPay} />
+          <CartPanel totals={totals} onHoldOrder={onHoldOrder} onPay={onPay} onLineRemoved={onLineRemoved} />
         </aside>
       </div>
     </>
@@ -423,7 +426,14 @@ function App() {
   const [utilityMenuOpen, setUtilityMenuOpen] = useState(false);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [heldOrderCount, setHeldOrderCount] = useState(0);
-  const [toast, setToast] = useState("");
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastIdRef = useRef(0);
+  const pushToast = useCallback((message: string, ms = 2600, action?: {label:string; onAction:()=>void}) => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev.slice(-2), { id, message, actionLabel: action?.label, onAction: action?.onAction }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), ms);
+  }, []);
+  const setToast = pushToast;
   const [priceCheckProduct, setPriceCheckProduct] = useState<Product | null>(null);
   const [unknownCode, setUnknownCode] = useState("");
   const [clockSkew, setClockSkew] = useState<ClockSkew | null>(null);
@@ -538,7 +548,6 @@ function App() {
             ? t("toast.stockUnavailable", { name: product.name })
             : t("toast.noProductForCode", { code })
     );
-    window.setTimeout(() => setToast(""), 2200);
     // Unknown barcode is no longer a dead end: offer quick-add.
     if (!product) {
       setUnknownCode(code);
@@ -599,7 +608,6 @@ function App() {
         // can retry; the queued local copy reuses the same localId.
         failedHoldLocalIdRef.current = localId;
         setToast(t("toast.orderHeldLocalOnly"));
-        window.setTimeout(() => setToast(""), 6000);
         return;
       }
       failedHoldLocalIdRef.current = "";
@@ -609,10 +617,8 @@ function App() {
       // loudly instead of implying other devices can already see it.
       const localOnly = saved.order.syncStatus !== "synced";
       setToast(localOnly ? t("toast.orderHeldLocalOnly") : t("toast.orderHeld"));
-      window.setTimeout(() => setToast(""), localOnly ? 6000 : 2600);
     } catch (error) {
       setToast(error instanceof Error ? t("toast.orderHoldFailed", { message: error.message }) : t("toast.orderHoldFailedCartKept"));
-      window.setTimeout(() => setToast(""), 3200);
     }
   }, [activeBranch, activeStoreId, clearCart, sessionRole, t, terminalSession]);
 
@@ -1049,7 +1055,6 @@ function App() {
                 ? translate("toast.salesSynced", { count: result.synced })
                 : translate("toast.catalogSynced", { count: result.catalogSynced })
           );
-          window.setTimeout(() => setToast(""), 2200);
         }
       } catch {
         // The queue preserves the operation; the Offline Queue view exposes
@@ -1435,6 +1440,7 @@ function App() {
                     setCartSheetOpen(false);
                     setPaymentOpen(true);
                   }}
+                  onLineRemoved={(name, restore) => pushToast(`${name} removed`, 5000, { label: "Undo", onAction: restore })}
                   cartSheetOpen={cartSheetOpen}
                   onCloseCartSheet={() => setCartSheetOpen(false)}
                 />
@@ -1515,7 +1521,6 @@ function App() {
             addProductToCart(product);
             setPriceCheckProduct(null);
             setToast(t("toast.itemAdded", { name: product.name }));
-            window.setTimeout(() => setToast(""), 2200);
           }}
         />
       )}
@@ -1527,16 +1532,10 @@ function App() {
             addProductToCart(product);
             setUnknownCode("");
             setToast(t("sell.quickAddCreated", { name: product.name }));
-            window.setTimeout(() => setToast(""), 3200);
           }}
         />
       )}
-      {toast && (
-        <div className="toast" role="status">
-          <CheckCircle2 size={18} />
-          {toast}
-        </div>
-      )}
+      <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((x) => x.id !== id))} />
 
     </main>
   );

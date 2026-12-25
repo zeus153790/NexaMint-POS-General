@@ -15863,3 +15863,34 @@ html[data-theme="glass"] body .frequent-chips button {
     backdrop-filter: none;
   }
 }
+
+/* Batch 1 POS core motion */
+.rolling-money{display:inline-flex;font-variant-numeric:tabular-nums}
+.rolling-money-inner{display:inline-flex;align-items:baseline}
+.rolling-digit{display:inline-block;height:1em;overflow:hidden;line-height:1}
+.rolling-digit-col{display:flex;flex-direction:column;transition:transform .35s cubic-bezier(.22,1,.36,1)}
+.rolling-digit-col>span{height:1em;line-height:1}
+.success-check{display:flex;align-items:center;gap:10px;justify-content:center;padding:8px}
+.success-check svg{width:44px;height:44px}
+.success-ring{stroke:#0f766e;stroke-width:3;stroke-dasharray:151;stroke-dashoffset:151;animation:success-draw .45s ease-out forwards}
+.success-tick{stroke:#0f766e;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:36;stroke-dashoffset:36;animation:success-draw .3s .3s ease-out forwards}
+@keyframes success-draw{to{stroke-dashoffset:0}}
+.hold-confirm{position:relative;overflow:hidden}
+.hold-fill{position:absolute;inset:0;background:rgba(185,28,28,.28);transform-origin:left;transform:scaleX(0);pointer-events:none}
+.hold-label,.progress-label{position:relative;z-index:1;display:inline-flex;align-items:center;gap:6px}
+.progress-button{position:relative;overflow:hidden}
+.progress-fill{position:absolute;inset:0;background:rgba(255,255,255,.28);transform-origin:left;transform:scaleX(0);pointer-events:none}
+.progress-button.is-busy .progress-fill{animation:progress-slide 1.1s ease-in-out infinite}
+@keyframes progress-slide{0%{transform:scaleX(.08)}55%{transform:scaleX(.72)}100%{transform:scaleX(.92)}}
+.toast-stack{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center;max-width:min(94vw,560px)}
+.toast-stacked{position:static;transform:none;animation:toast-in .25s cubic-bezier(.22,1,.36,1)}
+@keyframes toast-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+.toast-undo{display:inline-flex;gap:4px;align-items:center;font-weight:700;color:#0f766e;background:none;border:0;cursor:pointer;min-height:36px}
+.toast-close{background:none;border:0;cursor:pointer;min-height:36px;min-width:36px}
+.cart-line{transition:transform .2s cubic-bezier(.22,1,.36,1),opacity .2s;touch-action:pan-y}
+.cart-line.is-swiping{transition:none}
+@media (prefers-reduced-motion: reduce){
+ .rolling-digit-col,.cart-line,.toast-stacked{transition:none;animation:none}
+ .success-ring,.success-tick{animation:none;stroke-dashoffset:0}
+ .progress-button.is-busy .progress-fill{animation:none;transform:scaleX(.5)}
+}
