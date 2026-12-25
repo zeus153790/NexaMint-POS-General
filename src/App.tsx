@@ -267,7 +267,7 @@ function OnlineStatus({
 
   return (
     <span
-      className={`status-pill ${effectiveOnline ? "online" : "offline"}`}
+      className={`status-pill island-pill ${effectiveOnline ? "online" : "offline expanded"}`}
       title={lastSyncedAt ? t("common.lastSynced", { time: formatSyncedTime(lastSyncedAt) }) : undefined}
     >
       <Icon size={16} />

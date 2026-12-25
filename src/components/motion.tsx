@@ -102,3 +102,68 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismi
     </div>
   );
 }
+
+/* Batch 2 POS pro motion */
+/** Bottom-sheet detents: drag handle or tap cycles peek/half/full. */
+export function useSheetDetent() {
+  const [detent, setDetent] = useState<0 | 1 | 2>(2);
+  const startY = useRef<number | null>(null);
+  const handleProps = {
+    role: "button" as const, tabIndex: 0, "aria-label": "Resize sheet",
+    onPointerDown: (e: React.PointerEvent) => { startY.current = e.clientY; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); },
+    onPointerUp: (e: React.PointerEvent) => {
+      if (startY.current === null) return;
+      const dy = e.clientY - startY.current; startY.current = null;
+      if (dy > 60) setDetent((d) => (d > 0 ? ((d - 1) as 0 | 1 | 2) : d));
+      else if (dy < -60) setDetent((d) => (d < 2 ? ((d + 1) as 0 | 1 | 2) : d));
+      else setDetent((d) => ((d + 1) % 3) as 0 | 1 | 2);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetent((d) => ((d + 1) % 3) as 0 | 1 | 2); } }
+  };
+  return { detent, handleProps, sheetClass: `sheet-detent-${detent}` };
+}
+export function SheetHandle({ handleProps }: { handleProps: ReturnType<typeof useSheetDetent>["handleProps"] }) {
+  return <div className="sheet-handle" {...handleProps}><span aria-hidden="true" /></div>;
+}
+/** FLIP list glide: tiles slide to new slots when filter/order changes. */
+export function useFlipList<T extends HTMLElement>(keys: string) {
+  const ref = useRef<T | null>(null);
+  const prev = useRef(new Map<string, DOMRect>());
+  useEffect(() => {
+    const root = ref.current; if (!root) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { prev.current.clear(); return; }
+    const next = new Map<string, DOMRect>();
+    root.querySelectorAll<HTMLElement>("[data-flip-id]").forEach((el) => {
+      const id = el.dataset.flipId!; const rect = el.getBoundingClientRect(); next.set(id, rect);
+      const old = prev.current.get(id);
+      if (old && (Math.abs(old.left - rect.left) > 2 || Math.abs(old.top - rect.top) > 2)) {
+        el.animate(
+          [{ transform: `translate(${old.left - rect.left}px, ${old.top - rect.top}px)` }, { transform: "translate(0,0)" }],
+          { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" }
+        );
+      } else if (!old && prev.current.size) {
+        el.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
+      }
+    });
+    prev.current = next;
+  }, [keys]);
+  return ref;
+}
+export function SkeletonGrid({ count = 8 }: { count?: number }) {
+  return (
+    <div className="skeleton-grid" aria-hidden="true">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="skeleton-tile"><span className="skeleton-line wide" /><span className="skeleton-line" /><span className="skeleton-line narrow" /></div>
+      ))}
+    </div>
+  );
+}
+export function SyncBar({ label }: { label: string }) {
+  return <div className="sync-bar" role="progressbar" aria-label={label}><span className="sync-bar-fill" /></div>;
+}
+/** Shared-element: run state change inside a View Transition when available. */
+export function withSharedElement(update: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
+  if (doc.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) doc.startViewTransition(update);
+  else update();
+}

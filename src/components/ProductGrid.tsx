@@ -24,6 +24,7 @@ import {
 } from "../utils/frequentProducts";
 import { useT } from "../i18n/language";
 import { hasPack, resolveUnitPrice } from "../utils/pricing";
+import { SkeletonGrid, useFlipList, withSharedElement } from "./motion";
 
 interface ProductGridProps {
   onScan: (code: string) => void;
@@ -85,11 +86,11 @@ const ProductTile = memo(function ProductTile({ product, isFirstMatch = false, b
     .toUpperCase();
 
   return (
-    <article className={isFirstMatch ? "product-tile first-match" : "product-tile"}>
+    <article data-flip-id={product.id} className={isFirstMatch ? "product-tile first-match" : "product-tile"}>
       <button
         className="product-main"
         type="button"
-        onClick={() => (priceCheckMode && onPriceCheck ? onPriceCheck(product) : variants.length ? setPickerOpen((open) => !open) : addWithGuard(product))}
+        onClick={() => (priceCheckMode && onPriceCheck ? withSharedElement(() => onPriceCheck(product)) : variants.length ? setPickerOpen((open) => !open) : addWithGuard(product))}
         disabled={outOfStock && !priceCheckMode}
         style={{ "--tile-accent": product.color } as CSSProperties}
       >
@@ -204,6 +205,7 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
     );
     return rankProductMatches(counterProducts, deferredSearch);
   }, [activeCounterId, products, deferredSearch]);
+  const flipRef = useFlipList<HTMLDivElement>(visibleProducts(filteredProducts, visibleLimit).map((p) => p.id).join(","));
   const enterMatch = useMemo(
     () => firstAddableMatch(filteredProducts, deferredSearch, businessDate),
     [filteredProducts, deferredSearch, businessDate]
@@ -423,6 +425,8 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
           />
             {manualNeedsManager && !manualCovered && (
               <input
+                key={manualError || "pin"}
+                className={manualError ? "pin-shake" : undefined}
                 value={manualPin}
                 onChange={(event) => setManualPin(event.target.value)}
                 inputMode="numeric"
@@ -486,11 +490,13 @@ export function ProductGrid({ onScan, onOpenScanner, onPriceCheck }: ProductGrid
         </span>
       </p>
 
-      <div className="product-grid">
+      {products.length === 0 ? <SkeletonGrid /> : (
+      <div className="product-grid" ref={flipRef}>
         {visibleProducts(filteredProducts, visibleLimit).map((product) => (
           <ProductTile key={product.id} product={product} isFirstMatch={product.id === enterMatch?.id} businessDate={businessDate} onPriceCheck={onPriceCheck} />
         ))}
       </div>
+      )}
 
       {hasMoreProducts(filteredProducts.length, visibleLimit) && (
         <button

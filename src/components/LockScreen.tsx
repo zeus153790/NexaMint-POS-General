@@ -787,7 +787,7 @@ export function LockScreen() {
             )}
 
             {clientAccountLoaded && terminalReady && (
-              <label className="lock-field pin-first">
+              <label key={error || "pin"} className={`lock-field pin-first ${error ? "pin-shake" : ""}`}>
                 <LockKeyhole size={18} />
                 <input
                   value={pin}

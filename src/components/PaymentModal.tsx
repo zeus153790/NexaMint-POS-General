@@ -25,7 +25,7 @@ import { saveLastReceipt } from "../services/lastReceipt";
 import { calculateCartTotals, usePOSStore } from "../stores/posStore";
 import type { OpenOrder, PaymentMethod, PaymentRecord, POSTransaction, PrinterSettings, StorePaymentAccount, TerminalCustomer } from "../types/pos";
 import { formatMoney } from "../utils/currency";
-import { ProgressButton, RollingMoney, SuccessCheck } from "./motion";
+import { ProgressButton, RollingMoney, SheetHandle, SuccessCheck, useSheetDetent } from "./motion";
 import {
   buildSplitPayments,
   remainingForTender,
@@ -139,6 +139,7 @@ function getCashTenderOptions(total: number) {
 
 export function PaymentModal({ open, onClose }: PaymentModalProps) {
   const t = useT();
+  const sheet = useSheetDetent();
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [cashMode, setCashMode] = useState<"exact" | "custom">("exact");
   const [amountReceived, setAmountReceived] = useState("");
@@ -837,7 +838,8 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
 
   return (
     <div className="modal-backdrop">
-      <section className="payment-modal" role="dialog" aria-modal="true" aria-label={t("pay.title")}>
+      <section className={`payment-modal bottom-sheet ${sheet.sheetClass}`} role="dialog" aria-modal="true" aria-label={t("pay.title")}>
+        <SheetHandle handleProps={sheet.handleProps} />
         <header className="payment-header">
           <div>
             <strong>{t("pay.title")}</strong>
@@ -856,7 +858,7 @@ export function PaymentModal({ open, onClose }: PaymentModalProps) {
         </header>
 
         <div className="payment-body">
-        <div className="payment-methods">
+        <div className="payment-methods squish-group">
           {visiblePaymentMethods.map((item) => {
             const Icon = item.icon;
             return (

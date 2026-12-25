@@ -362,7 +362,7 @@ export function CartPanel({ totals, onHoldOrder, onPay, onLineRemoved }: CartPan
               type="password"
               inputMode="numeric"
               autoComplete="off"
-              value={managerPin}
+              key={approvalError || "pin"} className={approvalError ? "pin-shake" : undefined} value={managerPin}
               onChange={(event) => setManagerPin(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") void approveDiscount();
@@ -399,7 +399,7 @@ export function CartPanel({ totals, onHoldOrder, onPay, onLineRemoved }: CartPan
                   type="password"
                   inputMode="numeric"
                   autoComplete="off"
-                  value={manualPin}
+                  key={manualApprovalError || "pin"} className={manualApprovalError ? "pin-shake" : undefined} value={manualPin}
                   onChange={(event) => setManualPin(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") void approveManual();
