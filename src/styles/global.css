@@ -15894,3 +15894,40 @@ html[data-theme="glass"] body .frequent-chips button {
  .success-ring,.success-tick{animation:none;stroke-dashoffset:0}
  .progress-button.is-busy .progress-fill{animation:none;transform:scaleX(.5)}
 }
+
+/* Batch 2 POS pro motion — calm, transform/opacity, Glass+Classic shared */
+.sheet-handle{display:flex;justify-content:center;padding:8px 0 2px;cursor:grab;touch-action:none}
+.sheet-handle span{width:44px;height:5px;border-radius:99px;background:currentColor;opacity:.35}
+.bottom-sheet{transition:transform .32s cubic-bezier(.22,1,.36,1),max-height .32s cubic-bezier(.22,1,.36,1)}
+@media (max-width:760px){
+  .modal-backdrop:has(.bottom-sheet){align-items:flex-end;padding:0}
+  .bottom-sheet{width:100%;max-height:92dvh;border-radius:22px 22px 0 0;animation:sheet-up .32s cubic-bezier(.22,1,.36,1)}
+  .bottom-sheet.sheet-detent-0{max-height:38dvh}
+  .bottom-sheet.sheet-detent-1{max-height:65dvh}
+  .bottom-sheet.sheet-detent-2{max-height:92dvh}
+}
+@keyframes sheet-up{from{transform:translateY(48px);opacity:.6}to{transform:none;opacity:1}}
+.shared-sheet{view-transition-name:pos-shared-sheet;animation:shared-in .28s cubic-bezier(.22,1,.36,1)}
+@keyframes shared-in{from{transform:scale(.94) translateY(14px);opacity:.5}to{transform:none;opacity:1}}
+::view-transition-old(pos-shared-sheet),::view-transition-new(pos-shared-sheet){animation-duration:.28s}
+.squish-group{display:flex;gap:8px}
+.squish-group button{flex:1 1 0;transition:flex-grow .25s cubic-bezier(.22,1,.36,1),transform .15s ease}
+.squish-group button.active{flex-grow:1.35}
+.squish-group button:active{transform:scale(.96)}
+.island-pill{transition:all .35s cubic-bezier(.22,1,.36,1);overflow:hidden}
+.island-pill.expanded{padding-inline:16px;transform:scale(1.04)}
+.pin-shake{animation:pin-shake .4s ease;border-color:#d64545!important}
+@keyframes pin-shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(7px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+.skeleton-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:12px}
+.skeleton-tile{min-height:150px;border-radius:16px;padding:16px;display:grid;gap:12px;align-content:start;background:rgba(127,127,127,.10)}
+.skeleton-line{height:14px;border-radius:99px;background:linear-gradient(100deg,rgba(127,127,127,.18) 40%,rgba(127,127,127,.38) 50%,rgba(127,127,127,.18) 60%);background-size:200% 100%;animation:shimmer 1.3s linear infinite}
+.skeleton-line.wide{width:85%}.skeleton-line.narrow{width:45%}
+@keyframes shimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+.sync-bar{height:5px;border-radius:99px;overflow:hidden;background:rgba(127,127,127,.22);margin:10px 0}
+.sync-bar-fill{display:block;height:100%;width:38%;border-radius:99px;background:currentColor;animation:sync-slide 1.15s ease-in-out infinite}
+@keyframes sync-slide{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
+@media (prefers-reduced-motion:reduce){
+  .bottom-sheet,.shared-sheet,.island-pill,.squish-group button{transition:none;animation:none}
+  .pin-shake,.skeleton-line,.sync-bar-fill{animation:none}
+  .sync-bar-fill{width:100%}
+}

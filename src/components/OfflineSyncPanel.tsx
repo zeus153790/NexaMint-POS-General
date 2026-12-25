@@ -21,6 +21,7 @@ import type { OpenOrder, POSTransaction } from "../types/pos";
 import { formatDateTime, formatMoney } from "../utils/currency";
 import { useT, type Translator } from "../i18n/language";
 import { ReprintConfirmModal } from "./ReprintConfirmModal";
+import { SyncBar } from "./motion";
 
 function syncStatusLabel(status: string, t: Translator) {
   return status === "queued" ? t("sync.statusQueued") : status === "synced" ? t("sync.statusSynced") : status === "failed" ? t("sync.statusFailed") : status === "dead_letter" ? t("sync.statusDeadLetter") : status === "local" ? t("sync.statusLocal") : status;
@@ -137,6 +138,7 @@ export function OfflineSyncPanel() {
 
   return (
     <section className="offline-shell">
+      {(loading || unsyncedSales.length > 0) && <SyncBar label={t("sync.queuedSales")} />}
       <div className="offline-summary">
         <div>
           <CloudOff size={20} />

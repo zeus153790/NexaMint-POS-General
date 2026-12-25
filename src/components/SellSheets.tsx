@@ -11,6 +11,7 @@ import { usePOSStore } from "../stores/posStore";
 import type { Product } from "../types/pos";
 import { formatMoney } from "../utils/currency";
 import { resolveUnitPrice } from "../utils/pricing";
+import { SheetHandle, useSheetDetent } from "./motion";
 
 /**
  * Price-check sheet (Batch C): big price + stock for a tapped/scanned
@@ -27,6 +28,7 @@ export function PriceCheckSheet({
   onAdd: (product: Product) => void;
 }) {
   const t = useT();
+  const sheet = useSheetDetent();
   const priceTier = usePOSStore((state) => state.priceTier);
   const price = resolveUnitPrice({ product, tier: priceTier });
 
@@ -41,12 +43,13 @@ export function PriceCheckSheet({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <section
-        className="reprint-confirm-modal sell-sheet"
+        className={`reprint-confirm-modal sell-sheet bottom-sheet shared-sheet ${sheet.sheetClass}`}
         role="dialog"
         aria-modal="true"
         aria-label={t("sell.priceCheckTitle")}
         onClick={(event) => event.stopPropagation()}
       >
+        <SheetHandle handleProps={sheet.handleProps} />
         <header>
           <div>
             <strong>{t("sell.priceCheckTitle")}</strong>
@@ -103,6 +106,7 @@ export function UnknownBarcodeSheet({
   onCreated: (product: Product) => void;
 }) {
   const t = useT();
+  const sheet = useSheetDetent();
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("1");
@@ -221,12 +225,13 @@ export function UnknownBarcodeSheet({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <section
-        className="reprint-confirm-modal sell-sheet"
+        className={`reprint-confirm-modal sell-sheet bottom-sheet shared-sheet ${sheet.sheetClass}`}
         role="dialog"
         aria-modal="true"
         aria-label={t("sell.unknownBarcodeTitle")}
         onClick={(event) => event.stopPropagation()}
       >
+        <SheetHandle handleProps={sheet.handleProps} />
         <header>
           <div>
             <strong>{t("sell.unknownBarcodeTitle")}</strong>
@@ -261,7 +266,7 @@ export function UnknownBarcodeSheet({
             <label>
               <span>{t("sell.quickAddManagerPin")}</span>
               <input
-                value={managerPin}
+                key={error || "pin"} className={error ? "pin-shake" : undefined} value={managerPin}
                 onChange={(event) => setManagerPin(event.target.value)}
                 type="password"
                 inputMode="numeric"

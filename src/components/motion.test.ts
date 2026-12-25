@@ -12,3 +12,9 @@ describe("Batch 1 POS core motion", () => {
     expect(css).toContain(".rolling-digit-col");
   });
 });
+describe("Batch 2 POS pro motion", () => {
+  it("provides detents, FLIP, skeleton, sync bar, shared element", () => {
+    for (const n of ["useSheetDetent","SheetHandle","useFlipList","SkeletonGrid","SyncBar","withSharedElement"]) expect(motion).toContain(n);
+    for (const n of [".sheet-detent-0",".squish-group",".island-pill",".pin-shake",".skeleton-tile",".sync-bar-fill"]) expect(css).toContain(n);
+  });
+});
